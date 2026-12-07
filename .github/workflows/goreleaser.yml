@@ -62,6 +62,20 @@ jobs:
           install-only: true
           version: "~> v2"
 
+      # goreleaser runs cosign to sign checksums.txt with the OIDC token of
+      # this job (id-token: write). The signing flags in .goreleaser.yaml
+      # follow this cosign release. A new default of the installer does not
+      # change it.
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.5
+
+      # goreleaser creates the release as a draft, uploads every archive,
+      # checksums.txt and checksums.txt.sigstore.json, and then publishes it.
+      # With immutable releases on, no step after this one can add an asset
+      # to the release. The provenance below goes to the attestations API,
+      # not to the release.
       - name: Build release (goreleaser via Nx)
         run: pnpm nx run safedep-cli:build-release
         env:

@@ -45,6 +45,7 @@ func runStatus(ctx context.Context, fetcher StatsFetcher, in statusInput) (*stat
 	if err != nil {
 		return nil, err
 	}
+	res.Window = servedWindow(res.Window, in.Window)
 	return &statusResult{data: res}, nil
 }
 
@@ -56,9 +57,9 @@ func (r *statusResult) RenderJSON() ([]byte, error) {
 
 func (r *statusResult) RenderPlain() string {
 	return fmt.Sprintf(
-		"total\t%d\nactive\t%d\nsilent\t%d\nevents\t%d\nblocked\t%d",
+		"total\t%d\nactive\t%d\nsilent\t%d\nevents\t%d\nblocked\t%d\nwindow\t%s",
 		r.data.TotalEndpoints, r.data.ActiveEndpoints, r.data.SilentEndpoints,
-		r.data.TotalEvents, r.data.PMGBlockedEvents,
+		r.data.TotalEvents, r.data.PMGBlockedEvents, r.data.Window.Label(),
 	)
 }
 
@@ -69,6 +70,7 @@ func (r *statusResult) RenderTable() string {
 		stat.Card{Label: "Silent", Value: fmt.Sprint(r.data.SilentEndpoints), Accent: accentWhen(r.data.SilentEndpoints > 0, theme.RoleWarning)},
 		stat.Card{Label: "Total events", Value: fmt.Sprint(r.data.TotalEvents)},
 		stat.Card{Label: "PMG blocked", Value: fmt.Sprint(r.data.PMGBlockedEvents), Accent: accentWhen(r.data.PMGBlockedEvents > 0, theme.RoleError)},
+		stat.Card{Label: "Window", Value: humanWindowLabel(r.data.Window)},
 	)
 }
 

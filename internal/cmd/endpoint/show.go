@@ -137,6 +137,9 @@ type showResult struct {
 	inventoryCount int
 	inventoryItems []InventoryEvent // populated only when --inventory was passed
 	window         TimeWindow
+	// countsWindow is the window of the per-tool counts that GetEndpoint
+	// served. It can be shorter than window.
+	countsWindow TimeWindow
 }
 
 func runShow(ctx context.Context, svc showSvc, dir *Directory, in showInput) (*showResult, error) {
@@ -185,7 +188,10 @@ func runShow(ctx context.Context, svc showSvc, dir *Directory, in showInput) (*s
 		return nil, err
 	}
 
-	res := &showResult{endpoint: ep, window: in.Window, guardActions: in.Actions}
+	res := &showResult{
+		endpoint: ep, window: in.Window, guardActions: in.Actions,
+		countsWindow: servedWindow(ep.Window, in.Window),
+	}
 
 	if guardErr != nil {
 		log.Warnf("endpoint show: guard events unavailable: %v", guardErr)
@@ -310,7 +316,7 @@ func (r *showResult) RenderTable() string {
 			rows = append(rows, []string{v.Tool, fmt.Sprint(v.Count)})
 		}
 		parts = append(parts, table.New().
-			Title(fmt.Sprintf("Per-tool events (%s)", humanWindowLabel(r.window))).
+			Title(fmt.Sprintf("Per-tool events (%s)", humanWindowLabel(r.countsWindow))).
 			Headers("Tool", "Events").Rows(rows...).Render())
 	}
 

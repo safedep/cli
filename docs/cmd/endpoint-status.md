@@ -14,6 +14,8 @@ safedep endpoint status [--since DURATION] [--output table|plain|json] [--profil
 
 The response includes total registered endpoints, those that have synced at least once in the window (active), those that have not (silent), total event volume across all tools, and the count of package-guard blocked installs.
 
+The server can count a shorter window than `--since` asks for. It keeps the last 90 days of a longer window, and it starts no earlier than the event retention of the tenant's plan. The output shows the window that the server counted.
+
 ## Flags
 
 | Flag | Default | Description |
@@ -48,8 +50,8 @@ safedep endpoint status --output json
 | Mode | Format |
 |---|---|
 | `table` | Two-column table with metric names and their values. |
-| `plain` | Tab-separated `metric\tvalue` lines, one per metric. |
-| `json` | Object with fields `TotalEndpoints`, `ActiveEndpoints`, `SilentEndpoints`, `TotalEvents`, `PMGBlockedEvents`. |
+| `plain` | Tab-separated `metric\tvalue` lines, one per metric, then a `window` line. |
+| `json` | Object with fields `Window` (`Start`, `End`), `TotalEndpoints`, `ActiveEndpoints`, `SilentEndpoints`, `TotalEvents`, `PMGBlockedEvents`. |
 
 ## Exit codes
 

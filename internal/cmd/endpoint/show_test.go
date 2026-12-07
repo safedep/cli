@@ -47,6 +47,26 @@ func TestRunShow_resolvesByHostname(t *testing.T) {
 	assert.Equal(t, "lap", res.endpoint.Hostname)
 }
 
+func TestRunShow_labelsPerToolCountsWithTheServedWindow(t *testing.T) {
+	asked := TimeWindow{Start: time.Unix(0, 0), End: time.Unix(0, 0).Add(120 * 24 * time.Hour)}
+	served := TimeWindow{Start: time.Unix(0, 0).Add(30 * 24 * time.Hour), End: asked.End}
+	svc := &fakeFullSvc{
+		getOut: &GetResult{
+			ID:             "01KR0EKN6PMW0ZRFRN992H1PKX",
+			PerToolVolumes: []ToolEventVolume{{Tool: "pmg", Count: 3}},
+			Window:         served,
+		},
+		guardOut: &GuardEventsResult{},
+		invOut:   &InventoryEventsResult{},
+	}
+	res, err := runShow(context.Background(), svc, newNopDirectory(t),
+		showInput{Ref: "01KR0EKN6PMW0ZRFRN992H1PKX", Window: asked})
+	require.NoError(t, err)
+	out := res.RenderTable()
+	assert.Contains(t, out, "Per-tool events ("+humanWindowLabel(served)+")")
+	assert.Contains(t, out, "Inventory items ("+humanWindowLabel(asked)+")")
+}
+
 func TestRunShow_propagatesGetError(t *testing.T) {
 	svc := &fakeFullSvc{getErr: errors.New("boom")}
 	_, err := runShow(context.Background(), svc, newNopDirectory(t), showInput{Ref: "01KR0EKN6PMW0ZRFRN992H1PKX"})

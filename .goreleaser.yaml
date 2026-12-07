@@ -45,6 +45,21 @@ checksum:
   name_template: "checksums.txt"
   algorithm: sha256
 
+# A keyless Sigstore bundle for checksums.txt, from the identity of the release
+# workflow. The install script and `safedep tool update safedep` verify the
+# bundle offline with sigstore-go and check each archive digest against a line
+# of the signed checksums.txt. goreleaser signs before it creates the release,
+# so the bundle is uploaded while the release is still a draft. An immutable
+# release accepts no asset after publish. cosign 3 writes only the bundle: it
+# ignores --output-signature and --output-certificate, and fails with no
+# --bundle.
+signs:
+  - id: checksum
+    cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args: ["sign-blob", "--yes", "--bundle=${signature}", "${artifact}"]
+
 changelog:
   sort: asc
   filters:

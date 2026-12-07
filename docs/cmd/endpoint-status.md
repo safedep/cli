@@ -50,7 +50,7 @@ safedep endpoint status --output json
 | Mode | Format |
 |---|---|
 | `table` | Two-column table with metric names and their values. |
-| `plain` | Tab-separated `metric\tvalue` lines, one per metric, then a `window` line. |
+| `plain` | Tab-separated `metric\tvalue` lines, one per metric, then `window_start` and `window_end` as RFC 3339 instants. |
 | `json` | Object with fields `Window` (`Start`, `End`), `TotalEndpoints`, `ActiveEndpoints`, `SilentEndpoints`, `TotalEvents`, `PMGBlockedEvents`. |
 
 ## Exit codes

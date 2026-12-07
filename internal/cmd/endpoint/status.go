@@ -57,9 +57,10 @@ func (r *statusResult) RenderJSON() ([]byte, error) {
 
 func (r *statusResult) RenderPlain() string {
 	return fmt.Sprintf(
-		"total\t%d\nactive\t%d\nsilent\t%d\nevents\t%d\nblocked\t%d\nwindow\t%s",
+		"total\t%d\nactive\t%d\nsilent\t%d\nevents\t%d\nblocked\t%d\nwindow_start\t%s\nwindow_end\t%s",
 		r.data.TotalEndpoints, r.data.ActiveEndpoints, r.data.SilentEndpoints,
-		r.data.TotalEvents, r.data.PMGBlockedEvents, r.data.Window.Label(),
+		r.data.TotalEvents, r.data.PMGBlockedEvents,
+		rfc3339(r.data.Window.Start), rfc3339(r.data.Window.End),
 	)
 }
 
@@ -72,6 +73,15 @@ func (r *statusResult) RenderTable() string {
 		stat.Card{Label: "PMG blocked", Value: fmt.Sprint(r.data.PMGBlockedEvents), Accent: accentWhen(r.data.PMGBlockedEvents > 0, theme.RoleError)},
 		stat.Card{Label: "Window", Value: humanWindowLabel(r.data.Window)},
 	)
+}
+
+// rfc3339 keeps an instant exact for plain output. A zero instant, as when
+// the server applies its default window and returns none, prints empty.
+func rfc3339(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
 }
 
 // accentWhen colors a stat value only when the metric is noteworthy, so a

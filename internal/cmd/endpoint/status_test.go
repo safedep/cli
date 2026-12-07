@@ -28,10 +28,9 @@ func TestRunStatus_showsTheWindowTheServerCounted(t *testing.T) {
 		name       string
 		served     TimeWindow
 		wantWindow TimeWindow
-		wantLabel  string
 	}{
-		{"server shortened the window", served, served, "last 2160h0m0s"},
-		{"server returned no window", TimeWindow{}, asked, "last 2880h0m0s"},
+		{"server shortened the window", served, served},
+		{"server returned no window", TimeWindow{}, asked},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -40,7 +39,9 @@ func TestRunStatus_showsTheWindowTheServerCounted(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, asked, f.in.Window)
 			assert.Equal(t, tc.wantWindow, res.data.Window)
-			assert.Contains(t, res.RenderPlain(), "window\t"+tc.wantLabel)
+			plain := res.RenderPlain()
+			assert.Contains(t, plain, "window_start\t"+tc.wantWindow.Start.UTC().Format(time.RFC3339))
+			assert.Contains(t, plain, "window_end\t"+tc.wantWindow.End.UTC().Format(time.RFC3339))
 		})
 	}
 }

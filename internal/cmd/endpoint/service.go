@@ -93,6 +93,10 @@ func (w TimeWindow) Label() string {
 
 type StatsInput struct{ Window TimeWindow }
 type StatsResult struct {
+	// Window is the window the server counted. It can be shorter than the
+	// window asked for: the server keeps the last 90 days and clamps to the
+	// tenant's event retention. Zero when the server returns none.
+	Window           TimeWindow
 	TotalEndpoints   uint64
 	ActiveEndpoints  uint64
 	SilentEndpoints  uint64 // derived: total - active
@@ -161,6 +165,8 @@ type GetResult struct {
 	LastSync       time.Time
 	PerToolVolumes []ToolEventVolume
 	LastInvocation *InvocationContext // nil if absent
+	// Window is the window of PerToolVolumes, as StatsResult.Window.
+	Window TimeWindow
 }
 
 // InvocationContext mirrors the fields carried on the proto's
@@ -278,6 +284,7 @@ func (s *Service) Stats(ctx context.Context, in StatsInput) (*StatsResult, error
 		ActiveEndpoints:  st.GetActiveEndpointsCount(),
 		TotalEvents:      st.GetTotalEventsCount(),
 		PMGBlockedEvents: st.GetPackageGuardBlockedEventsCount(),
+		Window:           fromTimeRange(res.GetWindow()),
 	}
 	if out.TotalEndpoints >= out.ActiveEndpoints {
 		out.SilentEndpoints = out.TotalEndpoints - out.ActiveEndpoints
@@ -377,6 +384,7 @@ func (s *Service) Get(ctx context.Context, in GetInput) (*GetResult, error) {
 		OS:         displayOS(meta.GetOs()),
 		Arch:       displayArch(meta.GetArch()),
 		LastSync:   ep.GetLastSyncAt().AsTime(),
+		Window:     fromTimeRange(res.GetWindow()),
 	}
 	for _, v := range ep.GetToolEventVolumes() {
 		out.PerToolVolumes = append(out.PerToolVolumes, ToolEventVolume{
@@ -421,6 +429,7 @@ func (s *Service) ListGuardEvents(ctx context.Context, in GuardEventsInput) (*Gu
 		}
 		req.SetFilter(f)
 	}
+	//nolint:staticcheck // SA1019: the replacement ListPackageGuardEvents needs the event store. This RPC reads Postgres on every server.
 	res, err := s.client.ListEndpointPackageGuardEvents(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("endpoint: guard events: %w", err)
@@ -500,6 +509,22 @@ func toTimeRangePtr(w TimeWindow) *controltowerv1.EndpointManagementTimeRange {
 	tr.SetStart(timestamppb.New(w.Start))
 	tr.SetEnd(timestamppb.New(w.End))
 	return tr
+}
+
+func fromTimeRange(tr *controltowerv1.EndpointManagementTimeRange) TimeWindow {
+	if tr == nil {
+		return TimeWindow{}
+	}
+	return TimeWindow{Start: tr.GetStart().AsTime(), End: tr.GetEnd().AsTime()}
+}
+
+// servedWindow is the window to show next to counts: the one the server
+// returned, or the one asked for when an older server returns none.
+func servedWindow(served, asked TimeWindow) TimeWindow {
+	if served.Start.IsZero() && served.End.IsZero() {
+		return asked
+	}
+	return served
 }
 
 func newPagination(size uint32, token string) *messagescontroltowerv1.PaginationRequest {

@@ -24,7 +24,7 @@ The `<endpoint>` argument is resolved as follows: if it is a ULID it is used dir
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--since DURATION` | `168h` | Trailing window length used for per-tool event volumes and recent block lookup. Accepts a number and a unit, as `7d`, `24h` or `30d`. |
+| `--since DURATION` | `168h` | Trailing window length used for per-tool event volumes and recent block lookup. Accepts a number and a unit, as `7d`, `24h` or `30d`. The server can count the per-tool volumes over a shorter window: at most 90 days, and no earlier than the tenant's event retention. Their table title shows the window that the server counted. |
 
 ## Examples
 

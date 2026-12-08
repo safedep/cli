@@ -61,8 +61,14 @@ func runInstallPs1(t *testing.T, pkg *fakePkg, in psInstall) psResult {
 
 	var env []string
 	for _, kv := range os.Environ() {
-		// A test sets the architecture itself.
-		if !strings.HasPrefix(strings.ToUpper(kv), "PROCESSOR_ARCHITEW6432=") {
+		key := strings.ToUpper(strings.SplitN(kv, "=", 2)[0])
+		switch key {
+		case "PROCESSOR_ARCHITEW6432":
+			// A test sets the architecture itself.
+		case "PSMODULEPATH":
+			// A CI step that runs in PowerShell 7 puts its own module folders first. Windows
+			// PowerShell 5.1 then autoloads no Get-FileHash. A user console builds its own path.
+		default:
 			env = append(env, kv)
 		}
 	}

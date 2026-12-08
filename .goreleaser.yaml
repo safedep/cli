@@ -44,6 +44,19 @@ archives:
 checksum:
   name_template: "checksums.txt"
   algorithm: sha256
+  # The install scripts of the CLI (design 6.12 of the unified CLI spec). checksums.txt names them,
+  # so the bundle of checksums.txt below covers them. publish.yml of safedep/packages checks them
+  # against it and copies them to https://pkg.safedep.io/cli and /cli.ps1.
+  extra_files:
+    - glob: ./install.sh
+    - glob: ./install.ps1
+
+# checksum.extra_files only adds the scripts to checksums.txt. This uploads them as assets of the
+# release, while the release is still a draft.
+release:
+  extra_files:
+    - glob: ./install.sh
+    - glob: ./install.ps1
 
 # A keyless Sigstore bundle for checksums.txt, from the identity of the release
 # workflow. The install script and `safedep tool update safedep` verify the

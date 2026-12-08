@@ -1,0 +1,333 @@
+//go:build windows
+
+package installscript
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type psInstall struct {
+	// env is added to the environment of PowerShell, after the base URL of the fake server.
+	env []string
+	// script replaces install.ps1.
+	script []byte
+	// tmpDir and record replace the folders of one run, so a test can run the script many times.
+	tmpDir, record string
+}
+
+type psResult struct {
+	code int
+	// output holds stdout and stderr of PowerShell.
+	output string
+	// stub is the run of safedep.exe from the archive, or nil when it did not run.
+	stub *stubRun
+	// tmpDir is TMP and TEMP of PowerShell.
+	tmpDir string
+}
+
+// runInstallPs1 serves the script and runs `irm <url> | iex` in Windows PowerShell 5.1, as a user
+// runs `irm https://pkg.safedep.io/cli.ps1 | iex`.
+func runInstallPs1(t *testing.T, pkg *fakePkg, in psInstall) psResult {
+	t.Helper()
+	powershell, err := exec.LookPath("powershell.exe")
+	require.NoError(t, err)
+
+	script := in.script
+	if script == nil {
+		script = repoFile(t, "install.ps1")
+	}
+	pkg.put(scriptPath, script)
+	tmpDir := in.tmpDir
+	if tmpDir == "" {
+		tmpDir = t.TempDir()
+	}
+	record := in.record
+	if record == "" {
+		record = filepath.Join(t.TempDir(), "stub.json")
+	}
+
+	var env []string
+	for _, kv := range os.Environ() {
+		// A test sets the architecture itself.
+		if !strings.HasPrefix(strings.ToUpper(kv), "PROCESSOR_ARCHITEW6432=") {
+			env = append(env, kv)
+		}
+	}
+	env = append(env,
+		"TMP="+tmpDir,
+		"TEMP="+tmpDir,
+		stubRecordEnv+"="+record,
+		"SAFEDEP_INSTALL_BASE_URL="+pkg.URL(),
+	)
+	env = append(env, in.env...)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	//nolint:gosec // G204: powershell.exe comes from the PATH of the test, and the URL is the fake server.
+	cmd := exec.CommandContext(ctx, powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+		"-Command", "irm '"+pkg.URL()+scriptPath+"' | iex")
+	cmd.Env = env
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+
+	code := 0
+	err = cmd.Run()
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		code = exitErr.ExitCode()
+	} else {
+		require.NoError(t, err)
+	}
+	return psResult{code: code, output: output.String(), stub: readStubRun(t, record), tmpDir: tmpDir}
+}
+
+var cliZipOnce = sync.OnceValues(func() ([]byte, error) {
+	bin, err := stubBinary()
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	// goreleaser puts the binary, the license and the readme at the top of the archive.
+	for _, f := range []struct {
+		name string
+		data []byte
+	}{
+		{"LICENSE", []byte("license\n")},
+		{"README.md", []byte("readme\n")},
+		{"safedep.exe", bin},
+	} {
+		w, err := zw.Create(f.name)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := w.Write(f.data); err != nil {
+			return nil, err
+		}
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+})
+
+// cliZip returns a CLI archive whose safedep.exe is the stub.
+func cliZip(t *testing.T) []byte {
+	t.Helper()
+	data, err := cliZipOnce()
+	require.NoError(t, err)
+	return data
+}
+
+const windowsArchive = "/safedep/0.13.0/cli_Windows_x86_64.zip"
+
+// publishWindowsCLI serves a manifest that names the archive for each platform, and the archive of
+// Windows.
+func publishWindowsCLI(t *testing.T, pkg *fakePkg, archive []byte) {
+	t.Helper()
+	pkg.put(manifestPath, indentedJSON(t, stableManifest(pkg.URL(), cliArtifacts(pkg.URL(), archive))))
+	pkg.put(windowsArchive, archive)
+}
+
+// The paved path of the CLI on Windows: the script takes the x64 archive from the manifest, checks
+// it and hands over to `safedep tool install safedep`. Windows on Arm and a 32-bit PowerShell on
+// 64-bit Windows take the x64 archive too.
+func TestInstallPs1RunsToolInstallFromTheWindowsArchive(t *testing.T) {
+	tests := []struct {
+		name string
+		env  []string
+	}{
+		{name: "x64", env: []string{"PROCESSOR_ARCHITECTURE=AMD64"}},
+		{name: "arm64 through x64 emulation", env: []string{"PROCESSOR_ARCHITECTURE=ARM64"}},
+		{name: "32-bit PowerShell on x64", env: []string{"PROCESSOR_ARCHITECTURE=x86", "PROCESSOR_ARCHITEW6432=AMD64"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pkg := newFakePkg(t)
+			publishWindowsCLI(t, pkg, cliZip(t))
+
+			res := runInstallPs1(t, pkg, psInstall{env: tt.env})
+
+			require.Equal(t, 0, res.code, res.output)
+			require.NotNil(t, res.stub, "the script did not run safedep.exe: %s", res.output)
+			assert.Equal(t, []string{"tool", "install", "safedep"}, res.stub.Args)
+			assertRanFrom(t, res.stub, res.tmpDir)
+			assert.Equal(t, []string{manifestPath, windowsArchive}, pkg.requested())
+			assertEmptyDir(t, res.tmpDir)
+		})
+	}
+}
+
+// An archive that does not match the digest of the manifest must never run.
+func TestInstallPs1RunsNothingWhenTheArchiveDigestDiffers(t *testing.T) {
+	pkg := newFakePkg(t)
+	archive := cliZip(t)
+	cli := cliArtifacts(pkg.URL(), archive)
+	a := cli["windows/amd64"]
+	a.SHA256 = sha256Hex([]byte("another archive"))
+	cli["windows/amd64"] = a
+	pkg.put(manifestPath, indentedJSON(t, stableManifest(pkg.URL(), cli)))
+	pkg.put(windowsArchive, archive)
+
+	res := runInstallPs1(t, pkg, psInstall{})
+
+	assert.NotEqual(t, 0, res.code)
+	assert.Contains(t, res.output, "safedep-install: error: SHA-256 mismatch")
+	assert.Equal(t, []string{manifestPath, windowsArchive}, pkg.requested())
+	assert.Nil(t, res.stub, "safedep.exe ran from an archive that failed the digest check")
+	assertEmptyDir(t, res.tmpDir)
+}
+
+// Windows on x86 has no CLI build. The script stops before any download.
+func TestInstallPs1RunsNothingOnAnUnsupportedArchitecture(t *testing.T) {
+	pkg := newFakePkg(t)
+	publishWindowsCLI(t, pkg, cliZip(t))
+
+	res := runInstallPs1(t, pkg, psInstall{env: []string{"PROCESSOR_ARCHITECTURE=x86"}})
+
+	assert.NotEqual(t, 0, res.code)
+	assert.Contains(t, res.output, "safedep-install: error: unsupported architecture: x86")
+	assert.Empty(t, pkg.requested())
+	assert.Nil(t, res.stub)
+}
+
+// A missing file or a manifest without the Windows archive stops the install with an error that
+// names the cause.
+func TestInstallPs1RunsNothingWhenTheManifestOrTheArchiveIsMissing(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, pkg *fakePkg)
+		want  string
+	}{
+		{
+			name:  "no manifest",
+			setup: func(*testing.T, *fakePkg) {},
+			want:  "safedep-install: error: cannot download",
+		},
+		{
+			name: "no archive",
+			setup: func(t *testing.T, pkg *fakePkg) {
+				pkg.put(manifestPath, indentedJSON(t, stableManifest(pkg.URL(), cliArtifacts(pkg.URL(), cliZip(t)))))
+			},
+			want: "safedep-install: error: cannot download",
+		},
+		{
+			name: "no archive for the platform",
+			setup: func(t *testing.T, pkg *fakePkg) {
+				cli := cliArtifacts(pkg.URL(), cliZip(t))
+				delete(cli, "windows/amd64")
+				pkg.put(manifestPath, indentedJSON(t, stableManifest(pkg.URL(), cli)))
+			},
+			want: "safedep-install: error: the manifest has no",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pkg := newFakePkg(t)
+			tt.setup(t, pkg)
+
+			res := runInstallPs1(t, pkg, psInstall{})
+
+			assert.NotEqual(t, 0, res.code)
+			assert.Contains(t, res.output, tt.want)
+			assert.Nil(t, res.stub)
+			assertEmptyDir(t, res.tmpDir)
+		})
+	}
+}
+
+// The script downloads only from the base URL.
+func TestInstallPs1RefusesAnArchiveOutsideTheBaseURL(t *testing.T) {
+	pkg := newFakePkg(t)
+	other := newFakePkg(t)
+	archive := cliZip(t)
+	pkg.put(manifestPath, indentedJSON(t, stableManifest(pkg.URL(), cliArtifacts(other.URL(), archive))))
+	other.put(windowsArchive, archive)
+
+	res := runInstallPs1(t, pkg, psInstall{})
+
+	assert.NotEqual(t, 0, res.code)
+	assert.Contains(t, res.output, "safedep-install: error: the manifest names a CLI archive")
+	assert.Empty(t, other.requested())
+	assert.Nil(t, res.stub)
+}
+
+// SAFEDEP_INSTALL_BASE_URL exists for tests. It must not let a plain http URL reach a host other
+// than the loopback address.
+func TestInstallPs1RefusesABaseURLThatLeavesHTTPSOrLoopback(t *testing.T) {
+	pkg := newFakePkg(t)
+	publishWindowsCLI(t, pkg, cliZip(t))
+	port := strings.TrimPrefix(pkg.URL(), "http://127.0.0.1:")
+
+	for _, base := range []string{
+		"http://127.0.0.1:1@127.0.0.1:" + port,
+		"http://127.0.0.1",
+		"http://pkg.safedep.io",
+	} {
+		t.Run(base, func(t *testing.T) {
+			res := runInstallPs1(t, pkg, psInstall{env: []string{"SAFEDEP_INSTALL_BASE_URL=" + base}})
+
+			assert.NotEqual(t, 0, res.code)
+			assert.Contains(t, res.output, "safedep-install: error: SAFEDEP_INSTALL_BASE_URL must be https")
+			assert.Empty(t, pkg.requested())
+			assert.Nil(t, res.stub)
+		})
+	}
+}
+
+// A failed `safedep tool install safedep` must fail the install.
+func TestInstallPs1FailsWhenTheCLIFails(t *testing.T) {
+	pkg := newFakePkg(t)
+	publishWindowsCLI(t, pkg, cliZip(t))
+
+	res := runInstallPs1(t, pkg, psInstall{env: []string{stubExitEnv + "=7"}})
+
+	assert.NotEqual(t, 0, res.code)
+	assert.Contains(t, res.output, "safedep-install: error: safedep tool install safedep exited with 7")
+	require.NotNil(t, res.stub)
+	assertEmptyDir(t, res.tmpDir)
+}
+
+// iex parses the whole text before it runs it. A download that stops early must run nothing.
+func TestInstallPs1RunsNothingWhenTheDownloadStopsEarly(t *testing.T) {
+	pkg := newFakePkg(t)
+	publishWindowsCLI(t, pkg, cliZip(t))
+	script := repoFile(t, "install.ps1")
+	tmpDir := t.TempDir()
+	record := filepath.Join(t.TempDir(), "stub.json")
+
+	var cuts []int
+	for i, b := range script[:len(script)-1] {
+		if b == '\n' {
+			cuts = append(cuts, i+1)
+		}
+	}
+	require.Greater(t, len(cuts), 20)
+	// PowerShell starts slowly, so the test takes every tenth line and the line before the last.
+	var sample []int
+	for i := 0; i < len(cuts); i += 10 {
+		sample = append(sample, cuts[i])
+	}
+	sample = append(sample, cuts[len(cuts)-1])
+
+	for _, cut := range sample {
+		res := runInstallPs1(t, pkg, psInstall{script: script[:cut], tmpDir: tmpDir, record: record})
+		require.Empty(t, pkg.requested(), "the script made a request when cut after byte %d: %s", cut, res.output)
+		require.Nil(t, res.stub, "safedep.exe ran when the script was cut after byte %d", cut)
+	}
+	assertEmptyDir(t, tmpDir)
+}

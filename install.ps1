@@ -35,29 +35,41 @@
 
     # Downloads one file and refuses a redirect. pkg.safedep.io serves each file directly, so a
     # redirect means that something is wrong. A redirect could also send a request to another host
-    # before the digest check. With -MaximumRedirection 0, Windows PowerShell 5.1 raises an error on
-    # a redirect, and PowerShell 7 can return the redirect response. Both paths stop here.
+    # before the digest check. Invoke-WebRequest -MaximumRedirection 0 hides the status of a
+    # redirect on Windows PowerShell 5.1. HttpWebRequest with AllowAutoRedirect off returns the
+    # redirect response on 5.1 and on 7, so one check covers both.
     function Save-Url([string]$Url, [string]$Path) {
-        $redirect = "the server sent a redirect for $Url. The script does not follow redirects"
+        $request = [Net.WebRequest]::Create($Url)
+        $request.AllowAutoRedirect = $false
         try {
-            $response = Invoke-WebRequest -Uri $Url -OutFile $Path -PassThru -UseBasicParsing -MaximumRedirection 0 -ErrorAction Stop
-            $status = [int]$response.StatusCode
+            $response = $request.GetResponse()
         } catch {
-            $status = 0
-            $property = $_.Exception.PSObject.Properties['Response']
-            if ($null -ne $property -and $null -ne $property.Value) {
-                $status = [int]$property.Value.StatusCode
+            $err = $_.Exception
+            while ($null -ne $err -and $err -isnot [Net.WebException]) { $err = $err.InnerException }
+            if ($null -ne $err -and $null -ne $err.Response) {
+                $response = $err.Response
+            } else {
+                Stop-Install "cannot download ${Url}: $($_.Exception.Message)"
             }
-            if (($status -ge 300 -and $status -lt 400) -or $_.Exception.Message -match 'redirect') {
-                Stop-Install $redirect
+        }
+        try {
+            $status = [int]$response.StatusCode
+            if ($status -ge 300 -and $status -lt 400) {
+                Stop-Install "the server sent a redirect for $Url. The script does not follow redirects"
             }
-            Stop-Install "cannot download ${Url}: $($_.Exception.Message)"
-        }
-        if ($status -ge 300 -and $status -lt 400) {
-            Stop-Install $redirect
-        }
-        if ($status -ne 200) {
-            Stop-Install "cannot download ${Url}: HTTP status $status"
+            if ($status -ne 200) {
+                Stop-Install "cannot download ${Url}: HTTP status $status"
+            }
+            $file = [IO.File]::Create($Path)
+            try {
+                $response.GetResponseStream().CopyTo($file)
+            } catch {
+                Stop-Install "cannot download ${Url}: $($_.Exception.Message)"
+            } finally {
+                $file.Dispose()
+            }
+        } finally {
+            $response.Dispose()
         }
     }
 

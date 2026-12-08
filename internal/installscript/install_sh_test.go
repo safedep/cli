@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -24,7 +23,7 @@ import (
 // baseTools are the tools that install.sh needs besides a downloader and a hasher. The script runs
 // with a PATH that holds only these tools and the ones that a test names, so a new dependency of
 // the script fails the tests.
-var baseTools = []string{"awk", "tar", "gzip", "mktemp", "mkdir", "rm"}
+var baseTools = []string{"tar", "gzip", "mktemp", "mkdir", "rm"}
 
 type shInstall struct {
 	// tools are host tools to link into the PATH of the script, besides baseTools.
@@ -184,37 +183,33 @@ func cliTarGz(t *testing.T) []byte {
 	return data
 }
 
-// publishCLI serves a manifest that names the archive for each platform, and the archive under
-// each name.
-func publishCLI(t *testing.T, pkg *fakePkg, archive []byte) manifest {
+// publishCLI serves cli.txt with a line for each platform, and the archive under each name.
+func publishCLI(t *testing.T, pkg *fakePkg, archive []byte) {
 	t.Helper()
-	m := stableManifest(pkg.URL(), cliArtifacts(pkg.URL(), archive))
-	pkg.put(manifestPath, indentedJSON(t, m))
+	pkg.put(cliIndexPath, cliIndex(cliLines(pkg.URL(), archive)))
 	for _, name := range cliArchiveNames {
 		pkg.put("/safedep/"+cliVersion+"/"+name, archive)
 	}
-	return m
 }
 
-// The paved path of the CLI on macOS and Linux: the script picks the archive of the platform from
-// the manifest, checks it and hands over to `safedep tool install safedep`. Without it a user gets
-// no CLI, or the CLI of another platform.
+// The paved path of the CLI on macOS and Linux: the script takes the line of the platform from
+// cli.txt, checks the archive and hands over to `safedep tool install safedep`. Without it a user
+// gets no CLI, or the CLI of another platform.
 func TestInstallShRunsToolInstallFromTheArchiveOfThePlatform(t *testing.T) {
 	tests := []struct {
 		name    string
 		uname   []string
 		tools   []string
-		compact bool
 		archive string
 	}{
 		{
-			name:    "linux x86_64 with curl and sha256sum",
+			name:    "linux x86_64 with curl and sha256sum takes its line after the darwin/all line",
 			uname:   []string{"Linux", "x86_64"},
 			tools:   []string{"curl", "sha256sum"},
 			archive: "/safedep/0.13.0/cli_Linux_x86_64.tar.gz",
 		},
 		{
-			name:    "linux aarch64 with wget and shasum",
+			name:    "linux aarch64 with wget and shasum takes its line after the linux/amd64 line",
 			uname:   []string{"Linux", "aarch64"},
 			tools:   []string{"wget", "shasum"},
 			archive: "/safedep/0.13.0/cli_Linux_arm64.tar.gz",
@@ -231,23 +226,11 @@ func TestInstallShRunsToolInstallFromTheArchiveOfThePlatform(t *testing.T) {
 			tools:   []string{"wget", "sha256sum"},
 			archive: "/safedep/0.13.0/cli_Darwin_all.tar.gz",
 		},
-		{
-			name:    "a manifest with no indentation",
-			uname:   []string{"Linux", "x86_64"},
-			tools:   []string{"curl", "sha256sum"},
-			compact: true,
-			archive: "/safedep/0.13.0/cli_Linux_x86_64.tar.gz",
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pkg := newFakePkg(t)
-			m := publishCLI(t, pkg, cliTarGz(t))
-			if tt.compact {
-				data, err := json.Marshal(m)
-				require.NoError(t, err)
-				pkg.put(manifestPath, data)
-			}
+			publishCLI(t, pkg, cliTarGz(t))
 
 			res := runInstallSh(t, pkg, shInstall{uname: tt.uname, tools: tt.tools})
 
@@ -255,29 +238,26 @@ func TestInstallShRunsToolInstallFromTheArchiveOfThePlatform(t *testing.T) {
 			require.NotNil(t, res.stub, "the script did not run safedep")
 			assert.Equal(t, []string{"tool", "install", "safedep"}, res.stub.Args)
 			assertRanFrom(t, res.stub, res.tmpDir)
-			assert.Equal(t, []string{manifestPath, tt.archive}, pkg.requested())
+			assert.Equal(t, []string{cliIndexPath, tt.archive}, pkg.requested())
 			assertEmptyDir(t, res.tmpDir)
 		})
 	}
 }
 
-// The digest in the manifest is the one check before the CLI runs. An archive that does not match
-// it must never run, whoever changed it on the way.
+// The digest in cli.txt is the one check before the CLI runs. An archive that does not match it
+// must never run, whoever changed it on the way.
 func TestInstallShRunsNothingWhenTheArchiveDigestDiffers(t *testing.T) {
 	pkg := newFakePkg(t)
 	archive := cliTarGz(t)
-	cli := cliArtifacts(pkg.URL(), archive)
-	a := cli["linux/amd64"]
-	a.SHA256 = sha256Hex([]byte("another archive"))
-	cli["linux/amd64"] = a
-	pkg.put(manifestPath, indentedJSON(t, stableManifest(pkg.URL(), cli)))
+	other := sha256Hex([]byte("another archive"))
+	pkg.put(cliIndexPath, cliIndex(withLine(cliLines(pkg.URL(), archive), "linux/amd64", func(l *cliLine) { l.sha256 = other })))
 	pkg.put("/safedep/0.13.0/cli_Linux_x86_64.tar.gz", archive)
 
 	res := runInstallSh(t, pkg, shInstall{uname: []string{"Linux", "x86_64"}, tools: []string{"curl", "sha256sum"}})
 
 	assert.Equal(t, 1, res.code)
 	assert.Equal(t, "safedep-install: error: SHA-256 mismatch for "+pkg.URL()+"/safedep/0.13.0/cli_Linux_x86_64.tar.gz: "+
-		"the manifest gives "+a.SHA256+", the download has "+sha256Hex(archive), errorLine(res.stderr))
+		"cli.txt gives "+other+", the download has "+sha256Hex(archive), errorLine(res.stderr))
 	assert.Nil(t, res.stub, "safedep ran from an archive that failed the digest check")
 	assertEmptyDir(t, res.tmpDir)
 }
@@ -326,98 +306,151 @@ func TestInstallShRunsNothingOnAnUnsupportedPlatform(t *testing.T) {
 	}
 }
 
-// A missing file or a manifest that the script cannot read must stop the install with an error
-// that names the cause, and leave no temporary files.
-func TestInstallShRunsNothingWhenTheManifestOrTheArchiveIsMissing(t *testing.T) {
+// A missing file, or a cli.txt that does not give one clear line for the platform, must stop the
+// install with an error that names the cause, before a download that the script cannot check.
+func TestInstallShRunsNothingWhenCliTxtOrTheArchiveIsMissingOrUnclear(t *testing.T) {
+	const archivePath = "/safedep/0.13.0/cli_Linux_x86_64.tar.gz"
 	tests := []struct {
-		name  string
-		setup func(t *testing.T, pkg *fakePkg)
-		want  func(baseURL string) string
+		name    string
+		lines   func(baseURL string, archive []byte) []cliLine
+		want    func(baseURL string) string
+		fetched []string
 	}{
 		{
-			name:  "no manifest",
-			setup: func(*testing.T, *fakePkg) {},
+			name: "no cli.txt",
 			want: func(baseURL string) string {
-				return "safedep-install: error: cannot download " + baseURL + "/manifest/stable/manifest.json"
+				return "safedep-install: error: cannot download " + baseURL + "/manifest/stable/cli.txt"
 			},
+			fetched: []string{cliIndexPath},
 		},
 		{
-			name: "no archive",
-			setup: func(t *testing.T, pkg *fakePkg) {
-				pkg.put(manifestPath, indentedJSON(t, stableManifest(pkg.URL(), cliArtifacts(pkg.URL(), cliTarGz(t)))))
-			},
+			name:  "no archive",
+			lines: cliLines,
 			want: func(baseURL string) string {
-				return "safedep-install: error: cannot download " + baseURL + "/safedep/0.13.0/cli_Linux_x86_64.tar.gz"
+				return "safedep-install: error: cannot download " + baseURL + archivePath
 			},
+			fetched: []string{cliIndexPath, archivePath},
 		},
 		{
-			name: "no archive for the platform",
-			setup: func(t *testing.T, pkg *fakePkg) {
-				cli := cliArtifacts(pkg.URL(), cliTarGz(t))
-				delete(cli, "linux/amd64")
-				pkg.put(manifestPath, indentedJSON(t, stableManifest(pkg.URL(), cli)))
+			name: "no line for the platform",
+			lines: func(baseURL string, archive []byte) []cliLine {
+				var out []cliLine
+				for _, l := range cliLines(baseURL, archive) {
+					if l.platform != "linux/amd64" {
+						out = append(out, l)
+					}
+				}
+				return out
 			},
-			want: func(string) string {
-				return "safedep-install: error: the manifest has no tools.safedep.artifacts.linux/amd64.url"
-			},
+			want:    func(string) string { return "safedep-install: error: cli.txt has no line for linux/amd64" },
+			fetched: []string{cliIndexPath},
 		},
 		{
-			name: "a manifest that stops early",
-			setup: func(t *testing.T, pkg *fakePkg) {
-				data := indentedJSON(t, stableManifest(pkg.URL(), cliArtifacts(pkg.URL(), cliTarGz(t))))
-				pkg.put(manifestPath, data[:len(data)-3])
+			// The script cannot tell which line the release means, so it takes neither.
+			name: "two lines for the platform",
+			lines: func(baseURL string, archive []byte) []cliLine {
+				lines := cliLines(baseURL, archive)
+				return append(lines, cliLine{"linux/amd64", sha256Hex(archive), baseURL + "/safedep/0.12.0/cli_Linux_x86_64.tar.gz"})
 			},
-			want: func(string) string {
-				return "safedep-install: error: the manifest is not valid JSON, or does not give one plain value for tools.safedep.version"
-			},
+			want:    func(string) string { return "safedep-install: error: cli.txt has more than one line for linux/amd64" },
+			fetched: []string{cliIndexPath},
 		},
 		{
-			// encoding/json keeps the last of two equal keys, and another reader can keep the first.
-			// The script refuses to choose.
-			name: "a manifest that names the archive twice",
-			setup: func(t *testing.T, pkg *fakePkg) {
-				cli := cliArtifacts(pkg.URL(), cliTarGz(t))
-				data := indentedJSON(t, stableManifest(pkg.URL(), cli))
-				url := `"url": "` + cli["linux/amd64"].URL + `"`
-				require.Equal(t, 1, bytes.Count(data, []byte(url)))
-				pkg.put(manifestPath, bytes.Replace(data, []byte(url), []byte(`"url": "`+pkg.URL()+`/other.tar.gz", `+url), 1))
+			name: "a digest field in capitals",
+			lines: func(baseURL string, archive []byte) []cliLine {
+				return withLine(cliLines(baseURL, archive), "linux/amd64", func(l *cliLine) { l.sha256 = strings.ToUpper(l.sha256) })
 			},
 			want: func(string) string {
-				return "safedep-install: error: the manifest is not valid JSON, or does not give one plain value for tools.safedep.artifacts.linux/amd64.url"
+				return "safedep-install: error: cli.txt names a SHA-256 that is not valid: " + strings.ToUpper(sha256Hex(cliTarGz(t)))
 			},
+			fetched: []string{cliIndexPath},
+		},
+		{
+			name: "a digest field that is too short",
+			lines: func(baseURL string, archive []byte) []cliLine {
+				return withLine(cliLines(baseURL, archive), "linux/amd64", func(l *cliLine) { l.sha256 = l.sha256[:63] })
+			},
+			want: func(string) string {
+				return "safedep-install: error: cli.txt names a SHA-256 that is not valid: " + sha256Hex(cliTarGz(t))[:63]
+			},
+			fetched: []string{cliIndexPath},
+		},
+		{
+			name: "a line with a fourth field",
+			lines: func(baseURL string, archive []byte) []cliLine {
+				return withLine(cliLines(baseURL, archive), "linux/amd64", func(l *cliLine) { l.url += " extra" })
+			},
+			want: func(string) string {
+				return "safedep-install: error: the line for linux/amd64 in cli.txt does not have three fields"
+			},
+			fetched: []string{cliIndexPath},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pkg := newFakePkg(t)
-			tt.setup(t, pkg)
+			if tt.lines != nil {
+				pkg.put(cliIndexPath, cliIndex(tt.lines(pkg.URL(), cliTarGz(t))))
+			}
 
 			res := runInstallSh(t, pkg, shInstall{uname: []string{"Linux", "x86_64"}, tools: []string{"curl", "sha256sum"}})
 
 			assert.Equal(t, 1, res.code)
 			assert.Equal(t, tt.want(pkg.URL()), errorLine(res.stderr))
+			assert.Equal(t, tt.fetched, pkg.requested())
 			assert.Nil(t, res.stub)
 			assertEmptyDir(t, res.tmpDir)
 		})
 	}
 }
 
-// The script downloads only from the base URL. A manifest that names another host for the
-// archive fails before any download from that host.
+// The script downloads only from the base URL. A cli.txt that names another host for the archive
+// fails before any download from that host.
 func TestInstallShRefusesAnArchiveOutsideTheBaseURL(t *testing.T) {
 	pkg := newFakePkg(t)
 	other := newFakePkg(t)
 	archive := cliTarGz(t)
-	pkg.put(manifestPath, indentedJSON(t, stableManifest(pkg.URL(), cliArtifacts(other.URL(), archive))))
+	pkg.put(cliIndexPath, cliIndex(cliLines(other.URL(), archive)))
 	other.put("/safedep/0.13.0/cli_Linux_x86_64.tar.gz", archive)
 
 	res := runInstallSh(t, pkg, shInstall{uname: []string{"Linux", "x86_64"}, tools: []string{"curl", "sha256sum"}})
 
 	assert.Equal(t, 1, res.code)
-	assert.Equal(t, "safedep-install: error: the manifest names a CLI archive that is not a .tar.gz under "+pkg.URL()+": "+
+	assert.Equal(t, "safedep-install: error: cli.txt names a CLI archive that is not a .tar.gz under "+pkg.URL()+": "+
 		other.URL()+"/safedep/0.13.0/cli_Linux_x86_64.tar.gz", errorLine(res.stderr))
 	assert.Empty(t, other.requested())
 	assert.Nil(t, res.stub)
+}
+
+// pkg.safedep.io serves each file directly. A redirect means that something is wrong, and
+// following it would send a request to another host before the digest check. So the script stops
+// at a redirect for cli.txt or for the archive, with curl and with wget.
+func TestInstallShStopsAtARedirect(t *testing.T) {
+	const archivePath = "/safedep/0.13.0/cli_Linux_x86_64.tar.gz"
+	for name, path := range map[string]string{"cli.txt": cliIndexPath, "archive": archivePath} {
+		for _, downloader := range []string{"curl", "wget"} {
+			t.Run(name+" with "+downloader, func(t *testing.T) {
+				pkg := newFakePkg(t)
+				other := newFakePkg(t)
+				archive := cliTarGz(t)
+				publishCLI(t, pkg, archive)
+				// The other host serves the same files, so a script that follows the redirect
+				// installs the CLI.
+				publishCLI(t, other, archive)
+				other.put(cliIndexPath, cliIndex(cliLines(pkg.URL(), archive)))
+				pkg.redirect(path, other.URL()+path)
+
+				res := runInstallSh(t, pkg, shInstall{uname: []string{"Linux", "x86_64"}, tools: []string{downloader, "sha256sum"}})
+
+				assert.Equal(t, 1, res.code)
+				assert.Equal(t, "safedep-install: error: the server sent a redirect for "+pkg.URL()+path+
+					". The script does not follow redirects", errorLine(res.stderr))
+				assert.Empty(t, other.requested())
+				assert.Nil(t, res.stub)
+				assertEmptyDir(t, res.tmpDir)
+			})
+		}
+	}
 }
 
 // SAFEDEP_INSTALL_BASE_URL exists for tests. It must not let a plain http URL reach a host other

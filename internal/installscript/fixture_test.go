@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -127,19 +126,25 @@ func sha256Hex(data []byte) string {
 type fakePkg struct {
 	srv *httptest.Server
 
-	mu       sync.Mutex
-	files    map[string][]byte
-	requests []string
+	mu        sync.Mutex
+	files     map[string][]byte
+	redirects map[string]string
+	requests  []string
 }
 
 func newFakePkg(t *testing.T) *fakePkg {
 	t.Helper()
-	f := &fakePkg{files: map[string][]byte{}}
+	f := &fakePkg{files: map[string][]byte{}, redirects: map[string]string{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.requests = append(f.requests, r.URL.Path)
 		data, ok := f.files[r.URL.Path]
+		target, redirect := f.redirects[r.URL.Path]
 		f.mu.Unlock()
+		if redirect {
+			http.Redirect(w, r, target, http.StatusFound)
+			return
+		}
 		if !ok {
 			http.NotFound(w, r)
 			return
@@ -169,6 +174,13 @@ func (f *fakePkg) put(path string, data []byte) {
 	f.files[path] = data
 }
 
+// redirect answers a request for path with a 302 to target.
+func (f *fakePkg) redirect(path, target string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.redirects[path] = target
+}
+
 // requested returns the paths that clients asked for, in order. The fetch of the script itself is
 // left out, so a test sees only what the script did.
 func (f *fakePkg) requested() []string {
@@ -186,48 +198,25 @@ func (f *fakePkg) requested() []string {
 // scriptPath is where a test serves an install script, as /cli and /cli.ps1 are on pkg.safedep.io.
 const scriptPath = "/script"
 
-const manifestPath = "/manifest/stable/manifest.json"
+const cliIndexPath = "/manifest/stable/cli.txt"
 
-// manifest has the fields of the tool manifest that publish.yml of safedep/packages writes
-// (schema.Manifest in schema/manifest.go there). Its JSON keys match that schema.
-type manifest struct {
-	Schema    int                     `json:"schema"`
-	Channel   string                  `json:"channel"`
-	Serial    uint64                  `json:"serial"`
-	Suite     string                  `json:"suite"`
-	IssuedAt  time.Time               `json:"issued_at"`
-	ExpiresAt time.Time               `json:"expires_at"`
-	UseCases  map[string]string       `json:"use_cases"`
-	Revoked   map[string][]string     `json:"revoked"`
-	Tools     map[string]manifestTool `json:"tools"`
+// cliLine is one line of cli.txt: the CLI archive of one platform.
+type cliLine struct {
+	platform, sha256, url string
 }
 
-type manifestTool struct {
-	Version    string                      `json:"version"`
-	MinVersion string                      `json:"min_version"`
-	Allowed    []allowedVersion            `json:"allowed"`
-	Artifacts  map[string]manifestArtifact `json:"artifacts"`
+// cliIndex returns cli.txt as manifest.sh of safedep/packages writes it: one line for each
+// platform, in the order of the lines given, with the fields split by one space and a final
+// newline.
+func cliIndex(lines []cliLine) []byte {
+	var b strings.Builder
+	for _, l := range lines {
+		b.WriteString(l.platform + " " + l.sha256 + " " + l.url + "\n")
+	}
+	return []byte(b.String())
 }
 
-type allowedVersion struct {
-	Version      string `json:"version"`
-	Record       string `json:"record"`
-	RecordSHA256 string `json:"record_sha256"`
-}
-
-type manifestArtifact struct {
-	URL                string            `json:"url"`
-	SHA256             string            `json:"sha256"`
-	Files              map[string]string `json:"files"`
-	Checksums          string            `json:"checksums"`
-	Bundle             string            `json:"bundle"`
-	SourceRepositoryID string            `json:"source_repository_id"`
-	SourceWorkflow     string            `json:"source_workflow"`
-	SourceRef          string            `json:"source_ref"`
-	SourceCommit       string            `json:"source_commit"`
-}
-
-// cliArchiveNames are the archive names of the CLI for each platform key, as products.yaml of
+// cliArchiveNames are the archive names of the CLI for each platform, as products.yaml of
 // safedep/packages gives them.
 var cliArchiveNames = map[string]string{
 	"darwin/all":    "cli_Darwin_all.tar.gz",
@@ -238,74 +227,29 @@ var cliArchiveNames = map[string]string{
 
 const cliVersion = "0.13.0"
 
-// cliArtifacts returns the artifacts of the CLI release cliVersion for each platform key, each
-// with the digest of archive, under baseURL.
-func cliArtifacts(baseURL string, archive []byte) map[string]manifestArtifact {
-	out := map[string]manifestArtifact{}
-	for platform, name := range cliArchiveNames {
-		out[platform] = artifact(baseURL, "safedep", cliVersion, name, archive)
+// cliLines returns the lines of the CLI release cliVersion under baseURL, sorted by platform as
+// manifest.sh sorts them, each with the digest of archive. The line of a platform comes after the
+// lines of the platforms that sort before it, so a reader that takes the first line gets another
+// archive.
+func cliLines(baseURL string, archive []byte) []cliLine {
+	var lines []cliLine
+	for _, platform := range []string{"darwin/all", "linux/amd64", "linux/arm64", "windows/amd64"} {
+		lines = append(lines, cliLine{
+			platform: platform,
+			sha256:   sha256Hex(archive),
+			url:      baseURL + "/safedep/" + cliVersion + "/" + cliArchiveNames[platform],
+		})
 	}
-	return out
+	return lines
 }
 
-func artifact(baseURL, tool, version, name string, archive []byte) manifestArtifact {
-	dir := baseURL + "/" + tool + "/" + version + "/"
-	return manifestArtifact{
-		URL:                dir + name,
-		SHA256:             sha256Hex(archive),
-		Files:              map[string]string{tool: sha256Hex([]byte(tool))},
-		Checksums:          dir + "checksums.txt",
-		Bundle:             dir + "checksums.txt.sigstore.json",
-		SourceRepositoryID: "1156040193",
-		SourceWorkflow:     ".github/workflows/goreleaser.yml",
-		SourceRef:          "refs/tags/v" + version,
-		SourceCommit:       "3f9a1c2b4d5e6f708192a3b4c5d6e7f809a1b2c3",
-	}
-}
-
-// stableManifest returns a manifest of the stable channel with the CLI artifacts that the test
-// gives. pmg sorts before safedep and has the same platform keys, so a reader that takes the first
-// match of a platform key gets the pmg archive.
-func stableManifest(baseURL string, cli map[string]manifestArtifact) manifest {
-	tool := func(name, version string, artifacts map[string]manifestArtifact) manifestTool {
-		return manifestTool{
-			Version:    version,
-			MinVersion: version,
-			Allowed: []allowedVersion{{
-				Version:      version,
-				Record:       baseURL + "/" + name + "/" + version + "/release.json",
-				RecordSHA256: sha256Hex([]byte(name + version)),
-			}},
-			Artifacts: artifacts,
+// withLine returns the lines with the line of a platform changed by edit.
+func withLine(lines []cliLine, platform string, edit func(*cliLine)) []cliLine {
+	out := append([]cliLine{}, lines...)
+	for i := range out {
+		if out[i].platform == platform {
+			edit(&out[i])
 		}
 	}
-	pmgArtifacts := map[string]manifestArtifact{
-		"darwin/all":    artifact(baseURL, "pmg", "0.38.1", "pmg_Darwin_all.tar.gz", []byte("pmg")),
-		"linux/amd64":   artifact(baseURL, "pmg", "0.38.1", "pmg_Linux_x86_64.tar.gz", []byte("pmg")),
-		"linux/arm64":   artifact(baseURL, "pmg", "0.38.1", "pmg_Linux_arm64.tar.gz", []byte("pmg")),
-		"windows/amd64": artifact(baseURL, "pmg", "0.38.1", "pmg_Windows_x86_64.zip", []byte("pmg")),
-	}
-	issued := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
-	return manifest{
-		Schema:    1,
-		Channel:   "stable",
-		Serial:    412,
-		Suite:     "26.12.412",
-		IssuedAt:  issued,
-		ExpiresAt: issued.Add(14 * 24 * time.Hour),
-		UseCases:  map[string]string{"packages": "pmg"},
-		Revoked:   map[string][]string{},
-		Tools: map[string]manifestTool{
-			"pmg":     tool("pmg", "0.38.1", pmgArtifacts),
-			"safedep": tool("safedep", cliVersion, cli),
-		},
-	}
-}
-
-// indentedJSON encodes the manifest as publish.yml writes it: indented, with a final newline.
-func indentedJSON(t *testing.T, m manifest) []byte {
-	t.Helper()
-	data, err := json.MarshalIndent(m, "", "  ")
-	require.NoError(t, err)
-	return append(data, '\n')
+	return out
 }

@@ -141,17 +141,17 @@ func cliZip(t *testing.T) []byte {
 
 const windowsArchive = "/safedep/0.13.0/cli_Windows_x86_64.zip"
 
-// publishWindowsCLI serves a manifest that names the archive for each platform, and the archive of
-// Windows.
+// publishWindowsCLI serves cli.txt with a line for each platform, and the archive of Windows.
+// The windows/amd64 line sorts last, so a reader that takes the first line gets another archive.
 func publishWindowsCLI(t *testing.T, pkg *fakePkg, archive []byte) {
 	t.Helper()
-	pkg.put(manifestPath, indentedJSON(t, stableManifest(pkg.URL(), cliArtifacts(pkg.URL(), archive))))
+	pkg.put(cliIndexPath, cliIndex(cliLines(pkg.URL(), archive)))
 	pkg.put(windowsArchive, archive)
 }
 
-// The paved path of the CLI on Windows: the script takes the x64 archive from the manifest, checks
-// it and hands over to `safedep tool install safedep`. Windows on Arm and a 32-bit PowerShell on
-// 64-bit Windows take the x64 archive too.
+// The paved path of the CLI on Windows: the script takes the windows/amd64 line of cli.txt, checks
+// the archive and hands over to `safedep tool install safedep`. Windows on Arm and a 32-bit
+// PowerShell on 64-bit Windows take the x64 archive too.
 func TestInstallPs1RunsToolInstallFromTheWindowsArchive(t *testing.T) {
 	tests := []struct {
 		name string
@@ -172,28 +172,25 @@ func TestInstallPs1RunsToolInstallFromTheWindowsArchive(t *testing.T) {
 			require.NotNil(t, res.stub, "the script did not run safedep.exe: %s", res.output)
 			assert.Equal(t, []string{"tool", "install", "safedep"}, res.stub.Args)
 			assertRanFrom(t, res.stub, res.tmpDir)
-			assert.Equal(t, []string{manifestPath, windowsArchive}, pkg.requested())
+			assert.Equal(t, []string{cliIndexPath, windowsArchive}, pkg.requested())
 			assertEmptyDir(t, res.tmpDir)
 		})
 	}
 }
 
-// An archive that does not match the digest of the manifest must never run.
+// An archive that does not match the digest of cli.txt must never run.
 func TestInstallPs1RunsNothingWhenTheArchiveDigestDiffers(t *testing.T) {
 	pkg := newFakePkg(t)
 	archive := cliZip(t)
-	cli := cliArtifacts(pkg.URL(), archive)
-	a := cli["windows/amd64"]
-	a.SHA256 = sha256Hex([]byte("another archive"))
-	cli["windows/amd64"] = a
-	pkg.put(manifestPath, indentedJSON(t, stableManifest(pkg.URL(), cli)))
+	other := sha256Hex([]byte("another archive"))
+	pkg.put(cliIndexPath, cliIndex(withLine(cliLines(pkg.URL(), archive), "windows/amd64", func(l *cliLine) { l.sha256 = other })))
 	pkg.put(windowsArchive, archive)
 
 	res := runInstallPs1(t, pkg, psInstall{})
 
 	assert.NotEqual(t, 0, res.code)
 	assert.Contains(t, res.output, "safedep-install: error: SHA-256 mismatch")
-	assert.Equal(t, []string{manifestPath, windowsArchive}, pkg.requested())
+	assert.Equal(t, []string{cliIndexPath, windowsArchive}, pkg.requested())
 	assert.Nil(t, res.stub, "safedep.exe ran from an archive that failed the digest check")
 	assertEmptyDir(t, res.tmpDir)
 }
@@ -211,45 +208,79 @@ func TestInstallPs1RunsNothingOnAnUnsupportedArchitecture(t *testing.T) {
 	assert.Nil(t, res.stub)
 }
 
-// A missing file or a manifest without the Windows archive stops the install with an error that
-// names the cause.
-func TestInstallPs1RunsNothingWhenTheManifestOrTheArchiveIsMissing(t *testing.T) {
+// A missing file, or a cli.txt that does not give one clear line for windows/amd64, stops the
+// install with an error that names the cause, before a download that the script cannot check.
+func TestInstallPs1RunsNothingWhenCliTxtOrTheArchiveIsMissingOrUnclear(t *testing.T) {
 	tests := []struct {
-		name  string
-		setup func(t *testing.T, pkg *fakePkg)
-		want  string
+		name    string
+		lines   func(baseURL string, archive []byte) []cliLine
+		want    string
+		fetched []string
 	}{
 		{
-			name:  "no manifest",
-			setup: func(*testing.T, *fakePkg) {},
-			want:  "safedep-install: error: cannot download",
+			name:    "no cli.txt",
+			want:    "safedep-install: error: cannot download",
+			fetched: []string{cliIndexPath},
 		},
 		{
-			name: "no archive",
-			setup: func(t *testing.T, pkg *fakePkg) {
-				pkg.put(manifestPath, indentedJSON(t, stableManifest(pkg.URL(), cliArtifacts(pkg.URL(), cliZip(t)))))
-			},
-			want: "safedep-install: error: cannot download",
+			name:    "no archive",
+			lines:   cliLines,
+			want:    "safedep-install: error: cannot download",
+			fetched: []string{cliIndexPath, windowsArchive},
 		},
 		{
-			name: "no archive for the platform",
-			setup: func(t *testing.T, pkg *fakePkg) {
-				cli := cliArtifacts(pkg.URL(), cliZip(t))
-				delete(cli, "windows/amd64")
-				pkg.put(manifestPath, indentedJSON(t, stableManifest(pkg.URL(), cli)))
+			name: "no line for the platform",
+			lines: func(baseURL string, archive []byte) []cliLine {
+				var out []cliLine
+				for _, l := range cliLines(baseURL, archive) {
+					if l.platform != "windows/amd64" {
+						out = append(out, l)
+					}
+				}
+				return out
 			},
-			want: "safedep-install: error: the manifest has no",
+			want:    "safedep-install: error: cli.txt has no line for windows/amd64",
+			fetched: []string{cliIndexPath},
+		},
+		{
+			// The script cannot tell which line the release means, so it takes neither.
+			name: "two lines for the platform",
+			lines: func(baseURL string, archive []byte) []cliLine {
+				lines := cliLines(baseURL, archive)
+				return append(lines, cliLine{"windows/amd64", sha256Hex(archive), baseURL + "/safedep/0.12.0/cli_Windows_x86_64.zip"})
+			},
+			want:    "safedep-install: error: cli.txt has more than one line for windows/amd64",
+			fetched: []string{cliIndexPath},
+		},
+		{
+			name: "a digest field in capitals",
+			lines: func(baseURL string, archive []byte) []cliLine {
+				return withLine(cliLines(baseURL, archive), "windows/amd64", func(l *cliLine) { l.sha256 = strings.ToUpper(l.sha256) })
+			},
+			want:    "safedep-install: error: cli.txt names a SHA-256 that is not valid",
+			fetched: []string{cliIndexPath},
+		},
+		{
+			name: "a line with a fourth field",
+			lines: func(baseURL string, archive []byte) []cliLine {
+				return withLine(cliLines(baseURL, archive), "windows/amd64", func(l *cliLine) { l.url += " extra" })
+			},
+			want:    "safedep-install: error: the line for windows/amd64 in cli.txt does not have three fields",
+			fetched: []string{cliIndexPath},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pkg := newFakePkg(t)
-			tt.setup(t, pkg)
+			if tt.lines != nil {
+				pkg.put(cliIndexPath, cliIndex(tt.lines(pkg.URL(), cliZip(t))))
+			}
 
 			res := runInstallPs1(t, pkg, psInstall{})
 
 			assert.NotEqual(t, 0, res.code)
 			assert.Contains(t, res.output, tt.want)
+			assert.Equal(t, tt.fetched, pkg.requested())
 			assert.Nil(t, res.stub)
 			assertEmptyDir(t, res.tmpDir)
 		})
@@ -261,15 +292,42 @@ func TestInstallPs1RefusesAnArchiveOutsideTheBaseURL(t *testing.T) {
 	pkg := newFakePkg(t)
 	other := newFakePkg(t)
 	archive := cliZip(t)
-	pkg.put(manifestPath, indentedJSON(t, stableManifest(pkg.URL(), cliArtifacts(other.URL(), archive))))
+	pkg.put(cliIndexPath, cliIndex(cliLines(other.URL(), archive)))
 	other.put(windowsArchive, archive)
 
 	res := runInstallPs1(t, pkg, psInstall{})
 
 	assert.NotEqual(t, 0, res.code)
-	assert.Contains(t, res.output, "safedep-install: error: the manifest names a CLI archive")
+	assert.Contains(t, res.output, "safedep-install: error: cli.txt names a CLI archive")
 	assert.Empty(t, other.requested())
 	assert.Nil(t, res.stub)
+}
+
+// pkg.safedep.io serves each file directly. A redirect means that something is wrong, and
+// following it would send a request to another host before the digest check. So the script stops
+// at a redirect for cli.txt or for the archive.
+func TestInstallPs1StopsAtARedirect(t *testing.T) {
+	for name, path := range map[string]string{"cli.txt": cliIndexPath, "archive": windowsArchive} {
+		t.Run(name, func(t *testing.T) {
+			pkg := newFakePkg(t)
+			other := newFakePkg(t)
+			archive := cliZip(t)
+			publishWindowsCLI(t, pkg, archive)
+			// The other host serves the same files, so a script that follows the redirect installs
+			// the CLI.
+			publishWindowsCLI(t, other, archive)
+			other.put(cliIndexPath, cliIndex(cliLines(pkg.URL(), archive)))
+			pkg.redirect(path, other.URL()+path)
+
+			res := runInstallPs1(t, pkg, psInstall{})
+
+			assert.NotEqual(t, 0, res.code)
+			assert.Contains(t, res.output, "safedep-install: error: the server sent a redirect for")
+			assert.Empty(t, other.requested())
+			assert.Nil(t, res.stub)
+			assertEmptyDir(t, res.tmpDir)
+		})
+	}
 }
 
 // SAFEDEP_INSTALL_BASE_URL exists for tests. It must not let a plain http URL reach a host other

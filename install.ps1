@@ -3,15 +3,19 @@
 #
 #   irm https://pkg.safedep.io/cli.ps1 | iex
 #
-# The script does three things (design 6.12 of the unified SafeDep CLI spec):
-#   1. It reads the tool manifest of the stable channel, picks the CLI archive for Windows x64,
-#      downloads it from pkg.safedep.io and checks the SHA-256 that the manifest gives.
+# The script does three things:
+#   1. It reads cli.txt of the stable channel at pkg.safedep.io. cli.txt has one line for each
+#      platform of the CLI: "<platform> <sha256> <url>". The script takes the windows/amd64 line,
+#      downloads the archive and checks its SHA-256.
 #   2. It unpacks the CLI into a temporary folder.
 #   3. It runs `safedep tool install safedep` from that folder. The CLI checks the signatures and
 #      writes the user tool cache, the receipt, the user folder and the user PATH entry.
 # The script holds no PATH logic and no receipt logic. One code path in the CLI owns both.
 #
 # It runs on Windows PowerShell 5.1 and on PowerShell 7.
+#
+# It does not follow redirects: pkg.safedep.io serves each file directly, so a redirect means that
+# something is wrong, and a redirect could send a request to another host before the digest check.
 #
 # SAFEDEP_INSTALL_BASE_URL replaces https://pkg.safedep.io for tests. It takes an https URL, or an
 # http URL to 127.0.0.1 or localhost with a port.
@@ -29,28 +33,32 @@
         throw "safedep-install: error: $Message"
     }
 
+    # Downloads one file and refuses a redirect. pkg.safedep.io serves each file directly, so a
+    # redirect means that something is wrong. A redirect could also send a request to another host
+    # before the digest check. With -MaximumRedirection 0, Windows PowerShell 5.1 raises an error on
+    # a redirect, and PowerShell 7 can return the redirect response. Both paths stop here.
     function Save-Url([string]$Url, [string]$Path) {
+        $redirect = "the server sent a redirect for $Url. The script does not follow redirects"
         try {
-            Invoke-WebRequest -Uri $Url -OutFile $Path -UseBasicParsing
+            $response = Invoke-WebRequest -Uri $Url -OutFile $Path -PassThru -UseBasicParsing -MaximumRedirection 0 -ErrorAction Stop
+            $status = [int]$response.StatusCode
         } catch {
+            $status = 0
+            $property = $_.Exception.PSObject.Properties['Response']
+            if ($null -ne $property -and $null -ne $property.Value) {
+                $status = [int]$property.Value.StatusCode
+            }
+            if (($status -ge 300 -and $status -lt 400) -or $_.Exception.Message -match 'redirect') {
+                Stop-Install $redirect
+            }
             Stop-Install "cannot download ${Url}: $($_.Exception.Message)"
         }
-    }
-
-    # Returns the string at a path of names in the manifest. The manifest keys hold no dot, so the
-    # path names one value.
-    function Get-ManifestString($Manifest, [string[]]$Path) {
-        $value = $Manifest
-        foreach ($name in $Path) {
-            if ($null -eq $value) { break }
-            $property = $value.PSObject.Properties[$name]
-            if ($null -eq $property) { $value = $null; break }
-            $value = $property.Value
+        if ($status -ge 300 -and $status -lt 400) {
+            Stop-Install $redirect
         }
-        if ($value -isnot [string] -or $value -eq '') {
-            Stop-Install "the manifest has no $($Path -join '.')"
+        if ($status -ne 200) {
+            Stop-Install "cannot download ${Url}: HTTP status $status"
         }
-        return $value
     }
 
     $baseUrl = 'https://pkg.safedep.io'
@@ -84,34 +92,38 @@
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ('safedep-install-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tmp | Out-Null
     try {
-        $manifestPath = Join-Path $tmp 'manifest.json'
-        Save-Url "$baseUrl/manifest/stable/manifest.json" $manifestPath
-        try {
-            $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
-        } catch {
-            Stop-Install "the manifest is not valid JSON: $($_.Exception.Message)"
+        $indexPath = Join-Path $tmp 'cli.txt'
+        Save-Url "$baseUrl/manifest/stable/cli.txt" $indexPath
+        # A second line for the platform is an error, because the script cannot tell which one the
+        # release means.
+        $lines = @(Get-Content -LiteralPath $indexPath -Encoding UTF8 | Where-Object { ($_ -split ' ')[0] -ceq $platform })
+        if ($lines.Count -eq 0) {
+            Stop-Install "cli.txt has no line for $platform"
         }
-        $version = Get-ManifestString $manifest @('tools', 'safedep', 'version')
-        $archiveUrl = Get-ManifestString $manifest @('tools', 'safedep', 'artifacts', $platform, 'url')
-        $want = Get-ManifestString $manifest @('tools', 'safedep', 'artifacts', $platform, 'sha256')
+        if ($lines.Count -gt 1) {
+            Stop-Install "cli.txt has more than one line for $platform"
+        }
+        $fields = @($lines[0] -split ' ')
+        if ($fields.Count -ne 3) {
+            Stop-Install "the line for $platform in cli.txt does not have three fields"
+        }
+        $want = $fields[1]
+        $archiveUrl = $fields[2]
 
-        if ($version -cnotmatch '^[0-9A-Za-z.+-]+$') {
-            Stop-Install "the manifest names a CLI version that is not valid: $version"
-        }
         if (-not $archiveUrl.StartsWith("$baseUrl/", [StringComparison]::Ordinal) -or
             -not $archiveUrl.EndsWith('.zip', [StringComparison]::Ordinal)) {
-            Stop-Install "the manifest names a CLI archive that is not a .zip under ${baseUrl}: $archiveUrl"
+            Stop-Install "cli.txt names a CLI archive that is not a .zip under ${baseUrl}: $archiveUrl"
         }
         if ($want -cnotmatch '^[0-9a-f]{64}$') {
-            Stop-Install "the manifest names a SHA-256 that is not valid: $want"
+            Stop-Install "cli.txt names a SHA-256 that is not valid: $want"
         }
 
-        Write-Host "safedep-install: downloading SafeDep CLI $version for $platform"
+        Write-Host "safedep-install: downloading $archiveUrl"
         $archivePath = Join-Path $tmp 'cli.zip'
         Save-Url $archiveUrl $archivePath
         $got = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($got -cne $want) {
-            Stop-Install "SHA-256 mismatch for ${archiveUrl}: the manifest gives $want, the download has $got"
+            Stop-Install "SHA-256 mismatch for ${archiveUrl}: cli.txt gives $want, the download has $got"
         }
 
         $cliDir = Join-Path $tmp 'cli'

@@ -439,8 +439,17 @@ func TestInstallShStopsAtARedirect(t *testing.T) {
 				publishCLI(t, other, archive)
 				other.put(cliIndexPath, cliIndex(cliLines(pkg.URL(), archive)))
 				pkg.redirect(path, other.URL()+path)
+				// The config files of a user can turn redirects back on. The script must refuse a
+				// redirect all the same.
+				home := t.TempDir()
+				require.NoError(t, os.WriteFile(filepath.Join(home, ".curlrc"), []byte("location\n"), 0o600))
+				require.NoError(t, os.WriteFile(filepath.Join(home, ".wgetrc"), []byte("max_redirect = 5\n"), 0o600))
 
-				res := runInstallSh(t, pkg, shInstall{uname: []string{"Linux", "x86_64"}, tools: []string{downloader, "sha256sum"}})
+				res := runInstallSh(t, pkg, shInstall{
+					uname: []string{"Linux", "x86_64"},
+					tools: []string{downloader, "sha256sum"},
+					env:   []string{"HOME=" + home},
+				})
 
 				assert.Equal(t, 1, res.code)
 				assert.Equal(t, "safedep-install: error: the server sent a redirect for "+pkg.URL()+path+

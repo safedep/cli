@@ -117,11 +117,14 @@ check_tools() {
 # before the digest check.
 download() {
   if [ "$DOWNLOADER" = curl ]; then
-    # Without -L curl does not follow a redirect, and -f does not fail on one. So the script checks
-    # the status code.
-    if ! code=$(curl --proto "$PROTO" --tlsv1.2 --globoff -fsS -w '%{http_code}' -o "$2" "$1"); then
+    # Without -L curl does not follow a redirect, and -f does not fail on one, so the script checks
+    # the status code. A "location" line in ~/.curlrc turns -L on. --max-redirs 0 then makes curl
+    # stop with exit 47 before it sends a request to the next host. The script keeps ~/.curlrc,
+    # because a proxy or a CA bundle can be set there.
+    code=$(curl --proto "$PROTO" --tlsv1.2 --globoff --max-redirs 0 -fsS -w '%{http_code}' -o "$2" "$1") || {
+      [ "$?" -eq 47 ] && fail "the server sent a redirect for $1. The script does not follow redirects"
       fail "cannot download $1"
-    fi
+    }
     case $code in
       200) ;;
       3??) fail "the server sent a redirect for $1. The script does not follow redirects" ;;

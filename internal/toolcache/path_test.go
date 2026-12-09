@@ -56,6 +56,12 @@ func TestEnsurePathAddsOneBlockAndRemovePathTakesItOut(t *testing.T) {
 			afterRemove: "export EDITOR=vim\r\nalias ll='ls -l'\r\n",
 		},
 		{
+			name:        "a current block with CRLF line endings becomes LF",
+			original:    ptr("A=1\r\n" + strings.ReplaceAll(zshBlock, "\n", "\r\n") + "B=2\r\n"),
+			afterEnsure: "A=1\r\n" + zshBlock + "B=2\r\n",
+			afterRemove: "A=1\r\nB=2\r\n",
+		},
+		{
 			name:        "an older block stays in its place",
 			original:    ptr("A=1\n# >>> safedep PATH >>>\nexport PATH=old\n# <<< safedep PATH <<<\nB=2\n"),
 			afterEnsure: "A=1\n" + zshBlock + "B=2\n",

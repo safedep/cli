@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -797,6 +798,70 @@ func TestUninstallKeepsAFileThatAPersonPutWhereAVersionFolderWas(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, res.Kept, verDir)
 	assert.Equal(t, "notes", readString(t, verDir))
+}
+
+func TestUninstallKeepsTheReceiptWhenItCannotRemoveAnEmptyVersionFolder(t *testing.T) {
+	// A version folder with files of a person stays. A removal that fails
+	// for another reason is an error, so the receipt stays and the next
+	// uninstall removes the folder.
+	s, _ := testStore(t, "linux")
+	_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+	require.NoError(t, err)
+	verDir := filepath.Join(s.layout.toolDir("pmg"), "1.2.0")
+	removeEntry = func(root *os.Root, name string) error {
+		if filepath.Join(root.Name(), name) == verDir {
+			return os.ErrPermission
+		}
+		return root.Remove(name)
+	}
+	t.Cleanup(func() { removeEntry = (*os.Root).Remove })
+
+	_, err = s.Uninstall("pmg", nil)
+
+	require.ErrorIs(t, err, os.ErrPermission)
+	after, err := s.Receipt("pmg")
+	require.NoError(t, err)
+	assert.Contains(t, after.Actions, Action{Kind: ActionDir, Path: verDir})
+
+	removeEntry = (*os.Root).Remove
+	_, err = s.Uninstall("pmg", nil)
+	require.NoError(t, err)
+	assert.NoDirExists(t, s.layout.toolDir("pmg"))
+}
+
+func TestUninstallKeepsTheReceiptWhenItCannotReadACachedFile(t *testing.T) {
+	// A cached file that Uninstall cannot read is not proof that a person
+	// replaced it. The receipt stays, so the next uninstall removes the file
+	// after the read works again.
+	s, _ := testStore(t, "linux")
+	_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+	require.NoError(t, err)
+	before, err := s.Receipt("pmg")
+	require.NoError(t, err)
+	license := filepath.Join(s.layout.toolDir("pmg"), "1.2.0", "LICENSE")
+	i := slices.IndexFunc(before.Actions, func(a Action) bool { return a.Path == license })
+	require.GreaterOrEqual(t, i, 0)
+	licenseAction := before.Actions[i]
+	openFile = func(path string) (*os.File, error) {
+		if path == license {
+			return nil, os.ErrPermission
+		}
+		return os.Open(path)
+	}
+	t.Cleanup(func() { openFile = os.Open })
+
+	_, err = s.Uninstall("pmg", nil)
+
+	require.ErrorIs(t, err, os.ErrPermission)
+	after, err := s.Receipt("pmg")
+	require.NoError(t, err)
+	assert.Contains(t, after.Actions, licenseAction)
+	assert.FileExists(t, license)
+
+	openFile = os.Open
+	_, err = s.Uninstall("pmg", nil)
+	require.NoError(t, err)
+	assert.NoDirExists(t, s.layout.toolDir("pmg"))
 }
 
 func TestInstallPutsBackACopyThatAnotherOwnerWroteDuringTheInstall(t *testing.T) {

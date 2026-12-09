@@ -82,7 +82,7 @@ func fillTemp(f *os.File, r io.Reader, perm os.FileMode) error {
 }
 
 func fileDigest(path string) (string, error) {
-	f, err := os.Open(path)
+	f, err := openFile(path)
 	if err != nil {
 		return "", err
 	}
@@ -167,6 +167,10 @@ func removeIfExists(dir, path string) (bool, error) {
 	}
 	return err == nil, err
 }
+
+// openFile opens a file to read its digest. A test replaces it to fail a
+// read, which a file with no read permission does.
+var openFile = os.Open
 
 // removeEntry removes one file or link in root. A test replaces it to fail a
 // removal, which Windows does when a program holds the file open.

@@ -184,9 +184,9 @@ func findBlocks(content []byte) ([]blockSpan, error) {
 }
 
 // withBlock returns content with exactly one block that holds lines. A file
-// that has the block already comes back unchanged. A changed block is
-// replaced where it stands, so the PATH order that the user chose holds. A
-// new block goes at the end. The block always has LF line endings, also in
+// that has the block already, with LF line endings, comes back unchanged. A
+// changed block is replaced where it stands, so the PATH order that the user
+// chose holds. A new block goes at the end. The block always has LF line endings, also in
 // a file with CRLF: bash reads "in\r" as another word and refuses the case
 // statement.
 func withBlock(content []byte, lines []string) ([]byte, error) {
@@ -195,7 +195,8 @@ func withBlock(content []byte, lines []string) ([]byte, error) {
 		return nil, err
 	}
 	block := []byte(strings.Join(lines, "\n") + "\n")
-	if len(spans) == 1 && equalLines(spans[0].lines, lines) {
+	if len(spans) == 1 && equalLines(spans[0].lines, lines) &&
+		!bytes.ContainsRune(content[spans[0].start:spans[0].end], '\r') {
 		return content, nil
 	}
 	if len(spans) == 0 {

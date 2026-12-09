@@ -318,8 +318,9 @@ func (s *Store) undo(tool string, a Action) (bool, error) {
 		if !within(toolDir, a.Path) || a.Path == toolDir {
 			return false, fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, toolDir)
 		}
-		if !s.ownsFile(tool, a) {
-			return false, nil
+		owns, err := s.ownsFile(tool, a)
+		if err != nil || !owns {
+			return false, err
 		}
 		return removeIfExists(toolDir, a.Path)
 	case ActionDir:
@@ -335,11 +336,11 @@ func (s *Store) undo(tool string, a Action) (bool, error) {
 			return false, nil
 		}
 		removed, err := removeIfExists(toolDir, a.Path)
-		if err != nil {
+		if err != nil && hasEntries(a.Path) {
 			// A folder with files that the CLI did not place stays.
 			return false, nil
 		}
-		return removed, nil
+		return removed, err
 	case ActionLink, ActionCopy:
 		if filepath.Dir(a.Path) != s.layout.Links {
 			return false, fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, s.layout.Links)
@@ -356,13 +357,33 @@ func (s *Store) undo(tool string, a Action) (bool, error) {
 // ownsFile reports whether the path of a file action holds the file that the
 // CLI placed: a regular file with the recorded digest, reached through
 // folders inside the tool folder. A person can replace the file, or a
-// version folder with a link to another folder. Uninstall keeps both.
-func (s *Store) ownsFile(tool string, a Action) bool {
-	if !s.resolvesInToolDir(tool, filepath.Dir(a.Path)) {
-		return false
+// version folder with a link to another folder. Uninstall keeps both. A
+// file that it cannot read is an error, so the receipt stays and a later
+// uninstall can remove the file.
+func (s *Store) ownsFile(tool string, a Action) (bool, error) {
+	dir := filepath.Dir(a.Path)
+	if !s.resolvesInToolDir(tool, dir) {
+		return false, nil
+	}
+	// A person can put a file where the version folder was. No cached file
+	// is under it then.
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return false, nil
 	}
 	digest, err := regularDigest(a.Path)
-	return err == nil && digest != "" && digest == a.SHA256
+	if errors.Is(err, ErrNotOwned) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return digest != "" && digest == a.SHA256, nil
+}
+
+// hasEntries reports whether path is a folder that holds at least one entry.
+func hasEntries(path string) bool {
+	entries, err := os.ReadDir(path)
+	return err == nil && len(entries) > 0
 }
 
 // resolvesInToolDir reports whether path, after the links in it resolve, is

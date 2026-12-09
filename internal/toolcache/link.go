@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 
 	"github.com/safedep/dry/log"
 )
@@ -23,19 +24,20 @@ func (s *Store) linkAction(file Action, name string) Action {
 }
 
 // checkLink refuses a link path that holds something the CLI did not write:
-// a pmg from an install script in ~/.local/bin, a link into Homebrew, or a
-// copy whose bytes changed.
+// a pmg from an install script in ~/.local/bin, a link into Homebrew, a link
+// that a person pointed at another file, or a copy whose bytes changed. The
+// path may hold the new link or copy, or one that the old receipt names.
 func (s *Store) checkLink(tool string, a Action, old Receipt) error {
 	if _, err := os.Lstat(a.Path); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
 		return err
 	}
-	if s.ownsLinkPath(tool, a) {
+	if s.ownsRecordedLink(tool, a) {
 		return nil
 	}
 	for _, o := range old.Actions {
-		if o.Kind == a.Kind && o.Path == a.Path && s.ownsLinkPath(tool, o) {
+		if o.Kind == a.Kind && o.Path == a.Path && s.ownsRecordedLink(tool, o) {
 			return nil
 		}
 	}
@@ -69,10 +71,8 @@ func (s *Store) ownsLinkPath(tool string, a Action) bool {
 
 // ownsRecordedLink reports whether the path of a link or copy action holds
 // that action itself: a copy with the recorded digest, or a link to the
-// recorded target. ownsLinkPath accepts any target in the tool folder, so
-// that an install can replace the link of an earlier version. Uninstall and
-// Owns need the link of the receipt, because a person can point the link at
-// another file in the tool folder.
+// recorded target. A link into the tool folder is not enough, because a
+// person can point the link at another file in that folder.
 func (s *Store) ownsRecordedLink(tool string, a Action) bool {
 	if !s.ownsLinkPath(tool, a) {
 		return false
@@ -115,10 +115,11 @@ func ensureUserDir(path string) error {
 }
 
 // writeLink points the link path at its target. It writes nothing when the
-// path already holds the right link or bytes.
-func (s *Store) writeLink(a Action, tool string) (bool, error) {
+// path already holds the right link or bytes. old is the receipt before the
+// install, whose link or copy the new one may replace.
+func (s *Store) writeLink(a Action, tool string, old Receipt) (bool, error) {
 	if a.Kind == ActionCopy {
-		return writeCopy(a)
+		return s.writeCopy(a, tool, old)
 	}
 	if current, err := os.Readlink(a.Path); err == nil && current == a.Target {
 		return false, nil
@@ -129,7 +130,7 @@ func (s *Store) writeLink(a Action, tool string) (bool, error) {
 	}
 	// checkLink ran before any write. Check again: the path can change while
 	// the files are placed, and the rename would replace it.
-	if err := s.checkLink(tool, a, Receipt{}); err != nil {
+	if err := s.checkLink(tool, a, old); err != nil {
 		return false, errors.Join(err, os.Remove(tmp))
 	}
 	if err := renameIntoPlace(tmp, a.Path); err != nil {
@@ -140,8 +141,10 @@ func (s *Store) writeLink(a Action, tool string) (bool, error) {
 
 // writeCopy replaces the copy in the link folder. Windows cannot overwrite a
 // running .exe, but it can rename one. So the old copy moves aside to a name
-// that only the CLI makes, and the next install deletes it.
-func writeCopy(a Action) (bool, error) {
+// that only the CLI makes, and the next install deletes it. The path can
+// change after checkLink, so the copy is checked again once it is aside,
+// where no other program writes. A copy of another owner goes back.
+func (s *Store) writeCopy(a Action, tool string, receipt Receipt) (bool, error) {
 	digest, err := regularDigest(a.Path)
 	if err != nil {
 		return false, err
@@ -171,6 +174,10 @@ func writeCopy(a Action) (bool, error) {
 	if err := os.Rename(a.Path, old); err != nil {
 		return false, errors.Join(err, os.Remove(tmp.Name()))
 	}
+	if !s.ownsOldCopy(old, a, receipt) {
+		return false, errors.Join(fmt.Errorf("%w: %s", ErrNotOwned, a.Path),
+			os.Rename(old, a.Path), os.Remove(tmp.Name()))
+	}
 	if err := renameIntoPlace(tmp.Name(), a.Path); err != nil {
 		return false, errors.Join(err, os.Rename(old, a.Path), os.Remove(tmp.Name()))
 	}
@@ -178,6 +185,21 @@ func writeCopy(a Action) (bool, error) {
 		log.Debugf("toolcache: %s stays until the next install: %v", old, err)
 	}
 	return true, nil
+}
+
+// ownsOldCopy reports whether the copy that moved aside to path has the
+// digest of the new copy a, or of a copy at the same path that receipt names.
+func (s *Store) ownsOldCopy(path string, a Action, receipt Receipt) bool {
+	digest, err := regularDigest(path)
+	if err != nil || digest == "" {
+		return false
+	}
+	if digest == a.SHA256 {
+		return true
+	}
+	return slices.ContainsFunc(receipt.Actions, func(o Action) bool {
+		return o.Kind == ActionCopy && o.Path == a.Path && o.SHA256 == digest
+	})
 }
 
 // renameIntoPlace moves a new link or copy into the link folder. A test

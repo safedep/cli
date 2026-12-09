@@ -589,8 +589,13 @@ func TestUninstallDoesNotUndoASetupTwiceAfterALaterFailure(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, s.RecordSetup("pmg", []string{"setup", "install"}))
 	license := filepath.Join(s.layout.Tools, "pmg", "1.2.0", "LICENSE")
-	require.NoError(t, os.Remove(license))
-	require.NoError(t, os.MkdirAll(filepath.Join(license, "inner"), 0o700))
+	removeEntry = func(path string) error {
+		if path == license {
+			return os.ErrPermission
+		}
+		return os.Remove(path)
+	}
+	t.Cleanup(func() { removeEntry = os.Remove })
 
 	undone := 0
 	undo := func(Action) error {
@@ -601,9 +606,133 @@ func TestUninstallDoesNotUndoASetupTwiceAfterALaterFailure(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, 1, undone)
 
-	require.NoError(t, os.RemoveAll(license))
+	removeEntry = os.Remove
 	_, err = s.Uninstall("pmg", undo)
 	require.NoError(t, err)
 	assert.Equal(t, 1, undone)
 	assert.NoDirExists(t, filepath.Join(s.layout.Tools, "pmg"))
+}
+
+func TestUninstallKeepsACachedFileThatAPersonChanged(t *testing.T) {
+	// The receipt is a file that anything running as the user can edit, and
+	// a person can change the cache. Uninstall removes only the files that
+	// the CLI placed, and never a file outside the cache.
+	tests := []struct {
+		name    string
+		replace func(t *testing.T, s *Store) (kept, outside string)
+	}{
+		{
+			name: "other bytes in a cached file",
+			replace: func(t *testing.T, s *Store) (string, string) {
+				license := filepath.Join(s.layout.toolDir("pmg"), "1.2.0", "LICENSE")
+				require.NoError(t, os.WriteFile(license, []byte("their license"), 0o600))
+				return license, license
+			},
+		},
+		{
+			name: "version folder replaced with a link to another folder",
+			replace: func(t *testing.T, s *Store) (string, string) {
+				verDir := filepath.Join(s.layout.toolDir("pmg"), "1.2.0")
+				outside := t.TempDir()
+				require.NoError(t, os.WriteFile(filepath.Join(outside, "LICENSE"), []byte("Apache-2.0"), 0o600))
+				require.NoError(t, os.RemoveAll(verDir))
+				require.NoError(t, os.Symlink(outside, verDir))
+				return verDir, filepath.Join(outside, "LICENSE")
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := testStore(t, "linux")
+			_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+			require.NoError(t, err)
+			kept, outside := tt.replace(t, s)
+
+			res, err := s.Uninstall("pmg", nil)
+			require.NoError(t, err)
+
+			assert.Contains(t, res.Kept, kept)
+			assert.FileExists(t, outside)
+		})
+	}
+}
+
+func TestUninstallUndoesTheSetupFirstAfterAFailedUpdate(t *testing.T) {
+	// pmg setup remove runs the pmg binary. After an update that failed half
+	// way, uninstall must still undo the setup while the link runs pmg.
+	s, _ := testStore(t, "linux")
+	_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+	require.NoError(t, err)
+	require.NoError(t, s.RecordSetup("pmg", []string{"setup", "install"}))
+	linkPath := filepath.Join(s.layout.Links, "pmg")
+
+	renameIntoPlace = func(string, string) error { return os.ErrPermission }
+	_, err = s.Install(pmgRelease(t, "1.3.0", "pmg-1.3.0"))
+	renameIntoPlace = os.Rename
+	require.ErrorIs(t, err, os.ErrPermission)
+
+	var linkAtSetup string
+	_, err = s.Uninstall("pmg", func(Action) error {
+		linkAtSetup = readString(t, linkPath)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "pmg-1.2.0", linkAtSetup)
+}
+
+func TestInstallRefusesALinkThatAPersonPointedAtAnotherFile(t *testing.T) {
+	// A person can point the pmg link at their own build in the tool folder.
+	// An update must not replace that link.
+	s, _ := testStore(t, "linux")
+	_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+	require.NoError(t, err)
+	linkPath := filepath.Join(s.layout.Links, "pmg")
+	other := filepath.Join(s.layout.toolDir("pmg"), "their-pmg")
+	require.NoError(t, os.WriteFile(other, []byte("their pmg"), 0o600))
+	require.NoError(t, os.Remove(linkPath))
+	require.NoError(t, os.Symlink(other, linkPath))
+
+	_, err = s.Install(pmgRelease(t, "1.3.0", "pmg-1.3.0"))
+
+	require.ErrorIs(t, err, ErrNotOwned)
+	assert.Equal(t, "their pmg", readString(t, linkPath))
+}
+
+func TestInstallKeepsTheCachedFileWhenTheSourceChangesDuringTheCopy(t *testing.T) {
+	// A repair copies the verified source over a cached file. When the
+	// source changes after the check, the cached file that works must stay.
+	dest := filepath.Join(t.TempDir(), "pmg")
+	require.NoError(t, os.WriteFile(dest, []byte("pmg-1.2.0"), 0o700))
+	verified, err := fileDigest(writeSource(t, "pmg", "pmg-1.2.1"))
+	require.NoError(t, err)
+	changed := writeSource(t, "pmg", "changed pmg")
+
+	_, err = placeFile(dest, changed, verified, true)
+
+	require.ErrorContains(t, err, "changed while it was copied")
+	assert.Equal(t, "pmg-1.2.0", readString(t, dest))
+}
+
+func TestInstallPutsBackACopyThatAnotherOwnerWroteDuringTheInstall(t *testing.T) {
+	// Install checks the copy on Windows before it places the files. An
+	// installer of another owner can write pmg.exe after that check. The
+	// update must leave that copy in place.
+	s, _ := testStore(t, "windows")
+	_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+	require.NoError(t, err)
+	old, err := s.Receipt("pmg")
+	require.NoError(t, err)
+	linkPath := filepath.Join(s.layout.Links, "pmg")
+	require.NoError(t, os.WriteFile(linkPath, []byte("msi pmg"), 0o600))
+	digest, err := fileDigest(writeSource(t, "pmg", "pmg-1.3.0"))
+	require.NoError(t, err)
+	a := Action{Kind: ActionCopy, Path: linkPath, Target: writeSource(t, "pmg", "pmg-1.3.0"), SHA256: digest}
+
+	_, err = s.writeLink(a, "pmg", old)
+
+	require.ErrorIs(t, err, ErrNotOwned)
+	assert.Equal(t, "msi pmg", readString(t, linkPath))
+	matches, err := filepath.Glob(filepath.Join(s.layout.Links, ".pmg*"))
+	require.NoError(t, err)
+	assert.Empty(t, matches)
 }

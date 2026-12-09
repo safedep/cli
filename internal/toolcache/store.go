@@ -139,15 +139,19 @@ func (s *Store) Install(rel Release) (bool, error) {
 
 	actions := append([]Action{{Kind: ActionDir, Path: verDir}}, files...)
 	actions = append(actions, links...)
+	var setup []Action
 	for _, a := range old.Actions {
 		if a.Kind == ActionSetup {
-			actions = append(actions, a)
+			setup = append(setup, a)
 		}
 	}
 	stale := staleActions(old.Actions, actions)
 	replaced := replacedLinks(old.Actions, actions)
 	r := Receipt{Format: ReceiptFormat, Tool: rel.Tool, Version: rel.Version, Owner: OwnerSafedep}
-	r.Actions = append(append(slices.Clone(actions), stale...), replaced...)
+	// Setup actions stay last in each receipt that Install writes. Uninstall
+	// works in reverse order, so it undoes them while a link still runs the
+	// tool, also after an update that failed half way.
+	r.Actions = slices.Concat(actions, stale, replaced, setup)
 	wrote, err := writeReceipt(s.layout.receiptPath(rel.Tool), r)
 	if err != nil {
 		return changed, err
@@ -160,7 +164,7 @@ func (s *Store) Install(rel Release) (bool, error) {
 		}
 	}
 	for _, l := range links {
-		wrote, err := s.writeLink(l, rel.Tool)
+		wrote, err := s.writeLink(l, rel.Tool, old)
 		if err != nil {
 			return changed, err
 		}
@@ -171,7 +175,7 @@ func (s *Store) Install(rel Release) (bool, error) {
 		return changed, nil
 	}
 	_, kept, remaining, err := s.undoAll(rel.Tool, stale, nil)
-	r.Actions = append(append(slices.Clone(actions), kept...), remaining...)
+	r.Actions = slices.Concat(actions, kept, remaining, setup)
 	_, werr := writeReceipt(s.layout.receiptPath(rel.Tool), r)
 	return true, errors.Join(err, werr)
 }
@@ -314,10 +318,16 @@ func (s *Store) undo(tool string, a Action) (bool, error) {
 		if !within(toolDir, a.Path) || a.Path == toolDir {
 			return false, fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, toolDir)
 		}
+		if !s.ownsFile(tool, a) {
+			return false, nil
+		}
 		return removeIfExists(a.Path)
 	case ActionDir:
 		if !within(toolDir, a.Path) || a.Path == toolDir {
 			return false, fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, toolDir)
+		}
+		if !s.resolvesInToolDir(tool, a.Path) {
+			return false, nil
 		}
 		err := os.Remove(a.Path)
 		if err != nil && exists(a.Path) {
@@ -338,13 +348,42 @@ func (s *Store) undo(tool string, a Action) (bool, error) {
 	}
 }
 
+// ownsFile reports whether the path of a file action holds the file that the
+// CLI placed: a regular file with the recorded digest, reached through
+// folders inside the tool folder. A person can replace the file, or a
+// version folder with a link to another folder. Uninstall keeps both.
+func (s *Store) ownsFile(tool string, a Action) bool {
+	if !s.resolvesInToolDir(tool, filepath.Dir(a.Path)) {
+		return false
+	}
+	digest, err := regularDigest(a.Path)
+	return err == nil && digest != "" && digest == a.SHA256
+}
+
+// resolvesInToolDir reports whether path, after the links in it resolve, is
+// still inside the tool folder. The home folder itself can be a link, such as
+// /var on macOS, so both sides resolve.
+func (s *Store) resolvesInToolDir(tool, path string) bool {
+	root, err := filepath.EvalSymlinks(s.layout.toolDir(tool))
+	if err != nil {
+		return false
+	}
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&fs.ModeSymlink != 0 {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	return err == nil && within(root, resolved)
+}
+
 func exists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
 }
 
 // placeFile copies src to dest and checks the digest of the bytes that it
-// copied, because src can change after the caller verified it. It writes
+// copied before they replace dest, because src can change after the caller
+// verified it. A failed check leaves a working copy at dest in place. It writes
 // nothing when dest already holds those bytes and, with checkMode, the mode
 // 0700. Go on Windows reports 0666 or 0444 for any file, so a Windows
 // layout compares the bytes only.
@@ -371,15 +410,13 @@ func placeFile(dest, src, digest string, checkMode bool) (bool, error) {
 	}
 	defer func() { _ = in.Close() }()
 	h := sha256.New()
-	if err := replaceFile(dest, io.TeeReader(in, h), 0o700); err != nil {
-		return false, err
-	}
-	if got := hex.EncodeToString(h.Sum(nil)); got != digest {
-		return true, errors.Join(
-			fmt.Errorf("toolcache: %s changed while it was copied", src),
-			os.Remove(dest))
-	}
-	return true, nil
+	err = replaceFile(dest, io.TeeReader(in, h), 0o700, func() error {
+		if hex.EncodeToString(h.Sum(nil)) != digest {
+			return fmt.Errorf("toolcache: %s changed while it was copied", src)
+		}
+		return nil
+	})
+	return err == nil, err
 }
 
 // Owns reports whether path, an entry that PATH names, is the link or the

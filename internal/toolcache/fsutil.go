@@ -41,12 +41,14 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) (bool, error) {
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return false, err
 	}
-	return true, replaceFile(path, bytes.NewReader(data), perm)
+	return true, replaceFile(path, bytes.NewReader(data), perm, nil)
 }
 
 // replaceFile writes r to a temporary file next to path and renames it over
 // path. A rename replaces a symbolic link and never writes through it.
-func replaceFile(path string, r io.Reader, perm os.FileMode) error {
+// A non-nil check runs after the copy and before the rename, so a failed
+// check leaves path as it was.
+func replaceFile(path string, r io.Reader, perm os.FileMode, check func() error) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
@@ -54,6 +56,11 @@ func replaceFile(path string, r io.Reader, perm os.FileMode) error {
 	name := tmp.Name()
 	if err := fillTemp(tmp, r, perm); err != nil {
 		return errors.Join(err, os.Remove(name))
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return errors.Join(err, os.Remove(name))
+		}
 	}
 	if err := os.Rename(name, path); err != nil {
 		return errors.Join(err, os.Remove(name))
@@ -133,9 +140,13 @@ func within(root, path string) bool {
 // removeIfExists removes a file or a symbolic link, never the target of the
 // link. A missing path is not an error.
 func removeIfExists(path string) (bool, error) {
-	err := os.Remove(path)
+	err := removeEntry(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	return err == nil, err
 }
+
+// removeEntry removes one file or link. A test replaces it to fail a removal,
+// which Windows does when a program holds the file open.
+var removeEntry = os.Remove

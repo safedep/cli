@@ -129,7 +129,7 @@ func (s *Store) RemovePath() (PathResult, error) {
 		var edited bool
 		switch a.Kind {
 		case ActionRCBlock:
-			if !slices.Contains([]string{".zshrc", ".bashrc", ".bash_profile", "config.fish"}, filepath.Base(a.Path)) {
+			if !slices.Contains([]string{".zshrc", ".bashrc", ".bash_profile", ".bash_login", ".profile", "config.fish"}, filepath.Base(a.Path)) {
 				return res, fmt.Errorf("%w: %s is not a shell startup file", ErrInvalidReceipt, a.Path)
 			}
 			edited, err = editStartupFile(a.Path, false, withoutBlock)

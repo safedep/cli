@@ -111,7 +111,8 @@ func TestEnsurePathPicksTheStartupFilesOfTheUser(t *testing.T) {
 	// macOS reads .bash_profile, not .bashrc. A shell that the user does not
 	// have gets no file. A login bash reads only the first of .bash_profile,
 	// .bash_login and .profile, so a new .bash_profile would hide the setup
-	// of the user in the other two.
+	// of the user in the other two. RemovePath must take out each block
+	// that EnsurePath wrote.
 	tests := []struct {
 		name    string
 		goos    string
@@ -160,14 +161,21 @@ func TestEnsurePathPicksTheStartupFilesOfTheUser(t *testing.T) {
 			_, err := s.EnsurePath()
 			require.NoError(t, err)
 
-			var got []string
-			for _, p := range []string{".zshrc", ".bashrc", ".bash_profile", ".bash_login", ".profile", ".config/fish/config.fish"} {
-				data, err := os.ReadFile(filepath.Join(s.layout.Home, p))
-				if err == nil && strings.Contains(string(data), blockBegin) {
-					got = append(got, p)
+			withBlock := func() []string {
+				var got []string
+				for _, p := range []string{".zshrc", ".bashrc", ".bash_profile", ".bash_login", ".profile", ".config/fish/config.fish"} {
+					data, err := os.ReadFile(filepath.Join(s.layout.Home, p))
+					if err == nil && strings.Contains(string(data), blockBegin) {
+						got = append(got, p)
+					}
 				}
+				return got
 			}
-			assert.ElementsMatch(t, tt.want, got)
+			assert.ElementsMatch(t, tt.want, withBlock())
+
+			_, err = s.RemovePath()
+			require.NoError(t, err)
+			assert.Empty(t, withBlock())
 		})
 	}
 }

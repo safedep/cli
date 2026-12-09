@@ -17,9 +17,12 @@ type PathResult struct {
 	// Changed names each startup file that the call edited, or the link
 	// folder when the Windows user PATH changed.
 	Changed []string
-	// Kept names each startup file that the call could not edit safely: a
-	// symbolic link, a file with an unmatched marker, or one that changed
-	// during the edit. The error of the call says why.
+	// Kept names each startup file that the call left as it was.
+	// EnsurePath puts here each file whose edit failed for any reason, and
+	// its error, joined with the others, says why. RemovePath puts here
+	// each file that is a symbolic link or has unmatched block markers. It
+	// returns no error for those, because no later run can edit them. Such
+	// a file may still hold the block, which the person removes by hand.
 	Kept []string
 }
 
@@ -27,8 +30,6 @@ type PathResult struct {
 // block in the shell startup files on macOS and Linux, and the user PATH in
 // the registry on Windows. A shell that runs already keeps its PATH. It
 // edits every startup file that it can, and joins the errors of the others.
-// The receipt of the PATH entry names a startup file after its edit, so a
-// file that the CLI did not edit never blocks RemovePath.
 func (s *Store) EnsurePath() (PathResult, error) {
 	r, err := s.pathReceipt()
 	if err != nil {
@@ -44,9 +45,20 @@ func (s *Store) EnsurePath() (PathResult, error) {
 	if len(files) == 0 {
 		return PathResult{}, ErrNoStartupFile
 	}
+	planned := slices.Clone(r.Actions)
+	for _, f := range files {
+		if a := (Action{Kind: ActionRCBlock, Path: f.path}); !containsAction(planned, a) {
+			planned = append(planned, a)
+		}
+	}
+	// The receipt names each file before its edit: a block that a crash or
+	// a failed write leaves without a receipt stays after RemovePath.
+	// RemovePath skips a named file that holds no block or became a link.
+	if _, err := s.writePathReceipt(r, planned); err != nil {
+		return PathResult{}, err
+	}
 	var res PathResult
 	var errs []error
-	done := slices.Clone(r.Actions)
 	for _, f := range files {
 		edited, err := editStartupFile(f.path, true, func(c []byte) ([]byte, error) { return withBlock(c, f.block) })
 		if err != nil {
@@ -57,11 +69,14 @@ func (s *Store) EnsurePath() (PathResult, error) {
 		if edited {
 			res.Changed = append(res.Changed, f.path)
 		}
-		if a := (Action{Kind: ActionRCBlock, Path: f.path}); !containsAction(done, a) {
-			done = append(done, a)
-		}
 	}
-	if _, err := s.writePathReceipt(r, done); err != nil {
+	done := slices.DeleteFunc(slices.Clone(planned), func(a Action) bool {
+		return !containsAction(r.Actions, a) && slices.Contains(res.Kept, a.Path)
+	})
+	r.Actions = planned
+	if len(done) == 0 {
+		errs = append(errs, removeReceipt(s.layout.pathReceiptPath()))
+	} else if _, err := s.writePathReceipt(r, done); err != nil {
 		errs = append(errs, err)
 	}
 	return res, errors.Join(errs...)
@@ -188,5 +203,9 @@ func (s *Store) writePathReceipt(r Receipt, actions []Action) (bool, error) {
 	}
 	r.Format = ReceiptFormat
 	r.Actions = actions
-	return writeReceipt(s.layout.pathReceiptPath(), r)
+	return savePathReceipt(s.layout.pathReceiptPath(), r)
 }
+
+// savePathReceipt writes the receipt of the PATH entry. A test replaces it
+// to fail a write, as a full disk or a killed process does.
+var savePathReceipt = writeReceipt

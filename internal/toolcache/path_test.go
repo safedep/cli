@@ -1,6 +1,7 @@
 package toolcache
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -301,10 +302,41 @@ func TestEnsurePathEditsEveryFileItCanAndRecordsOnlyThose(t *testing.T) {
 	assert.NoFileExists(t, s.layout.pathReceiptPath())
 }
 
+func TestRemovePathFindsTheBlocksWhenTheLastReceiptWriteFails(t *testing.T) {
+	// A full disk or a killed process can stop the receipt write after the
+	// startup files changed. RemovePath must still find and remove each
+	// block, and skip the .zshrc link that EnsurePath never edited.
+	s, _ := testStore(t, "linux")
+	zshrc := filepath.Join(s.layout.Home, ".zshrc")
+	bashrc := filepath.Join(s.layout.Home, ".bashrc")
+	require.NoError(t, os.Symlink(writeSource(t, "zshrc", ""), zshrc))
+	require.NoError(t, os.WriteFile(bashrc, nil, 0o600))
+	diskFull := errors.New("disk full")
+	savePathReceipt = func(path string, r Receipt) (bool, error) {
+		if strings.Contains(readString(t, bashrc), blockBegin) {
+			return false, diskFull
+		}
+		return writeReceipt(path, r)
+	}
+	t.Cleanup(func() { savePathReceipt = writeReceipt })
+
+	_, err := s.EnsurePath()
+	require.ErrorIs(t, err, diskFull)
+	require.Equal(t, zshBlock, readString(t, bashrc))
+	savePathReceipt = writeReceipt
+
+	res, err := s.RemovePath()
+
+	require.NoError(t, err)
+	assert.Equal(t, PathResult{Changed: []string{bashrc}, Kept: []string{zshrc}}, res)
+	assert.Equal(t, "", readString(t, bashrc))
+	assert.NoFileExists(t, s.layout.pathReceiptPath())
+}
+
 func TestRemovePathKeepsAStartupFileThatBecameALink(t *testing.T) {
-	// A person can move .zshrc into a dotfiles repository after setup.
-	// RemovePath must still remove the other blocks and its receipt, and
-	// name the file that needs a hand edit.
+	// A person can move .zshrc into a dotfiles repository after setup, and
+	// run setup again. RemovePath must still remove the other blocks and
+	// its receipt, and name the file that needs a hand edit.
 	s, _ := testStore(t, "linux")
 	zshrc := filepath.Join(s.layout.Home, ".zshrc")
 	bashrc := filepath.Join(s.layout.Home, ".bashrc")
@@ -314,6 +346,8 @@ func TestRemovePathKeepsAStartupFileThatBecameALink(t *testing.T) {
 	dotfile := writeSource(t, "zshrc", readString(t, zshrc))
 	require.NoError(t, os.Remove(zshrc))
 	require.NoError(t, os.Symlink(dotfile, zshrc))
+	_, err = s.EnsurePath()
+	require.ErrorIs(t, err, ErrNotOwned)
 
 	res, err := s.RemovePath()
 
@@ -321,6 +355,21 @@ func TestRemovePathKeepsAStartupFileThatBecameALink(t *testing.T) {
 	assert.Equal(t, PathResult{Changed: []string{bashrc}, Kept: []string{zshrc}}, res)
 	assert.Equal(t, "", readString(t, bashrc))
 	assert.Equal(t, zshBlock, readString(t, dotfile))
+	assert.NoFileExists(t, s.layout.pathReceiptPath())
+}
+
+func TestEnsurePathLeavesNoReceiptWhenItEditsNoFile(t *testing.T) {
+	// The receipt names each file before its edit. When every edit fails,
+	// a receipt with no change would stay in the tool cache, because
+	// RemovePath has nothing to undo.
+	s, _ := testStore(t, "linux")
+	zshrc := filepath.Join(s.layout.Home, ".zshrc")
+	require.NoError(t, os.Symlink(writeSource(t, "zshrc", ""), zshrc))
+
+	res, err := s.EnsurePath()
+
+	require.ErrorIs(t, err, ErrNotOwned)
+	assert.Equal(t, PathResult{Kept: []string{zshrc}}, res)
 	assert.NoFileExists(t, s.layout.pathReceiptPath())
 }
 

@@ -702,7 +702,7 @@ func TestInstallKeepsTheCachedFileWhenTheSourceChangesDuringTheCopy(t *testing.T
 	// A repair copies the verified source over a cached file. When the
 	// source changes after the check, the cached file that works must stay.
 	dest := filepath.Join(t.TempDir(), "pmg")
-	require.NoError(t, os.WriteFile(dest, []byte("pmg-1.2.0"), 0o700))
+	require.NoError(t, os.WriteFile(dest, []byte("pmg-1.2.0"), 0o600))
 	verified, err := fileDigest(writeSource(t, "pmg", "pmg-1.2.1"))
 	require.NoError(t, err)
 	changed := writeSource(t, "pmg", "changed pmg")

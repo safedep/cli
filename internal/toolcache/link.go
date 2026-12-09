@@ -70,10 +70,10 @@ func (s *Store) ownsLinkPath(tool string, a Action) bool {
 	return within(s.layout.toolDir(tool), filepath.Clean(target))
 }
 
-// ensureLinkDir creates the link folder when it is missing. The folder is
-// shared with other tools of the user, so an existing one keeps its mode,
-// and it may be a symbolic link to a folder.
-func ensureLinkDir(path string) error {
+// ensureUserDir creates a folder of the user, such as the link folder, when
+// it is missing. Other tools of the user share it, so an existing one keeps
+// its mode, and it may be a symbolic link to a folder.
+func ensureUserDir(path string) error {
 	info, err := os.Stat(path)
 	if err == nil {
 		if !info.IsDir() {

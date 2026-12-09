@@ -155,7 +155,7 @@ func (s *Store) Install(rel Release) (bool, error) {
 	changed = changed || wrote
 
 	if len(links) > 0 {
-		if err := ensureLinkDir(s.layout.Links); err != nil {
+		if err := ensureUserDir(s.layout.Links); err != nil {
 			return changed, err
 		}
 	}

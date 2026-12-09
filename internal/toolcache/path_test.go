@@ -73,20 +73,20 @@ func TestEnsurePathAddsOneBlockAndRemovePathTakesItOut(t *testing.T) {
 				require.NoError(t, os.WriteFile(zshrc, []byte(*tt.original), 0o644))
 			}
 
-			changed, err := s.EnsurePath()
+			res, err := s.EnsurePath()
 			require.NoError(t, err)
-			assert.True(t, changed)
+			assert.Equal(t, PathResult{Changed: []string{zshrc}}, res)
 			assert.Equal(t, tt.afterEnsure, readString(t, zshrc))
 
 			before := snapshot(t, zshrc, s.layout.Tools)
-			changed, err = s.EnsurePath()
+			res, err = s.EnsurePath()
 			require.NoError(t, err)
-			assert.False(t, changed)
+			assert.Equal(t, PathResult{}, res)
 			assert.Equal(t, before, snapshot(t, zshrc, s.layout.Tools))
 
-			changed, err = s.RemovePath()
+			res, err = s.RemovePath()
 			require.NoError(t, err)
-			assert.True(t, changed)
+			assert.Equal(t, PathResult{Changed: []string{zshrc}}, res)
 			assert.Equal(t, tt.afterRemove, readString(t, zshrc))
 			assert.NoFileExists(t, s.layout.pathReceiptPath())
 			if tt.original != nil {
@@ -255,18 +255,18 @@ func TestEnsurePathOnWindowsEditsTheUserPath(t *testing.T) {
 			links := s.layout.Links
 			env.path = tt.before(links)
 
-			changed, err := s.EnsurePath()
+			res, err := s.EnsurePath()
 			require.NoError(t, err)
-			assert.Equal(t, tt.wantAdded, changed)
+			assert.Equal(t, tt.wantAdded, len(res.Changed) > 0)
 			if tt.wantAdded {
 				assert.Equal(t, 1, strings.Count(strings.ToLower(env.path), strings.ToLower(links)))
 				assert.True(t, strings.HasSuffix(env.path, links))
 				assert.Equal(t, 1, env.broadcasts)
 			}
 
-			changed, err = s.EnsurePath()
+			res, err = s.EnsurePath()
 			require.NoError(t, err)
-			assert.False(t, changed)
+			assert.Empty(t, res.Changed)
 
 			_, err = s.RemovePath()
 			require.NoError(t, err)
@@ -274,6 +274,83 @@ func TestEnsurePathOnWindowsEditsTheUserPath(t *testing.T) {
 			assert.NoFileExists(t, filepath.Join(s.layout.Home, ".zshrc"))
 		})
 	}
+}
+
+func TestEnsurePathEditsEveryFileItCanAndRecordsOnlyThose(t *testing.T) {
+	// A .zshrc that links into a dotfiles repository must not stop the
+	// .bashrc edit, and must not stay in the receipt, where it would make
+	// every RemovePath fail and leave the .bashrc block behind.
+	s, _ := testStore(t, "linux")
+	zshrc := filepath.Join(s.layout.Home, ".zshrc")
+	bashrc := filepath.Join(s.layout.Home, ".bashrc")
+	dotfile := writeSource(t, "zshrc", "export A=1\n")
+	require.NoError(t, os.Symlink(dotfile, zshrc))
+	require.NoError(t, os.WriteFile(bashrc, []byte("export B=2\n"), 0o600))
+
+	res, err := s.EnsurePath()
+
+	require.ErrorIs(t, err, ErrNotOwned)
+	assert.Equal(t, PathResult{Changed: []string{bashrc}, Kept: []string{zshrc}}, res)
+	assert.Equal(t, "export B=2\n"+zshBlock, readString(t, bashrc))
+	assert.Equal(t, "export A=1\n", readString(t, dotfile))
+
+	res, err = s.RemovePath()
+	require.NoError(t, err)
+	assert.Equal(t, PathResult{Changed: []string{bashrc}}, res)
+	assert.Equal(t, "export B=2\n", readString(t, bashrc))
+	assert.NoFileExists(t, s.layout.pathReceiptPath())
+}
+
+func TestRemovePathKeepsAStartupFileThatBecameALink(t *testing.T) {
+	// A person can move .zshrc into a dotfiles repository after setup.
+	// RemovePath must still remove the other blocks and its receipt, and
+	// name the file that needs a hand edit.
+	s, _ := testStore(t, "linux")
+	zshrc := filepath.Join(s.layout.Home, ".zshrc")
+	bashrc := filepath.Join(s.layout.Home, ".bashrc")
+	require.NoError(t, os.WriteFile(bashrc, nil, 0o600))
+	_, err := s.EnsurePath()
+	require.NoError(t, err)
+	dotfile := writeSource(t, "zshrc", readString(t, zshrc))
+	require.NoError(t, os.Remove(zshrc))
+	require.NoError(t, os.Symlink(dotfile, zshrc))
+
+	res, err := s.RemovePath()
+
+	require.NoError(t, err)
+	assert.Equal(t, PathResult{Changed: []string{bashrc}, Kept: []string{zshrc}}, res)
+	assert.Equal(t, "", readString(t, bashrc))
+	assert.Equal(t, zshBlock, readString(t, dotfile))
+	assert.NoFileExists(t, s.layout.pathReceiptPath())
+}
+
+func TestEnsurePathWritesIntoALinkedConfigFolder(t *testing.T) {
+	// GNU Stow and similar tools link ~/.config/fish or a ZDOTDIR folder
+	// into a dotfiles repository. The startup file inside is a plain file.
+	s, _ := testStore(t, "linux")
+	s.layout.Shell = "fish"
+	stowed := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(s.layout.Home, ".config"), 0o700))
+	require.NoError(t, os.Symlink(stowed, filepath.Join(s.layout.Home, ".config", "fish")))
+
+	res, err := s.EnsurePath()
+
+	require.NoError(t, err)
+	assert.Len(t, res.Changed, 1)
+	assert.Contains(t, readString(t, filepath.Join(stowed, "config.fish")), blockBegin)
+}
+
+func TestEnsurePathNamesAShellWithNoStartupFile(t *testing.T) {
+	// With tcsh and no zsh, bash or fish file, nothing puts the link folder
+	// on PATH. The caller must learn that, to print the line to add.
+	s, _ := testStore(t, "linux")
+	s.layout.Shell = "tcsh"
+
+	res, err := s.EnsurePath()
+
+	require.ErrorIs(t, err, ErrNoStartupFile)
+	assert.Equal(t, PathResult{}, res)
+	assert.NoFileExists(t, s.layout.pathReceiptPath())
 }
 
 func FuzzStartupFileBlock(f *testing.F) {

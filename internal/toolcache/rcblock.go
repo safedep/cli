@@ -247,7 +247,9 @@ func editStartupFile(path string, create bool, edit func([]byte) ([]byte, error)
 	if existed && bytes.Equal(next, current) {
 		return false, nil
 	}
-	if _, err := ensureDir(filepath.Dir(path)); err != nil {
+	// The folder may be a link, such as a ~/.config/fish that GNU Stow
+	// manages. Only the startup file itself must not be one.
+	if err := ensureUserDir(filepath.Dir(path)); err != nil {
 		return false, err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".safedep-*")

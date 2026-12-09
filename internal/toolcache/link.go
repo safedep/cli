@@ -1,0 +1,197 @@
+package toolcache
+
+import (
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+
+	"github.com/safedep/dry/log"
+)
+
+// linkAction is the entry for file in the user link folder. Windows gets a
+// copy, because a standard user cannot make a symbolic link there.
+func (s *Store) linkAction(file Action, name string) Action {
+	path := filepath.Join(s.layout.Links, name)
+	if s.layout.windows() {
+		return Action{Kind: ActionCopy, Path: path, Target: file.Path, SHA256: file.SHA256}
+	}
+	return Action{Kind: ActionLink, Path: path, Target: file.Path}
+}
+
+// checkLink refuses a link path that holds something the CLI did not write:
+// a pmg from an install script in ~/.local/bin, a link into Homebrew, or a
+// copy whose bytes changed.
+func (s *Store) checkLink(tool string, a Action, old Receipt) error {
+	if _, err := os.Lstat(a.Path); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if s.ownsLinkPath(tool, a) {
+		return nil
+	}
+	for _, o := range old.Actions {
+		if o.Kind == a.Kind && o.Path == a.Path && s.ownsLinkPath(tool, o) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %s", ErrNotOwned, a.Path)
+}
+
+// ownsLinkPath reports whether the path of a link or copy action holds what
+// the CLI wrote: a symbolic link into the folder of tool, or a regular file
+// with the recorded digest.
+func (s *Store) ownsLinkPath(tool string, a Action) bool {
+	info, err := os.Lstat(a.Path)
+	if err != nil {
+		return false
+	}
+	if a.Kind == ActionCopy {
+		if !info.Mode().IsRegular() {
+			return false
+		}
+		digest, err := fileDigest(a.Path)
+		return err == nil && digest == a.SHA256
+	}
+	if info.Mode()&fs.ModeSymlink == 0 {
+		return false
+	}
+	target, err := os.Readlink(a.Path)
+	if err != nil {
+		return false
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(a.Path), target)
+	}
+	return within(s.layout.toolDir(tool), filepath.Clean(target))
+}
+
+// ensureLinkDir creates the link folder when it is missing. The folder is
+// shared with other tools of the user, so an existing one keeps its mode,
+// and it may be a symbolic link to a folder.
+func ensureLinkDir(path string) error {
+	info, err := os.Stat(path)
+	if err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("%w: %s is not a folder", ErrNotOwned, path)
+		}
+		return nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return os.MkdirAll(path, 0o700)
+}
+
+// writeLink points the link path at its target. It writes nothing when the
+// path already holds the right link or bytes.
+func (s *Store) writeLink(a Action, tool string) (bool, error) {
+	if a.Kind == ActionCopy {
+		return writeCopy(a)
+	}
+	if current, err := os.Readlink(a.Path); err == nil && current == a.Target {
+		return false, nil
+	}
+	tmp := filepath.Join(filepath.Dir(a.Path), "."+filepath.Base(a.Path)+".tmp-"+rand.Text())
+	if err := os.Symlink(a.Target, tmp); err != nil {
+		return false, err
+	}
+	// checkLink ran before any write. Check again: the path can change while
+	// the files are placed, and the rename would replace it.
+	if err := s.checkLink(tool, a, Receipt{}); err != nil {
+		return false, errors.Join(err, os.Remove(tmp))
+	}
+	if err := os.Rename(tmp, a.Path); err != nil {
+		return false, errors.Join(err, os.Remove(tmp))
+	}
+	return true, nil
+}
+
+// writeCopy replaces the copy in the link folder. Windows cannot overwrite a
+// running .exe, but it can rename one. So the old copy moves to
+// <name>.old.<n> first, and the next install deletes it.
+func writeCopy(a Action) (bool, error) {
+	digest, err := regularDigest(a.Path)
+	if err != nil {
+		return false, err
+	}
+	if digest == a.SHA256 {
+		return false, nil
+	}
+	src, err := os.Open(a.Target)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = src.Close() }()
+	tmp, err := os.CreateTemp(filepath.Dir(a.Path), "."+filepath.Base(a.Path)+".tmp-*")
+	if err != nil {
+		return false, err
+	}
+	if err := fillTemp(tmp, src, 0o700); err != nil {
+		return false, errors.Join(err, os.Remove(tmp.Name()))
+	}
+	if digest == "" {
+		if err := os.Rename(tmp.Name(), a.Path); err != nil {
+			return false, errors.Join(err, os.Remove(tmp.Name()))
+		}
+		return true, nil
+	}
+	old := freeOldName(a.Path)
+	if err := os.Rename(a.Path, old); err != nil {
+		return false, errors.Join(err, os.Remove(tmp.Name()))
+	}
+	if err := os.Rename(tmp.Name(), a.Path); err != nil {
+		return false, errors.Join(err, os.Rename(old, a.Path), os.Remove(tmp.Name()))
+	}
+	if err := os.Remove(old); err != nil {
+		log.Debugf("toolcache: %s stays until the next install: %v", old, err)
+	}
+	return true, nil
+}
+
+func freeOldName(path string) string {
+	for n := 1; ; n++ {
+		candidate := path + ".old." + strconv.Itoa(n)
+		if _, err := os.Lstat(candidate); errors.Is(err, fs.ErrNotExist) {
+			return candidate
+		}
+	}
+}
+
+// removeOldCopies deletes the copies that an earlier update renamed aside.
+// A copy that still runs stays until a later install.
+func (s *Store) removeOldCopies(old Receipt) {
+	for _, a := range old.Actions {
+		if a.Kind != ActionCopy {
+			continue
+		}
+		matches, err := filepath.Glob(globEscape(a.Path) + ".old.*")
+		if err != nil {
+			log.Debugf("toolcache: list old copies of %s: %v", a.Path, err)
+			continue
+		}
+		for _, m := range matches {
+			if _, err := strconv.Atoi(m[len(a.Path)+len(".old."):]); err != nil {
+				continue
+			}
+			if err := os.Remove(m); err != nil {
+				log.Debugf("toolcache: %s stays until the next install: %v", m, err)
+			}
+		}
+	}
+}
+
+func globEscape(path string) string {
+	out := make([]rune, 0, len(path))
+	for _, r := range path {
+		if r == '*' || r == '?' || r == '[' || (r == '\\' && filepath.Separator != '\\') {
+			out = append(out, '\\')
+		}
+		out = append(out, r)
+	}
+	return string(out)
+}

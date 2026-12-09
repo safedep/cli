@@ -1,0 +1,357 @@
+package toolcache
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// Store installs and removes tools in the folders of a Layout.
+type Store struct {
+	layout Layout
+	env    userEnv
+}
+
+// New returns a Store over layout. On Windows it edits the user PATH in the
+// registry of the current user.
+func New(layout Layout) *Store {
+	return &Store{layout: layout, env: newUserEnv()}
+}
+
+// Release is one version of a tool, with files that the caller verified.
+type Release struct {
+	Tool    string
+	Version string
+	Files   []File
+}
+
+// File is one file of a release.
+type File struct {
+	// Name is the file name in the version folder, such as "pmg" or
+	// "pmg.exe". It is also the name in the user link folder.
+	Name string
+	// Source is the path of the verified file. Install copies it.
+	Source string
+	// Link puts the file in the user link folder.
+	Link bool
+}
+
+func (r Release) check() error {
+	if err := checkTool(r.Tool); err != nil {
+		return err
+	}
+	if err := checkName("version", r.Version, versionPattern); err != nil {
+		return err
+	}
+	if len(r.Files) == 0 {
+		return fmt.Errorf("%w: release %s %s has no file", ErrInvalidName, r.Tool, r.Version)
+	}
+	seen := map[string]bool{}
+	for _, f := range r.Files {
+		if err := checkName("file", f.Name, filePattern); err != nil {
+			return err
+		}
+		// Windows folds case, so two names that differ only in case are one file.
+		key := strings.ToLower(f.Name)
+		if seen[key] || f.Name == receiptFile {
+			return fmt.Errorf("%w: file %q", ErrInvalidName, f.Name)
+		}
+		seen[key] = true
+	}
+	return nil
+}
+
+// Receipt returns the receipt of tool, or ErrNoReceipt.
+func (s *Store) Receipt(tool string) (Receipt, error) {
+	if err := checkTool(tool); err != nil {
+		return Receipt{}, err
+	}
+	r, err := readReceipt(s.layout.receiptPath(tool))
+	if err != nil {
+		return Receipt{}, err
+	}
+	if r.Tool != tool {
+		return Receipt{}, fmt.Errorf("%w: receipt of %s names %q", ErrInvalidReceipt, tool, r.Tool)
+	}
+	return r, nil
+}
+
+// Install puts rel in its version folder, writes the receipt, and points the
+// user links at the new files. It reports whether it changed anything: a
+// second Install of the same release changes nothing on disk.
+//
+// The receipt is written before the links, so a crash leaves a receipt that
+// names every path that exists. Files of an earlier version go after the
+// links switch. A link path that holds a file of another owner stops the
+// install before it writes anything, with ErrNotOwned.
+func (s *Store) Install(rel Release) (bool, error) {
+	if err := rel.check(); err != nil {
+		return false, err
+	}
+	old, err := s.Receipt(rel.Tool)
+	if err != nil && !errors.Is(err, ErrNoReceipt) {
+		return false, err
+	}
+
+	verDir := s.layout.versionDir(rel.Tool, rel.Version)
+	files := make([]Action, 0, len(rel.Files))
+	var links []Action
+	for _, f := range rel.Files {
+		digest, err := fileDigest(f.Source)
+		if err != nil {
+			return false, fmt.Errorf("toolcache: read %s: %w", f.Source, err)
+		}
+		file := Action{Kind: ActionFile, Path: filepath.Join(verDir, f.Name), SHA256: digest}
+		files = append(files, file)
+		if f.Link {
+			links = append(links, s.linkAction(file, f.Name))
+		}
+	}
+	for _, l := range links {
+		if err := s.checkLink(rel.Tool, l, old); err != nil {
+			return false, err
+		}
+	}
+	s.removeOldCopies(old)
+
+	changed := false
+	for _, dir := range []string{s.layout.Tools, s.layout.toolDir(rel.Tool), verDir} {
+		made, err := ensureDir(dir)
+		if err != nil {
+			return changed, err
+		}
+		changed = changed || made
+	}
+	for i, f := range rel.Files {
+		placed, err := placeFile(files[i].Path, f.Source, files[i].SHA256)
+		if err != nil {
+			return changed, err
+		}
+		changed = changed || placed
+	}
+
+	actions := append([]Action{{Kind: ActionDir, Path: verDir}}, files...)
+	actions = append(actions, links...)
+	for _, a := range old.Actions {
+		if a.Kind == ActionSetup {
+			actions = append(actions, a)
+		}
+	}
+	stale := staleActions(old.Actions, actions)
+	r := Receipt{Format: ReceiptFormat, Tool: rel.Tool, Version: rel.Version, Owner: OwnerSafedep}
+	r.Actions = append(slices.Clone(actions), stale...)
+	wrote, err := writeReceipt(s.layout.receiptPath(rel.Tool), r)
+	if err != nil {
+		return changed, err
+	}
+	changed = changed || wrote
+
+	if len(links) > 0 {
+		if err := ensureLinkDir(s.layout.Links); err != nil {
+			return changed, err
+		}
+	}
+	for _, l := range links {
+		wrote, err := s.writeLink(l, rel.Tool)
+		if err != nil {
+			return changed, err
+		}
+		changed = changed || wrote
+	}
+
+	if len(stale) == 0 {
+		return changed, nil
+	}
+	_, kept, err := s.undoAll(rel.Tool, stale, nil)
+	if err != nil {
+		return true, err
+	}
+	r.Actions = append(slices.Clone(actions), kept...)
+	_, err = writeReceipt(s.layout.receiptPath(rel.Tool), r)
+	return true, err
+}
+
+// staleActions returns the paths of an earlier install that the new install
+// does not name, in their order.
+func staleActions(old, current []Action) []Action {
+	var stale []Action
+	for _, a := range old {
+		if a.Kind == ActionSetup {
+			continue
+		}
+		if !slices.ContainsFunc(current, func(b Action) bool { return b.Path == a.Path }) {
+			stale = append(stale, a)
+		}
+	}
+	return stale
+}
+
+// RecordSetup adds a tool command that the CLI ran to the receipt of tool,
+// so uninstall can undo it. It writes nothing when the receipt has it.
+func (s *Store) RecordSetup(tool string, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("toolcache: record setup of %s: no arguments", tool)
+	}
+	r, err := s.Receipt(tool)
+	if err != nil {
+		return err
+	}
+	a := Action{Kind: ActionSetup, Args: slices.Clone(args)}
+	if containsAction(r.Actions, a) {
+		return nil
+	}
+	r.Actions = append(r.Actions, a)
+	_, err = writeReceipt(s.layout.receiptPath(tool), r)
+	return err
+}
+
+// UninstallResult lists what Uninstall removed, and what the receipt names
+// but Uninstall left: a link or a copy that another owner changed, or a
+// folder that holds files the CLI did not place.
+type UninstallResult struct {
+	Removed []string
+	Kept    []string
+}
+
+// Uninstall undoes the receipt of tool in reverse order. It hands each setup
+// action to undoSetup first, while the tool binary is still there. When an
+// action fails, the receipt keeps the actions not yet undone, so a second
+// run continues. It returns ErrNoReceipt when tool has no receipt.
+func (s *Store) Uninstall(tool string, undoSetup func(Action) error) (UninstallResult, error) {
+	r, err := s.Receipt(tool)
+	if err != nil {
+		return UninstallResult{}, err
+	}
+	res, _, err := s.undoAll(tool, r.Actions, func(a Action, left []Action) error {
+		if err := undoSetup(a); err != nil {
+			r.Actions = left
+			_, werr := writeReceipt(s.layout.receiptPath(tool), r)
+			return errors.Join(err, werr)
+		}
+		return nil
+	})
+	if err != nil {
+		return res, err
+	}
+	if err := removeReceipt(s.layout.receiptPath(tool)); err != nil {
+		return res, err
+	}
+	if err := os.Remove(s.layout.toolDir(tool)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		res.Kept = append(res.Kept, s.layout.toolDir(tool))
+	}
+	return res, nil
+}
+
+// undoAll undoes actions from the last to the first. A setup action goes to
+// setup with the actions still to undo, itself included. Without setup, a
+// setup action is an error. It returns the actions that it kept.
+func (s *Store) undoAll(tool string, actions []Action, setup func(Action, []Action) error) (UninstallResult, []Action, error) {
+	var res UninstallResult
+	var kept []Action
+	for i := len(actions) - 1; i >= 0; i-- {
+		a := actions[i]
+		if a.Kind == ActionSetup {
+			if setup == nil {
+				return res, kept, fmt.Errorf("toolcache: setup action %v of %s has no undo", a.Args, tool)
+			}
+			if err := setup(a, actions[:i+1]); err != nil {
+				return res, kept, err
+			}
+			continue
+		}
+		removed, err := s.undo(tool, a)
+		if err != nil {
+			return res, kept, err
+		}
+		if removed {
+			res.Removed = append(res.Removed, a.Path)
+		} else if exists(a.Path) {
+			res.Kept = append(res.Kept, a.Path)
+			kept = append(kept, a)
+		}
+	}
+	return res, kept, nil
+}
+
+// undo removes the path of one action. It checks the path again, because a
+// receipt is a file in the home folder that anything running as the user
+// can edit. It returns false for a path that it leaves.
+func (s *Store) undo(tool string, a Action) (bool, error) {
+	toolDir := s.layout.toolDir(tool)
+	switch a.Kind {
+	case ActionFile:
+		if !within(toolDir, a.Path) || a.Path == toolDir {
+			return false, fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, toolDir)
+		}
+		return removeIfExists(a.Path)
+	case ActionDir:
+		if !within(toolDir, a.Path) || a.Path == toolDir {
+			return false, fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, toolDir)
+		}
+		err := os.Remove(a.Path)
+		if err != nil && exists(a.Path) {
+			// A folder with files that the CLI did not place stays.
+			return false, nil
+		}
+		return err == nil, nil
+	case ActionLink, ActionCopy:
+		if filepath.Dir(a.Path) != s.layout.Links {
+			return false, fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, s.layout.Links)
+		}
+		if !s.ownsLinkPath(tool, a) {
+			return false, nil
+		}
+		return removeIfExists(a.Path)
+	default:
+		return false, fmt.Errorf("%w: a tool receipt names a %s action", ErrInvalidReceipt, a.Kind)
+	}
+}
+
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+// placeFile copies src to dest and checks the digest of the bytes that it
+// copied, because src can change after the caller verified it. It writes
+// nothing when dest already holds those bytes.
+func placeFile(dest, src, digest string) (bool, error) {
+	info, err := os.Lstat(dest)
+	switch {
+	case err == nil && info.IsDir():
+		return false, fmt.Errorf("%w: %s is a folder", ErrNotOwned, dest)
+	case err == nil && info.Mode().IsRegular() && info.Mode().Perm() == 0o700:
+		current, derr := fileDigest(dest)
+		if derr != nil {
+			return false, derr
+		}
+		if current == digest {
+			return false, nil
+		}
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return false, err
+	}
+
+	in, err := os.Open(src)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = in.Close() }()
+	h := sha256.New()
+	if err := replaceFile(dest, io.TeeReader(in, h), 0o700); err != nil {
+		return false, err
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != digest {
+		return true, errors.Join(
+			fmt.Errorf("toolcache: %s changed while it was copied", src),
+			os.Remove(dest))
+	}
+	return true, nil
+}

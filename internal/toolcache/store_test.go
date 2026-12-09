@@ -1,0 +1,454 @@
+package toolcache
+
+import (
+	"encoding/json"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// testLayout returns a Layout over a temporary home folder. A "windows"
+// layout runs the copy rules of Windows on any OS.
+func testLayout(t *testing.T, goos string) Layout {
+	t.Helper()
+	home := t.TempDir()
+	return Layout{
+		Tools: filepath.Join(home, ".local", "share", "safedep", "tools"),
+		Links: filepath.Join(home, ".local", "bin"),
+		Home:  home,
+		GOOS:  goos,
+		Shell: "zsh",
+	}
+}
+
+func testStore(t *testing.T, goos string) (*Store, *fakeUserEnv) {
+	t.Helper()
+	env := &fakeUserEnv{}
+	return &Store{layout: testLayout(t, goos), env: env}, env
+}
+
+// writeSource writes a verified file that a release installs.
+func writeSource(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	return path
+}
+
+func pmgRelease(t *testing.T, version, binary string) Release {
+	return Release{
+		Tool:    "pmg",
+		Version: version,
+		Files: []File{
+			{Name: "pmg", Source: writeSource(t, "pmg", binary), Link: true},
+			{Name: "LICENSE", Source: writeSource(t, "LICENSE", "Apache-2.0")},
+		},
+	}
+}
+
+// entry is what a second install must not change for one path.
+type entry struct {
+	Mode    fs.FileMode
+	ModTime time.Time
+	Target  string
+	Content string
+}
+
+// snapshot reads every path below the roots.
+func snapshot(t *testing.T, roots ...string) map[string]entry {
+	t.Helper()
+	out := map[string]entry{}
+	for _, root := range roots {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			info, err := os.Lstat(path)
+			if err != nil {
+				return err
+			}
+			e := entry{Mode: info.Mode(), ModTime: info.ModTime()}
+			switch {
+			case info.Mode()&fs.ModeSymlink != 0:
+				e.Target, err = os.Readlink(path)
+			case info.Mode().IsRegular():
+				var data []byte
+				data, err = os.ReadFile(path) //nolint:gosec // the walk reads a temporary folder of the test
+				e.Content = string(data)
+			}
+			out[path] = e
+			return err
+		})
+		require.NoError(t, err)
+	}
+	return out
+}
+
+func TestInstallTwiceChangesNothingOnDisk(t *testing.T) {
+	// The repair of a setup is a second install. It must not rewrite a
+	// binary that a shim runs, or touch a receipt that did not change.
+	for _, goos := range []string{"linux", "windows"} {
+		t.Run(goos, func(t *testing.T) {
+			s, _ := testStore(t, goos)
+			rel := pmgRelease(t, "1.2.0", "pmg-1.2.0")
+
+			changed, err := s.Install(rel)
+			require.NoError(t, err)
+			require.True(t, changed)
+			before := snapshot(t, s.layout.Tools, s.layout.Links)
+
+			changed, err = s.Install(rel)
+			require.NoError(t, err)
+			assert.False(t, changed)
+			assert.Equal(t, before, snapshot(t, s.layout.Tools, s.layout.Links))
+		})
+	}
+}
+
+func TestInstallWritesTheReceiptAndTheLink(t *testing.T) {
+	// The receipt is the only record of what uninstall may remove, and
+	// owner detection compares the link with it.
+	tests := []struct {
+		goos string
+		link Action
+	}{
+		{goos: "linux", link: Action{Kind: ActionLink}},
+		{goos: "windows", link: Action{Kind: ActionCopy}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.goos, func(t *testing.T) {
+			s, _ := testStore(t, tt.goos)
+			_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+			require.NoError(t, err)
+
+			verDir := filepath.Join(s.layout.Tools, "pmg", "1.2.0")
+			binary := filepath.Join(verDir, "pmg")
+			license := filepath.Join(verDir, "LICENSE")
+			linkPath := filepath.Join(s.layout.Links, "pmg")
+			digest := digestOf(t, binary)
+			link := Action{Kind: tt.link.Kind, Path: linkPath, Target: binary}
+			if tt.link.Kind == ActionCopy {
+				link.SHA256 = digest
+			}
+
+			data, err := os.ReadFile(filepath.Join(s.layout.Tools, "pmg", "receipt.json"))
+			require.NoError(t, err)
+			var r Receipt
+			require.NoError(t, json.Unmarshal(data, &r))
+			assert.Equal(t, Receipt{
+				Format: 1, Tool: "pmg", Version: "1.2.0", Owner: "safedep",
+				Actions: []Action{
+					{Kind: ActionDir, Path: verDir},
+					{Kind: ActionFile, Path: binary, SHA256: digest},
+					{Kind: ActionFile, Path: license, SHA256: digestOf(t, license)},
+					link,
+				},
+			}, r)
+
+			got, err := os.ReadFile(linkPath)
+			require.NoError(t, err)
+			assert.Equal(t, "pmg-1.2.0", string(got))
+			assertMode(t, s.layout.Tools, 0o700)
+			assertMode(t, filepath.Join(s.layout.Tools, "pmg", "receipt.json"), 0o600)
+			assertMode(t, binary, 0o700)
+		})
+	}
+}
+
+func digestOf(t *testing.T, path string) string {
+	t.Helper()
+	d, err := fileDigest(path)
+	require.NoError(t, err)
+	return d
+}
+
+func assertMode(t *testing.T, path string, want fs.FileMode) {
+	t.Helper()
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, want, info.Mode().Perm(), path)
+}
+
+func TestUninstallRemovesEveryPathTheReceiptNames(t *testing.T) {
+	// A user who removes SafeDep must not keep a binary, a link or a copy
+	// that the CLI wrote. A file of the user next to the link stays.
+	for _, goos := range []string{"linux", "windows"} {
+		t.Run(goos, func(t *testing.T) {
+			s, _ := testStore(t, goos)
+			_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+			require.NoError(t, err)
+			require.NoError(t, s.RecordSetup("pmg", []string{"setup", "install"}))
+			other := filepath.Join(s.layout.Links, "gh")
+			require.NoError(t, os.WriteFile(other, []byte("gh"), 0o600))
+			r, err := s.Receipt("pmg")
+			require.NoError(t, err)
+
+			var undone [][]string
+			res, err := s.Uninstall("pmg", func(a Action) error {
+				// The tool binary must still be there to undo its setup.
+				assert.FileExists(t, filepath.Join(s.layout.Links, "pmg"))
+				undone = append(undone, a.Args)
+				return nil
+			})
+			require.NoError(t, err)
+
+			assert.Equal(t, [][]string{{"setup", "install"}}, undone)
+			for _, a := range r.Actions {
+				if a.Path != "" {
+					assert.NoFileExists(t, a.Path)
+					assert.NoDirExists(t, a.Path)
+				}
+			}
+			assert.NoDirExists(t, filepath.Join(s.layout.Tools, "pmg"))
+			assert.FileExists(t, other)
+			assert.Empty(t, res.Kept)
+			assert.Len(t, res.Removed, 4)
+
+			_, err = s.Uninstall("pmg", nil)
+			assert.ErrorIs(t, err, ErrNoReceipt)
+		})
+	}
+}
+
+func TestUninstallKeepsALinkPathThatAnotherOwnerReplaced(t *testing.T) {
+	// After a person puts their own pmg at the link path, uninstall must
+	// not delete it.
+	for _, goos := range []string{"linux", "windows"} {
+		t.Run(goos, func(t *testing.T) {
+			s, _ := testStore(t, goos)
+			_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+			require.NoError(t, err)
+			linkPath := filepath.Join(s.layout.Links, "pmg")
+			require.NoError(t, os.Remove(linkPath))
+			require.NoError(t, os.WriteFile(linkPath, []byte("their pmg"), 0o600))
+
+			res, err := s.Uninstall("pmg", nil)
+			require.NoError(t, err)
+
+			assert.Equal(t, []string{linkPath}, res.Kept)
+			got, err := os.ReadFile(linkPath)
+			require.NoError(t, err)
+			assert.Equal(t, "their pmg", string(got))
+		})
+	}
+}
+
+func TestUninstallKeepsTheReceiptWhenASetupUndoFails(t *testing.T) {
+	// When pmg setup remove fails, the binary and the receipt must stay, so
+	// the next uninstall can run it again.
+	s, _ := testStore(t, "linux")
+	_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+	require.NoError(t, err)
+	require.NoError(t, s.RecordSetup("pmg", []string{"setup", "install"}))
+	before, err := s.Receipt("pmg")
+	require.NoError(t, err)
+
+	_, err = s.Uninstall("pmg", func(Action) error { return os.ErrPermission })
+	require.ErrorIs(t, err, os.ErrPermission)
+
+	after, err := s.Receipt("pmg")
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+	assert.FileExists(t, filepath.Join(s.layout.Links, "pmg"))
+
+	_, err = s.Uninstall("pmg", func(Action) error { return nil })
+	require.NoError(t, err)
+	assert.NoFileExists(t, filepath.Join(s.layout.Links, "pmg"))
+}
+
+func TestInstallOfANewVersionRemovesTheEarlierVersion(t *testing.T) {
+	// An update must not leave every old version in the cache, and the
+	// receipt must name only what is on disk.
+	for _, goos := range []string{"linux", "windows"} {
+		t.Run(goos, func(t *testing.T) {
+			s, _ := testStore(t, goos)
+			_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+			require.NoError(t, err)
+			require.NoError(t, s.RecordSetup("pmg", []string{"setup", "install"}))
+
+			changed, err := s.Install(pmgRelease(t, "1.3.0", "pmg-1.3.0"))
+			require.NoError(t, err)
+			assert.True(t, changed)
+
+			assert.NoDirExists(t, filepath.Join(s.layout.Tools, "pmg", "1.2.0"))
+			got, err := os.ReadFile(filepath.Join(s.layout.Links, "pmg"))
+			require.NoError(t, err)
+			assert.Equal(t, "pmg-1.3.0", string(got))
+			r, err := s.Receipt("pmg")
+			require.NoError(t, err)
+			assert.Equal(t, "1.3.0", r.Version)
+			for _, a := range r.Actions {
+				if a.Path != "" {
+					assert.NotContains(t, a.Path, "1.2.0")
+				}
+			}
+			assert.Equal(t, Action{Kind: ActionSetup, Args: []string{"setup", "install"}}, r.Actions[len(r.Actions)-1])
+			olds, err := filepath.Glob(filepath.Join(s.layout.Links, "pmg.old.*"))
+			require.NoError(t, err)
+			assert.Empty(t, olds)
+		})
+	}
+}
+
+func TestInstallRefusesALinkPathOfAnotherOwner(t *testing.T) {
+	// pmg's install script puts its own pmg in ~/.local/bin. The CLI must
+	// stop before it writes anything, and leave that copy alone.
+	tests := []struct {
+		name  string
+		goos  string
+		plant func(t *testing.T, path string)
+	}{
+		{
+			name: "a file from an install script",
+			goos: "linux",
+			plant: func(t *testing.T, path string) {
+				require.NoError(t, os.WriteFile(path, []byte("script pmg"), 0o600))
+			},
+		},
+		{
+			name: "a link into Homebrew",
+			goos: "linux",
+			plant: func(t *testing.T, path string) {
+				require.NoError(t, os.Symlink("/opt/homebrew/Caskroom/pmg/0.9.0/pmg", path))
+			},
+		},
+		{
+			name: "a copy of another owner on Windows",
+			goos: "windows",
+			plant: func(t *testing.T, path string) {
+				require.NoError(t, os.WriteFile(path, []byte("msi pmg"), 0o600))
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := testStore(t, tt.goos)
+			require.NoError(t, os.MkdirAll(s.layout.Links, 0o700))
+			linkPath := filepath.Join(s.layout.Links, "pmg")
+			tt.plant(t, linkPath)
+			before := snapshot(t, s.layout.Links)
+
+			_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+
+			require.ErrorIs(t, err, ErrNotOwned)
+			assert.Equal(t, before, snapshot(t, s.layout.Links))
+			assert.NoDirExists(t, s.layout.Tools)
+		})
+	}
+}
+
+func TestInstallRefusesNamesThatLeaveTheCache(t *testing.T) {
+	// The tool and the version come from a manifest and the command line.
+	// A name with a separator must never become a path outside the cache.
+	tests := []struct {
+		name    string
+		tool    string
+		version string
+		file    string
+	}{
+		{name: "tool with dots", tool: "..", version: "1.0.0", file: "pmg"},
+		{name: "tool with a separator", tool: "pmg/../../x", version: "1.0.0", file: "pmg"},
+		{name: "version that climbs", tool: "pmg", version: "../../../etc", file: "pmg"},
+		{name: "version with a separator", tool: "pmg", version: "1.0.0/../../x", file: "pmg"},
+		{name: "version with a backslash", tool: "pmg", version: `1.0.0\..\x`, file: "pmg"},
+		{name: "file that climbs", tool: "pmg", version: "1.0.0", file: "../pmg"},
+		{name: "file with a separator", tool: "pmg", version: "1.0.0", file: "bin/pmg"},
+		{name: "file named like the receipt", tool: "pmg", version: "1.0.0", file: "receipt.json"},
+		{name: "absolute file", tool: "pmg", version: "1.0.0", file: "/etc/passwd"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := testStore(t, "linux")
+			_, err := s.Install(Release{
+				Tool: tt.tool, Version: tt.version,
+				Files: []File{{Name: tt.file, Source: writeSource(t, "x", "x"), Link: true}},
+			})
+			require.ErrorIs(t, err, ErrInvalidName)
+			entries, err := os.ReadDir(s.layout.Home)
+			require.NoError(t, err)
+			assert.Empty(t, entries)
+		})
+	}
+}
+
+func TestUninstallRefusesAReceiptPathOutsideTheCache(t *testing.T) {
+	// The receipt is a file in the home folder. A receipt that someone
+	// edited must not make uninstall delete a file elsewhere.
+	tests := []struct {
+		name   string
+		action func(victim string) Action
+	}{
+		{name: "file", action: func(v string) Action {
+			return Action{Kind: ActionFile, Path: v, SHA256: "0000000000000000000000000000000000000000000000000000000000000000"}
+		}},
+		{name: "dir", action: func(v string) Action { return Action{Kind: ActionDir, Path: filepath.Dir(v)} }},
+		{name: "link", action: func(v string) Action { return Action{Kind: ActionLink, Path: v, Target: v} }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := testStore(t, "linux")
+			_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+			require.NoError(t, err)
+			victim := writeSource(t, "notes.txt", "keep me")
+			r, err := s.Receipt("pmg")
+			require.NoError(t, err)
+			r.Actions = append(r.Actions, tt.action(victim))
+			_, err = writeReceipt(s.layout.receiptPath("pmg"), r)
+			require.NoError(t, err)
+
+			_, err = s.Uninstall("pmg", nil)
+
+			require.ErrorIs(t, err, ErrInvalidReceipt)
+			assert.FileExists(t, victim)
+		})
+	}
+}
+
+func TestReceiptOfANewerCLIIsRefused(t *testing.T) {
+	// A newer receipt can name an action that this CLI cannot undo, so a
+	// partial uninstall would leave it behind.
+	s, _ := testStore(t, "linux")
+	require.NoError(t, os.MkdirAll(filepath.Join(s.layout.Tools, "pmg"), 0o700))
+	require.NoError(t, os.WriteFile(s.layout.receiptPath("pmg"),
+		[]byte(`{"format":2,"tool":"pmg","version":"1.0.0","owner":"safedep","actions":[]}`), 0o600))
+
+	_, err := s.Uninstall("pmg", nil)
+	assert.ErrorIs(t, err, ErrReceiptTooNew)
+}
+
+func FuzzParseReceipt(f *testing.F) {
+	f.Add([]byte(`{"format":1,"tool":"pmg","version":"1.2.0","owner":"safedep","actions":[` +
+		`{"kind":"dir","path":"/h/t/pmg/1.2.0"},` +
+		`{"kind":"file","path":"/h/t/pmg/1.2.0/pmg","sha256":"` + zeros64 + `"},` +
+		`{"kind":"link","path":"/h/bin/pmg","target":"/h/t/pmg/1.2.0/pmg"},` +
+		`{"kind":"setup","args":["setup","install"]}]}`))
+	f.Add([]byte(`{"format":1,"tool":"","version":"","owner":"","actions":[{"kind":"rc_block","path":"/h/.zshrc"}]}`))
+	f.Add([]byte(`{"format":2}`))
+	f.Add([]byte(`{"format":1,"tool":"../x","version":"1","owner":"safedep","actions":[]}`))
+	f.Add([]byte(`{"format":1,"actions":[{"kind":"file","path":"../x"}]}`))
+	f.Add([]byte(`{} {}`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		r, err := parseReceipt(data)
+		if err != nil {
+			return
+		}
+		// A receipt that parses encodes to a receipt that parses the same.
+		out, err := encodeReceipt(r)
+		require.NoError(t, err)
+		again, err := parseReceipt(out)
+		require.NoError(t, err)
+		assert.Equal(t, r, again)
+		for _, a := range r.Actions {
+			if a.Kind != ActionSetup {
+				assert.True(t, filepath.IsAbs(a.Path), a.Path)
+			}
+		}
+	})
+}
+
+const zeros64 = "0000000000000000000000000000000000000000000000000000000000000000"

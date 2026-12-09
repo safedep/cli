@@ -145,7 +145,7 @@ func (s *Store) Install(rel Release) (bool, error) {
 		}
 	}
 	stale := staleActions(old.Actions, actions)
-	replaced := replacedCopies(old.Actions, actions)
+	replaced := replacedLinks(old.Actions, actions)
 	r := Receipt{Format: ReceiptFormat, Tool: rel.Tool, Version: rel.Version, Owner: OwnerSafedep}
 	r.Actions = append(append(slices.Clone(actions), stale...), replaced...)
 	wrote, err := writeReceipt(s.layout.receiptPath(rel.Tool), r)
@@ -176,18 +176,18 @@ func (s *Store) Install(rel Release) (bool, error) {
 	return true, errors.Join(err, werr)
 }
 
-// replacedCopies returns the copy actions of an earlier install whose path
-// gets a copy with other bytes. The receipt names both digests until the new
-// copy is in place, so the copy stays safedep's when the replace fails or
-// the CLI stops between the receipt and the copy.
-func replacedCopies(old, current []Action) []Action {
+// replacedLinks returns the link and copy actions of an earlier install
+// whose path gets another target or other bytes. The receipt names both
+// until the new link or copy is in place, so the old one stays safedep's
+// when the replace fails or the CLI stops between the receipt and the link.
+func replacedLinks(old, current []Action) []Action {
 	var replaced []Action
 	for _, a := range old {
-		if a.Kind != ActionCopy {
+		if a.Kind != ActionLink && a.Kind != ActionCopy {
 			continue
 		}
 		if slices.ContainsFunc(current, func(b Action) bool {
-			return b.Kind == ActionCopy && b.Path == a.Path && b.SHA256 != a.SHA256
+			return b.Kind == a.Kind && b.Path == a.Path && (b.Target != a.Target || b.SHA256 != a.SHA256)
 		}) {
 			replaced = append(replaced, a)
 		}
@@ -404,9 +404,10 @@ func (s *Store) Owns(tool, path string) bool {
 		}
 		// ownsLinkPath accepts any target in the tool folder, so that an
 		// install can replace a link of an earlier version. Ownership needs
-		// the file of the receipt itself.
+		// the file of the receipt itself. During an update the receipt names
+		// the old and the new link, so another link action can still match.
 		if target, err := linkTarget(a.Path); err != nil || target != a.Target {
-			return false
+			continue
 		}
 		for _, f := range r.Actions {
 			if f.Kind == ActionFile && f.Path == a.Target {

@@ -115,7 +115,7 @@ func (s *Store) writeLink(a Action, tool string) (bool, error) {
 	if err := s.checkLink(tool, a, Receipt{}); err != nil {
 		return false, errors.Join(err, os.Remove(tmp))
 	}
-	if err := os.Rename(tmp, a.Path); err != nil {
+	if err := renameIntoPlace(tmp, a.Path); err != nil {
 		return false, errors.Join(err, os.Remove(tmp))
 	}
 	return true, nil
@@ -163,8 +163,9 @@ func writeCopy(a Action) (bool, error) {
 	return true, nil
 }
 
-// renameIntoPlace moves a new copy into the link folder. A test replaces it
-// to fail the move, which Windows does when a scanner holds the file open.
+// renameIntoPlace moves a new link or copy into the link folder. A test
+// replaces it to fail the move, which Windows does when a scanner holds the
+// file open.
 var renameIntoPlace = os.Rename
 
 // oldCopyPrefix is the start of the name of a copy that an update moved

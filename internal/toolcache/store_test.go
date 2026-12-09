@@ -485,39 +485,53 @@ func FuzzParseReceipt(f *testing.F) {
 
 const zeros64 = "0000000000000000000000000000000000000000000000000000000000000000"
 
-func TestInstallKeepsACopyItsOwnWhenTheCopyFailsOnWindows(t *testing.T) {
-	// Windows can refuse to replace a copy, for example while a scanner
-	// holds it open. The old copy must stay safedep's, or every later
-	// install stops with ErrNotOwned and uninstall leaves the copy.
-	s, _ := testStore(t, "windows")
-	_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
-	require.NoError(t, err)
-	copyPath := filepath.Join(s.layout.Links, "pmg")
-
-	renameIntoPlace = func(string, string) error { return os.ErrPermission }
-	_, err = s.Install(pmgRelease(t, "1.3.0", "pmg-1.3.0"))
-	renameIntoPlace = os.Rename
-	require.ErrorIs(t, err, os.ErrPermission)
-	assert.Equal(t, "pmg-1.2.0", readString(t, copyPath))
-	assert.True(t, s.Owns("pmg", copyPath))
-
-	_, err = s.Install(pmgRelease(t, "1.3.0", "pmg-1.3.0"))
-	require.NoError(t, err)
-	assert.Equal(t, "pmg-1.3.0", readString(t, copyPath))
-	r, err := s.Receipt("pmg")
-	require.NoError(t, err)
-	copies := 0
-	for _, a := range r.Actions {
-		if a.Kind == ActionCopy {
-			copies++
-		}
+func TestInstallKeepsTheLinkItsOwnWhenTheLinkWriteFails(t *testing.T) {
+	// The receipt of an update is written before the link or the copy
+	// moves to the new version. When that move fails, for example while a
+	// scanner holds a Windows copy open, the old link or copy must stay
+	// safedep's, or every later install stops with EXISTING_INSTALL and
+	// uninstall leaves it.
+	tests := []struct {
+		goos string
+		kind ActionKind
+	}{
+		{goos: "linux", kind: ActionLink},
+		{goos: "windows", kind: ActionCopy},
 	}
-	assert.Equal(t, 1, copies)
+	for _, tt := range tests {
+		t.Run(tt.goos, func(t *testing.T) {
+			s, _ := testStore(t, tt.goos)
+			_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+			require.NoError(t, err)
+			linkPath := filepath.Join(s.layout.Links, "pmg")
 
-	res, err := s.Uninstall("pmg", nil)
-	require.NoError(t, err)
-	assert.Empty(t, res.Kept)
-	assert.NoFileExists(t, copyPath)
+			renameIntoPlace = func(string, string) error { return os.ErrPermission }
+			_, err = s.Install(pmgRelease(t, "1.3.0", "pmg-1.3.0"))
+			renameIntoPlace = os.Rename
+			require.ErrorIs(t, err, os.ErrPermission)
+			assert.Equal(t, "pmg-1.2.0", readString(t, linkPath))
+			assert.True(t, s.Owns("pmg", linkPath))
+
+			_, err = s.Install(pmgRelease(t, "1.3.0", "pmg-1.3.0"))
+			require.NoError(t, err)
+			assert.Equal(t, "pmg-1.3.0", readString(t, linkPath))
+			assert.True(t, s.Owns("pmg", linkPath))
+			r, err := s.Receipt("pmg")
+			require.NoError(t, err)
+			links := 0
+			for _, a := range r.Actions {
+				if a.Kind == tt.kind {
+					links++
+				}
+			}
+			assert.Equal(t, 1, links)
+
+			res, err := s.Uninstall("pmg", nil)
+			require.NoError(t, err)
+			assert.Empty(t, res.Kept)
+			assert.NoFileExists(t, linkPath)
+		})
+	}
 }
 
 func TestInstallTwiceOnWindowsComparesOnlyTheBytes(t *testing.T) {

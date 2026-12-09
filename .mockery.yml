@@ -38,3 +38,11 @@ packages:
       filename: "UserEnv_mock.go"
     interfaces:
       userEnv:
+  github.com/safedep/cli/internal/cmd/subscription:
+    config:
+      dir: "internal/cmd/subscription/mocks"
+      pkgname: "mocks"
+      structname: "CustomerSvcMock"
+      filename: "CustomerSvc_mock.go"
+    interfaces:
+      customerSvc:

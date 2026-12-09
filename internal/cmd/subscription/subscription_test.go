@@ -9,9 +9,11 @@ import (
 	errorv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/error/v1"
 	"github.com/safedep/cli/internal/account"
 	"github.com/safedep/cli/internal/app"
+	"github.com/safedep/cli/internal/cmd/subscription/mocks"
 	"github.com/safedep/cli/internal/config"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -126,14 +128,16 @@ func TestMapOnDemandEnableError_UntypedPassthrough(t *testing.T) {
 
 func TestEnsureCustomer_ExistsIsNoop(t *testing.T) {
 	t.Parallel()
-	svc := &fakeSvc{getCustFn: customerExists(nil)}
+	svc := mocks.NewCustomerSvcMock(t)
+	svc.EXPECT().GetCustomer(mock.Anything).Return(&account.Customer{Name: "Acme"}, true, nil)
 	require.NoError(t, ensureCustomer(context.Background(), svc, customerForm{}))
 }
 
 func TestEnsureCustomer_MissingFlagsErrors(t *testing.T) {
 	t.Parallel()
 	// Non-TTY test env -> not interactive -> missing required flags error.
-	svc := &fakeSvc{getCustFn: func(context.Context) (*account.Customer, bool, error) { return nil, false, nil }}
+	svc := mocks.NewCustomerSvcMock(t)
+	svc.EXPECT().GetCustomer(mock.Anything).Return(nil, false, nil)
 	err := ensureCustomer(context.Background(), svc, customerForm{Name: "Acme"})
 	assert.EqualError(t, err,
 		"missing billing details: --phone, --country, --state, --city, --postal, --line1 (or run interactively in a terminal)")
@@ -143,12 +147,10 @@ func TestEnsureCustomer_MissingFlagsErrors(t *testing.T) {
 // before the trial or the checkout, with the message of the provider.
 func TestEnsureCustomer_ProviderRejectionErrors(t *testing.T) {
 	t.Parallel()
-	svc := &fakeSvc{
-		getCustFn: func(context.Context) (*account.Customer, bool, error) { return nil, false, nil },
-		createCustFn: func(context.Context, account.BillingDetails) (*account.Customer, []account.ProviderError, error) {
-			return nil, []account.ProviderError{{Param: "postal_code", Message: "invalid postal code"}}, nil
-		},
-	}
+	svc := mocks.NewCustomerSvcMock(t)
+	svc.EXPECT().GetCustomer(mock.Anything).Return(nil, false, nil)
+	svc.EXPECT().CreateCustomer(mock.Anything, mock.Anything).
+		Return(nil, []account.ProviderError{{Param: "postal_code", Message: "invalid postal code"}}, nil)
 	form := customerForm{Name: "Acme", Phone: "+1", Country: "US", State: "CA", City: "SF", Postal: "x", Line1: "500 Howard"}
 	err := ensureCustomer(context.Background(), svc, form)
 	assert.EqualError(t, err, "billing provider rejected the customer: invalid postal code")
@@ -157,13 +159,13 @@ func TestEnsureCustomer_ProviderRejectionErrors(t *testing.T) {
 func TestEnsureCustomer_CreatesFromFlags(t *testing.T) {
 	t.Parallel()
 	var got account.BillingDetails
-	svc := &fakeSvc{
-		getCustFn: func(context.Context) (*account.Customer, bool, error) { return nil, false, nil },
-		createCustFn: func(_ context.Context, in account.BillingDetails) (*account.Customer, []account.ProviderError, error) {
+	svc := mocks.NewCustomerSvcMock(t)
+	svc.EXPECT().GetCustomer(mock.Anything).Return(nil, false, nil)
+	svc.EXPECT().CreateCustomer(mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, in account.BillingDetails) (*account.Customer, []account.ProviderError, error) {
 			got = in
 			return &account.Customer{Name: in.Name}, nil, nil
-		},
-	}
+		})
 	form := customerForm{Name: "Acme", Phone: "+1", Country: "US", State: "CA", City: "SF", Postal: "94105", Line1: "500 Howard"}
 	require.NoError(t, ensureCustomer(context.Background(), svc, form))
 	assert.Equal(t, "Acme", got.Name)

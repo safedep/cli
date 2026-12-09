@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -31,6 +32,7 @@ import (
 const (
 	acme      = "acme.safedep.io"
 	tenantHdr = "x-tenant-id"
+	tokenHdr  = "x-test-token"
 )
 
 // fakeTenant is what the fake control plane knows about one tenant.
@@ -56,6 +58,10 @@ type fakeCloud struct {
 	// webhook of the billing provider that does not come.
 	lateEntitlements bool
 
+	// refusedToken is a sign-in token that the user service answers with
+	// Unauthenticated, as for an expired or revoked token.
+	refusedToken string
+
 	onboarded      []*ctv1.OnboardUserRequest
 	apiKeysCreated int
 	billingCreated []BillingDetails
@@ -75,9 +81,13 @@ type fakeUsers struct {
 	*fakeCloud
 }
 
-func (f fakeUsers) GetUserInfo(context.Context, *ctv1.GetUserInfoRequest) (*ctv1.GetUserInfoResponse, error) {
+func (f fakeUsers) GetUserInfo(ctx context.Context, _ *ctv1.GetUserInfoRequest) (*ctv1.GetUserInfoResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	md, _ := metadata.FromIncomingContext(ctx)
+	if f.refusedToken != "" && slices.Contains(md.Get(tokenHdr), f.refusedToken) {
+		return nil, status.Error(codes.Unauthenticated, "token expired")
+	}
 	res := &ctv1.GetUserInfoResponse{}
 	for domain, t := range f.tenants {
 		level := msgv1.AccessLevel_ACCESS_LEVEL_MEMBER
@@ -208,7 +218,7 @@ func serve(t *testing.T, fc *fakeCloud) cliauth.ControlPlaneConnFunc {
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
 
-	return func(_, tenant string) (*grpc.ClientConn, error) {
+	return func(token, tenant string) (*grpc.ClientConn, error) {
 		return grpc.NewClient("passthrough://bufnet",
 			grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
 			grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -218,6 +228,7 @@ func serve(t *testing.T, fc *fakeCloud) cliauth.ControlPlaneConnFunc {
 				if tenant != "" {
 					ctx = metadata.AppendToOutgoingContext(ctx, tenantHdr, tenant)
 				}
+				ctx = metadata.AppendToOutgoingContext(ctx, tokenHdr, token)
 				return invoker(ctx, method, req, reply, cc, opts...)
 			}),
 		)
@@ -543,6 +554,7 @@ func TestEnsureSignsInAgainWhenTheStoredKeyIsNotUsable(t *testing.T) {
 		name           string
 		expiresAt      time.Duration
 		verifyOldKey   error
+		refuseToken    bool
 		wantSignIn     bool
 		wantKeysCreate int
 	}{
@@ -551,6 +563,12 @@ func TestEnsureSignsInAgainWhenTheStoredKeyIsNotUsable(t *testing.T) {
 			name: "revoked key", expiresAt: 60 * 24 * time.Hour,
 			verifyOldKey: status.Error(codes.PermissionDenied, "unknown key"),
 			wantSignIn:   true, wantKeysCreate: 1,
+		},
+		{
+			// The key is good, so the new sign-in keeps it.
+			name: "sign-in token refused", expiresAt: 60 * 24 * time.Hour,
+			refuseToken: true,
+			wantSignIn:  true, wantKeysCreate: 0,
 		},
 		{
 			name: "check fails on the network", expiresAt: 60 * 24 * time.Hour,
@@ -567,6 +585,9 @@ func TestEnsureSignsInAgainWhenTheStoredKeyIsNotUsable(t *testing.T) {
 				acme:               {owner: true, status: msgv1.SubscriptionAccountStatus_SUBSCRIPTION_ACCOUNT_STATUS_ACTIVE},
 				"other.safedep.io": {owner: true},
 			}}
+			if tt.refuseToken {
+				fc.refusedToken = "access-old"
+			}
 			opts := []cloud.KeychainOption{
 				cloud.WithAppName("safedep-cli-test-" + t.Name()),
 				cloud.WithInsecureFileFallbackPath(t.TempDir() + "/creds.json"),

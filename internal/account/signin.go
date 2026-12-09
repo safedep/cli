@@ -8,6 +8,8 @@ import (
 	cliauth "github.com/safedep/cli/internal/auth"
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/tui"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // session is the signed-in person and the tenant that the flow works on.
@@ -98,6 +100,11 @@ func storedSession(ctx context.Context, deps Deps) (sess *session, hint string, 
 	}
 
 	tenants, err := cliauth.ListTenants(ctx, deps.ConnFor, stored.AccessToken)
+	if status.Code(err) == codes.Unauthenticated {
+		// A valid API key says nothing about the stored sign-in token, which
+		// can expire or be revoked. The flow signs in again.
+		return nil, stored.Tenant, nil
+	}
 	if err != nil {
 		return nil, "", err
 	}

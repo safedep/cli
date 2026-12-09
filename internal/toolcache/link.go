@@ -7,7 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
+	"regexp"
 
 	"github.com/safedep/dry/log"
 )
@@ -122,8 +122,8 @@ func (s *Store) writeLink(a Action, tool string) (bool, error) {
 }
 
 // writeCopy replaces the copy in the link folder. Windows cannot overwrite a
-// running .exe, but it can rename one. So the old copy moves to
-// <name>.old.<n> first, and the next install deletes it.
+// running .exe, but it can rename one. So the old copy moves aside to a name
+// that only the CLI makes, and the next install deletes it.
 func writeCopy(a Action) (bool, error) {
 	digest, err := regularDigest(a.Path)
 	if err != nil {
@@ -150,7 +150,7 @@ func writeCopy(a Action) (bool, error) {
 		}
 		return true, nil
 	}
-	old := freeOldName(a.Path)
+	old := oldCopyPrefix(a.Path) + rand.Text()
 	if err := os.Rename(a.Path, old); err != nil {
 		return false, errors.Join(err, os.Remove(tmp.Name()))
 	}
@@ -167,29 +167,32 @@ func writeCopy(a Action) (bool, error) {
 // to fail the move, which Windows does when a scanner holds the file open.
 var renameIntoPlace = os.Rename
 
-func freeOldName(path string) string {
-	for n := 1; ; n++ {
-		candidate := path + ".old." + strconv.Itoa(n)
-		if _, err := os.Lstat(candidate); errors.Is(err, fs.ErrNotExist) {
-			return candidate
-		}
-	}
+// oldCopyPrefix is the start of the name of a copy that an update moved
+// aside: a hidden name with a random end, like the temporary files of the
+// CLI. A person does not make such a name, so the CLI can delete a file with
+// it and leave a backup such as pmg.exe.old.1 in place.
+func oldCopyPrefix(path string) string {
+	return filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".old-")
 }
 
-// removeOldCopies deletes the copies that an earlier update renamed aside.
-// A copy that still runs stays until a later install.
+// randomText matches the output of rand.Text.
+var randomText = regexp.MustCompile(`^[A-Z2-7]{26}$`)
+
+// removeOldCopies deletes the copies that an earlier update moved aside. A
+// copy that still runs stays until a later install.
 func (s *Store) removeOldCopies(old Receipt) {
 	for _, a := range old.Actions {
 		if a.Kind != ActionCopy {
 			continue
 		}
-		matches, err := filepath.Glob(globEscape(a.Path) + ".old.*")
+		prefix := oldCopyPrefix(a.Path)
+		matches, err := filepath.Glob(globEscape(prefix) + "*")
 		if err != nil {
 			log.Debugf("toolcache: list old copies of %s: %v", a.Path, err)
 			continue
 		}
 		for _, m := range matches {
-			if _, err := strconv.Atoi(m[len(a.Path)+len(".old."):]); err != nil {
+			if !randomText.MatchString(m[len(prefix):]) {
 				continue
 			}
 			if err := os.Remove(m); err != nil {

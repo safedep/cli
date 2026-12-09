@@ -290,6 +290,13 @@ func TestInstallOfANewVersionRemovesTheEarlierVersion(t *testing.T) {
 			_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
 			require.NoError(t, err)
 			require.NoError(t, s.RecordSetup("pmg", []string{"setup", "install"}))
+			// A copy that still ran during an earlier update stays aside
+			// under a name of the CLI. A backup of the user has another name
+			// and must stay.
+			leftover := filepath.Join(s.layout.Links, ".pmg.old-ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+			backup := filepath.Join(s.layout.Links, "pmg.old.1")
+			require.NoError(t, os.WriteFile(leftover, []byte("pmg-1.1.0"), 0o600))
+			require.NoError(t, os.WriteFile(backup, []byte("my pmg"), 0o600))
 
 			changed, err := s.Install(pmgRelease(t, "1.3.0", "pmg-1.3.0"))
 			require.NoError(t, err)
@@ -308,9 +315,14 @@ func TestInstallOfANewVersionRemovesTheEarlierVersion(t *testing.T) {
 				}
 			}
 			assert.Equal(t, Action{Kind: ActionSetup, Args: []string{"setup", "install"}}, r.Actions[len(r.Actions)-1])
-			olds, err := filepath.Glob(filepath.Join(s.layout.Links, "pmg.old.*"))
+			olds, err := filepath.Glob(filepath.Join(s.layout.Links, ".pmg.old-*"))
 			require.NoError(t, err)
-			assert.Empty(t, olds)
+			if goos == "windows" {
+				assert.Empty(t, olds)
+			} else {
+				assert.Equal(t, []string{leftover}, olds, "only a copy install moves a copy aside")
+			}
+			assert.Equal(t, "my pmg", readString(t, backup))
 		})
 	}
 }

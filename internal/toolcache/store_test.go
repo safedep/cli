@@ -9,7 +9,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+
+	"github.com/safedep/cli/internal/toolcache/mocks"
 )
 
 // testLayout returns a Layout over a temporary home folder. A "windows"
@@ -26,10 +29,27 @@ func testLayout(t *testing.T, goos string) Layout {
 	}
 }
 
-func testStore(t *testing.T, goos string) (*Store, *fakeUserEnv) {
+// userPath is the Windows user PATH that the user environment mock keeps in
+// memory, with the count of change broadcasts.
+type userPath struct {
+	path       string
+	broadcasts int
+}
+
+func testStore(t *testing.T, goos string) (*Store, *userPath) {
 	t.Helper()
-	env := &fakeUserEnv{}
-	return &Store{layout: testLayout(t, goos), env: env}, env
+	state := &userPath{}
+	env := mocks.NewUserEnvMock(t)
+	env.EXPECT().Path().RunAndReturn(func() (string, error) { return state.path, nil }).Maybe()
+	env.EXPECT().SetPath(mock.Anything).RunAndReturn(func(v string) error {
+		state.path = v
+		return nil
+	}).Maybe()
+	env.EXPECT().Broadcast().RunAndReturn(func() error {
+		state.broadcasts++
+		return nil
+	}).Maybe()
+	return &Store{layout: testLayout(t, goos), env: env}, state
 }
 
 // writeSource writes a verified file that a release installs.

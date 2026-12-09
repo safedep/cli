@@ -8,6 +8,7 @@ import (
 	"time"
 
 	controltowerv1grpc "buf.build/gen/go/safedep/api/grpc/go/safedep/services/controltower/v1/controltowerv1grpc"
+	msgv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/controltower/v1"
 	controltowerv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/services/controltower/v1"
 	"github.com/safedep/dry/log"
 	"google.golang.org/grpc"
@@ -54,7 +55,11 @@ type BootstrapInput struct {
 
 // BootstrapResult reports what the bootstrap step accomplished.
 type BootstrapResult struct {
-	Tenant          string
+	Tenant string
+	// Owner is true when the user is an Owner of Tenant. Only an Owner can
+	// start the trial of a tenant.
+	Owner bool
+
 	APIKey          string
 	APIKeyID        string
 	APIKeyExpiresAt time.Time
@@ -77,10 +82,10 @@ func PostOAuthBootstrap(ctx context.Context, in BootstrapInput) (*BootstrapResul
 		return nil, errors.New("auth: bootstrap: empty access token")
 	}
 	if in.ConnFor == nil {
-		in.ConnFor = controlPlaneConn
+		in.ConnFor = DialControlPlane
 	}
 
-	tenants, err := listAccessibleTenants(ctx, in.ConnFor, in.AccessToken)
+	tenants, err := ListTenants(ctx, in.ConnFor, in.AccessToken)
 	if err != nil {
 		return nil, err
 	}
@@ -94,12 +99,19 @@ func PostOAuthBootstrap(ctx context.Context, in BootstrapInput) (*BootstrapResul
 		}
 	}
 
-	tenant, err := pickTenant(tenants, in.PreferredTenant, in.Picker)
+	domains := make([]string, 0, len(tenants))
+	for _, t := range tenants {
+		domains = append(domains, t.Domain)
+	}
+	tenant, err := pickTenant(domains, in.PreferredTenant, in.Picker)
 	if err != nil {
 		return nil, err
 	}
 
 	res := &BootstrapResult{Tenant: tenant}
+	for _, t := range tenants {
+		res.Owner = res.Owner || (t.Domain == tenant && t.Owner)
+	}
 	if !in.CreateAPIKey {
 		return res, nil
 	}
@@ -145,7 +157,16 @@ func PostOAuthBootstrap(ctx context.Context, in BootstrapInput) (*BootstrapResul
 	return res, nil
 }
 
-func listAccessibleTenants(ctx context.Context, connFor ControlPlaneConnFunc, token string) ([]string, error) {
+// TenantAccess is one tenant that the user can reach, and whether the user
+// is an Owner of it.
+type TenantAccess struct {
+	Domain string
+	Owner  bool
+}
+
+// ListTenants returns the tenants that the user of token can reach. A user
+// with no SafeDep Cloud account yet has none.
+func ListTenants(ctx context.Context, connFor ControlPlaneConnFunc, token string) ([]TenantAccess, error) {
 	conn, err := connFor(token, "")
 	if err != nil {
 		return nil, err
@@ -158,15 +179,15 @@ func listAccessibleTenants(ctx context.Context, connFor ControlPlaneConnFunc, to
 		// NotFound means the user has no control-tower account yet. Treat as
 		// zero tenants so PostOAuthBootstrap triggers the registration flow.
 		if status.Code(err) == codes.NotFound {
-			return []string{}, nil
+			return []TenantAccess{}, nil
 		}
 		return nil, fmt.Errorf("auth: get user info: %w", err)
 	}
 
-	out := make([]string, 0, len(resp.GetAccess()))
+	out := make([]TenantAccess, 0, len(resp.GetAccess()))
 	for _, a := range resp.GetAccess() {
 		if d := a.GetTenant().GetDomain(); d != "" {
-			out = append(out, d)
+			out = append(out, TenantAccess{Domain: d, Owner: a.GetLevel() == msgv1.AccessLevel_ACCESS_LEVEL_OWNER})
 		}
 	}
 	return out, nil
@@ -219,7 +240,7 @@ func createAPIKey(ctx context.Context, connFor ControlPlaneConnFunc, token, tena
 // registers the tenant, then re-fetches accessible tenants. It returns an
 // error if the prompter fails, if registration fails, or if the re-fetch
 // still returns zero tenants.
-func registerAndRefetch(ctx context.Context, in BootstrapInput) ([]string, error) {
+func registerAndRefetch(ctx context.Context, in BootstrapInput) ([]TenantAccess, error) {
 	reg, err := in.RegistrationPrompter()
 	if err != nil {
 		return nil, err
@@ -240,7 +261,7 @@ func registerAndRefetch(ctx context.Context, in BootstrapInput) ([]string, error
 		return nil, err
 	}
 
-	tenants, err := listAccessibleTenants(ctx, in.ConnFor, in.AccessToken)
+	tenants, err := ListTenants(ctx, in.ConnFor, in.AccessToken)
 	if err != nil {
 		return nil, err
 	}

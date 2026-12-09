@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/huh"
+	"github.com/safedep/cli/internal/account"
 	"github.com/safedep/cli/internal/app"
 	clitui "github.com/safedep/cli/internal/tui"
 	"github.com/safedep/dry/tui"
@@ -46,65 +46,17 @@ func addCustomerFlags(cmd *cobra.Command, f *customerForm) {
 // any missing required field when interactive, or erroring with the missing
 // flags otherwise.
 func resolveCustomerInput(f customerForm) (CustomerInput, error) {
-	in := CustomerInput(f)
+	d := account.BillingDetails(f)
 	if clitui.IsInteractive() {
-		if err := promptCustomer(&in); err != nil {
+		var err error
+		if d, err = account.PromptBillingDetails(d); err != nil {
 			return CustomerInput{}, err
 		}
 	}
-
-	var missing []string
-	for _, req := range []struct {
-		flag string
-		val  string
-	}{
-		{"--company", in.Name}, {"--phone", in.Phone}, {"--country", in.Country},
-		{"--state", in.State}, {"--city", in.City}, {"--postal", in.Postal}, {"--line1", in.Line1},
-	} {
-		if strings.TrimSpace(req.val) == "" {
-			missing = append(missing, req.flag)
-		}
-	}
-	if len(missing) > 0 {
+	if missing := account.MissingBillingFlags(d); len(missing) > 0 {
 		return CustomerInput{}, fmt.Errorf("missing billing details: %s (or run interactively in a terminal)", strings.Join(missing, ", "))
 	}
-	return in, nil
-}
-
-func promptCustomer(in *CustomerInput) error {
-	fields := []struct {
-		title    string
-		desc     string
-		val      *string
-		required bool
-	}{
-		{"Company / name", "", &in.Name, true},
-		{"Phone", "", &in.Phone, true},
-		{"Country", "ISO 3166-1 alpha-2, e.g. US", &in.Country, true},
-		{"State / region", "ISO 3166-2, e.g. CA", &in.State, true},
-		{"City", "", &in.City, true},
-		{"Postal code", "", &in.Postal, true},
-		{"Address line 1", "", &in.Line1, true},
-		{"Address line 2", "optional", &in.Line2, false},
-		{"Tax ID", "optional", &in.TaxID, false},
-	}
-	for _, f := range fields {
-		if strings.TrimSpace(*f.val) != "" {
-			continue // already supplied via flag
-		}
-		input := huh.NewInput().Title(f.title).Value(f.val)
-		if f.desc != "" {
-			input = input.Description(f.desc)
-		}
-		if err := input.Run(); err != nil {
-			return fmt.Errorf("billing details prompt: %w", err)
-		}
-		*f.val = strings.TrimSpace(*f.val)
-		if f.required && *f.val == "" {
-			return fmt.Errorf("%s is required", f.title)
-		}
-	}
-	return nil
+	return CustomerInput(d), nil
 }
 
 // ensureCustomer guarantees a billing customer exists, creating one from the

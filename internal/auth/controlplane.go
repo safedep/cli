@@ -17,13 +17,12 @@ const (
 	defaultGRPCPort         = "443"
 )
 
-// controlPlaneConn is the default ControlPlaneConnFunc used by bootstrap
-// when the caller does not inject one. Lives here (not on App) because
-// the post-OAuth bootstrap is the only consumer that needs an
-// untenanted control-plane connection. dry/cloud.NewControlPlaneClient
-// requires a non-empty tenant in the credential, which is unavailable
-// before GetUserInfo runs.
-func controlPlaneConn(token, tenant string) (*grpc.ClientConn, error) {
+// DialControlPlane is the default ControlPlaneConnFunc. It lives here (not
+// on App) because the sign-in flows call the control plane with a token
+// that the keychain does not hold yet, and before the tenant is known:
+// dry/cloud.NewControlPlaneClient requires a tenant in the credential, which
+// is unavailable before GetUserInfo runs.
+func DialControlPlane(token, tenant string) (*grpc.ClientConn, error) {
 	if token == "" {
 		return nil, errors.New("auth: control plane conn: empty access token")
 	}

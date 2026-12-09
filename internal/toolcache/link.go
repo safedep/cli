@@ -135,7 +135,7 @@ func writeCopy(a Action) (bool, error) {
 		return false, errors.Join(err, os.Remove(tmp.Name()))
 	}
 	if digest == "" {
-		if err := os.Rename(tmp.Name(), a.Path); err != nil {
+		if err := renameIntoPlace(tmp.Name(), a.Path); err != nil {
 			return false, errors.Join(err, os.Remove(tmp.Name()))
 		}
 		return true, nil
@@ -144,7 +144,7 @@ func writeCopy(a Action) (bool, error) {
 	if err := os.Rename(a.Path, old); err != nil {
 		return false, errors.Join(err, os.Remove(tmp.Name()))
 	}
-	if err := os.Rename(tmp.Name(), a.Path); err != nil {
+	if err := renameIntoPlace(tmp.Name(), a.Path); err != nil {
 		return false, errors.Join(err, os.Rename(old, a.Path), os.Remove(tmp.Name()))
 	}
 	if err := os.Remove(old); err != nil {
@@ -152,6 +152,10 @@ func writeCopy(a Action) (bool, error) {
 	}
 	return true, nil
 }
+
+// renameIntoPlace moves a new copy into the link folder. A test replaces it
+// to fail the move, which Windows does when a scanner holds the file open.
+var renameIntoPlace = os.Rename
 
 func freeOldName(path string) string {
 	for n := 1; ; n++ {

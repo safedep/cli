@@ -452,3 +452,85 @@ func FuzzParseReceipt(f *testing.F) {
 }
 
 const zeros64 = "0000000000000000000000000000000000000000000000000000000000000000"
+
+func TestInstallKeepsACopyItsOwnWhenTheCopyFailsOnWindows(t *testing.T) {
+	// Windows can refuse to replace a copy, for example while a scanner
+	// holds it open. The old copy must stay safedep's, or every later
+	// install stops with ErrNotOwned and uninstall leaves the copy.
+	s, _ := testStore(t, "windows")
+	_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+	require.NoError(t, err)
+	copyPath := filepath.Join(s.layout.Links, "pmg")
+
+	renameIntoPlace = func(string, string) error { return os.ErrPermission }
+	_, err = s.Install(pmgRelease(t, "1.3.0", "pmg-1.3.0"))
+	renameIntoPlace = os.Rename
+	require.ErrorIs(t, err, os.ErrPermission)
+	assert.Equal(t, "pmg-1.2.0", readString(t, copyPath))
+	assert.True(t, s.Owns("pmg", copyPath))
+
+	_, err = s.Install(pmgRelease(t, "1.3.0", "pmg-1.3.0"))
+	require.NoError(t, err)
+	assert.Equal(t, "pmg-1.3.0", readString(t, copyPath))
+	r, err := s.Receipt("pmg")
+	require.NoError(t, err)
+	copies := 0
+	for _, a := range r.Actions {
+		if a.Kind == ActionCopy {
+			copies++
+		}
+	}
+	assert.Equal(t, 1, copies)
+
+	res, err := s.Uninstall("pmg", nil)
+	require.NoError(t, err)
+	assert.Empty(t, res.Kept)
+	assert.NoFileExists(t, copyPath)
+}
+
+func TestInstallTwiceOnWindowsComparesOnlyTheBytes(t *testing.T) {
+	// Go on Windows reports 0666 or 0444 for a file, never 0700. A repair
+	// must not rewrite every binary because of the mode.
+	s, _ := testStore(t, "windows")
+	rel := pmgRelease(t, "1.2.0", "pmg-1.2.0")
+	_, err := s.Install(rel)
+	require.NoError(t, err)
+	verDir := filepath.Join(s.layout.Tools, "pmg", "1.2.0")
+	for _, name := range []string{"pmg", "LICENSE"} {
+		require.NoError(t, os.Chmod(filepath.Join(verDir, name), 0o666)) //nolint:gosec // the mode that Go reports on Windows
+	}
+	before := snapshot(t, s.layout.Tools, s.layout.Links)
+
+	changed, err := s.Install(rel)
+
+	require.NoError(t, err)
+	assert.False(t, changed)
+	assert.Equal(t, before, snapshot(t, s.layout.Tools, s.layout.Links))
+}
+
+func TestUninstallDoesNotUndoASetupTwiceAfterALaterFailure(t *testing.T) {
+	// pmg setup remove ran already. When a later removal fails, the retry
+	// must not run it again on a setup that is gone.
+	s, _ := testStore(t, "linux")
+	_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+	require.NoError(t, err)
+	require.NoError(t, s.RecordSetup("pmg", []string{"setup", "install"}))
+	license := filepath.Join(s.layout.Tools, "pmg", "1.2.0", "LICENSE")
+	require.NoError(t, os.Remove(license))
+	require.NoError(t, os.MkdirAll(filepath.Join(license, "inner"), 0o700))
+
+	undone := 0
+	undo := func(Action) error {
+		undone++
+		return nil
+	}
+	_, err = s.Uninstall("pmg", undo)
+	require.Error(t, err)
+	require.Equal(t, 1, undone)
+
+	require.NoError(t, os.RemoveAll(license))
+	_, err = s.Uninstall("pmg", undo)
+	require.NoError(t, err)
+	assert.Equal(t, 1, undone)
+	assert.NoDirExists(t, filepath.Join(s.layout.Tools, "pmg"))
+}

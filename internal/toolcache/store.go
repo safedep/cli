@@ -130,7 +130,7 @@ func (s *Store) Install(rel Release) (bool, error) {
 		changed = changed || made
 	}
 	for i, f := range rel.Files {
-		placed, err := placeFile(files[i].Path, f.Source, files[i].SHA256)
+		placed, err := placeFile(files[i].Path, f.Source, files[i].SHA256, !s.layout.windows())
 		if err != nil {
 			return changed, err
 		}
@@ -145,8 +145,9 @@ func (s *Store) Install(rel Release) (bool, error) {
 		}
 	}
 	stale := staleActions(old.Actions, actions)
+	replaced := replacedCopies(old.Actions, actions)
 	r := Receipt{Format: ReceiptFormat, Tool: rel.Tool, Version: rel.Version, Owner: OwnerSafedep}
-	r.Actions = append(slices.Clone(actions), stale...)
+	r.Actions = append(append(slices.Clone(actions), stale...), replaced...)
 	wrote, err := writeReceipt(s.layout.receiptPath(rel.Tool), r)
 	if err != nil {
 		return changed, err
@@ -166,16 +167,32 @@ func (s *Store) Install(rel Release) (bool, error) {
 		changed = changed || wrote
 	}
 
-	if len(stale) == 0 {
+	if len(stale) == 0 && len(replaced) == 0 {
 		return changed, nil
 	}
-	_, kept, err := s.undoAll(rel.Tool, stale, nil)
-	if err != nil {
-		return true, err
+	_, kept, remaining, err := s.undoAll(rel.Tool, stale, nil)
+	r.Actions = append(append(slices.Clone(actions), kept...), remaining...)
+	_, werr := writeReceipt(s.layout.receiptPath(rel.Tool), r)
+	return true, errors.Join(err, werr)
+}
+
+// replacedCopies returns the copy actions of an earlier install whose path
+// gets a copy with other bytes. The receipt names both digests until the new
+// copy is in place, so the copy stays safedep's when the replace fails or
+// the CLI stops between the receipt and the copy.
+func replacedCopies(old, current []Action) []Action {
+	var replaced []Action
+	for _, a := range old {
+		if a.Kind != ActionCopy {
+			continue
+		}
+		if slices.ContainsFunc(current, func(b Action) bool {
+			return b.Kind == ActionCopy && b.Path == a.Path && b.SHA256 != a.SHA256
+		}) {
+			replaced = append(replaced, a)
+		}
 	}
-	r.Actions = append(slices.Clone(actions), kept...)
-	_, err = writeReceipt(s.layout.receiptPath(rel.Tool), r)
-	return true, err
+	return replaced
 }
 
 // staleActions returns the paths of an earlier install that the new install
@@ -229,16 +246,11 @@ func (s *Store) Uninstall(tool string, undoSetup func(Action) error) (UninstallR
 	if err != nil {
 		return UninstallResult{}, err
 	}
-	res, _, err := s.undoAll(tool, r.Actions, func(a Action, left []Action) error {
-		if err := undoSetup(a); err != nil {
-			r.Actions = left
-			_, werr := writeReceipt(s.layout.receiptPath(tool), r)
-			return errors.Join(err, werr)
-		}
-		return nil
-	})
+	res, _, remaining, err := s.undoAll(tool, r.Actions, undoSetup)
 	if err != nil {
-		return res, err
+		r.Actions = remaining
+		_, werr := writeReceipt(s.layout.receiptPath(tool), r)
+		return res, errors.Join(err, werr)
 	}
 	if err := removeReceipt(s.layout.receiptPath(tool)); err != nil {
 		return res, err
@@ -250,34 +262,46 @@ func (s *Store) Uninstall(tool string, undoSetup func(Action) error) (UninstallR
 }
 
 // undoAll undoes actions from the last to the first. A setup action goes to
-// setup with the actions still to undo, itself included. Without setup, a
-// setup action is an error. It returns the actions that it kept.
-func (s *Store) undoAll(tool string, actions []Action, setup func(Action, []Action) error) (UninstallResult, []Action, error) {
+// setup. Without setup, a setup action is an error. It returns the actions
+// that it kept and, after an error, the actions not yet undone, the failed
+// one included, so the receipt never names an action that is undone.
+func (s *Store) undoAll(tool string, actions []Action, setup func(Action) error) (UninstallResult, []Action, []Action, error) {
 	var res UninstallResult
 	var kept []Action
 	for i := len(actions) - 1; i >= 0; i-- {
 		a := actions[i]
-		if a.Kind == ActionSetup {
-			if setup == nil {
-				return res, kept, fmt.Errorf("toolcache: setup action %v of %s has no undo", a.Args, tool)
+		var err error
+		switch {
+		case a.Kind == ActionSetup && setup == nil:
+			err = fmt.Errorf("toolcache: setup action %v of %s has no undo", a.Args, tool)
+		case a.Kind == ActionSetup:
+			err = setup(a)
+		default:
+			var removed bool
+			removed, err = s.undo(tool, a)
+			if removed {
+				res.Removed = append(res.Removed, a.Path)
+			} else if err == nil && exists(a.Path) {
+				kept = append(kept, a)
 			}
-			if err := setup(a, actions[:i+1]); err != nil {
-				return res, kept, err
-			}
-			continue
 		}
-		removed, err := s.undo(tool, a)
 		if err != nil {
-			return res, kept, err
-		}
-		if removed {
-			res.Removed = append(res.Removed, a.Path)
-		} else if exists(a.Path) {
-			res.Kept = append(res.Kept, a.Path)
-			kept = append(kept, a)
+			return res.withKept(kept), kept, slices.Clone(actions[:i+1]), err
 		}
 	}
-	return res, kept, nil
+	kept = slices.DeleteFunc(kept, func(a Action) bool { return !exists(a.Path) })
+	return res.withKept(kept), kept, nil, nil
+}
+
+// withKept lists the paths of kept. Two copy actions can name one path, and
+// a later one can remove it, so a path is kept only while it exists.
+func (r UninstallResult) withKept(kept []Action) UninstallResult {
+	for _, a := range kept {
+		if exists(a.Path) && !slices.Contains(r.Kept, a.Path) {
+			r.Kept = append(r.Kept, a.Path)
+		}
+	}
+	return r
 }
 
 // undo removes the path of one action. It checks the path again, because a
@@ -321,13 +345,15 @@ func exists(path string) bool {
 
 // placeFile copies src to dest and checks the digest of the bytes that it
 // copied, because src can change after the caller verified it. It writes
-// nothing when dest already holds those bytes.
-func placeFile(dest, src, digest string) (bool, error) {
+// nothing when dest already holds those bytes and, with checkMode, the mode
+// 0700. Go on Windows reports 0666 or 0444 for any file, so a Windows
+// layout compares the bytes only.
+func placeFile(dest, src, digest string, checkMode bool) (bool, error) {
 	info, err := os.Lstat(dest)
 	switch {
 	case err == nil && info.IsDir():
 		return false, fmt.Errorf("%w: %s is a folder", ErrNotOwned, dest)
-	case err == nil && info.Mode().IsRegular() && info.Mode().Perm() == 0o700:
+	case err == nil && info.Mode().IsRegular() && (!checkMode || info.Mode().Perm() == 0o700):
 		current, derr := fileDigest(dest)
 		if derr != nil {
 			return false, derr

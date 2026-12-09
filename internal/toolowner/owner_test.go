@@ -2,6 +2,7 @@ package toolowner
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -250,6 +251,31 @@ func TestFindTellsACopyOfSafedepFromATamperedOne(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, OwnerExternal, got[0].Owner)
 	assert.Equal(t, ChannelUnknown, got[0].Channel)
+}
+
+func TestCheckRefusesACopyThatTheUserCannotRead(t *testing.T) {
+	// A root-owned /usr/local/bin/pmg with mode 0711 runs but does not
+	// open for the user. The install must still stop with EXISTING_INSTALL
+	// and the remove steps, not with a read error.
+	m := newMachine(t)
+	pmg := m.file(t, "usr/local/bin/pmg", "pmg")
+	openFile = func(name string) (*os.File, error) {
+		if name == pmg {
+			return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+		}
+		return os.Open(name)
+	}
+	t.Cleanup(func() { openFile = os.Open })
+	f := Finder{Env: Env{PATH: filepath.Dir(pmg), GOOS: "linux", Home: m.home}}
+
+	err := f.Check(nil, "pmg")
+
+	var refusal *ExistingInstallError
+	require.ErrorAs(t, err, &refusal)
+	assert.Equal(t, []Copy{{
+		Tool: "pmg", Path: pmg, Owner: OwnerExternal, Channel: ChannelUnknown,
+		Steps: []string{"'" + pmg + "' setup remove", "rm '" + pmg + "'"},
+	}}, refusal.Copies)
 }
 
 func TestCheckRefusesACopyOfAnotherOwnerAndNeverRemovesIt(t *testing.T) {

@@ -16,6 +16,8 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/safedep/dry/log"
+
 	"github.com/safedep/cli/internal/config"
 	"github.com/safedep/cli/internal/toolcache"
 )
@@ -171,10 +173,7 @@ func (f Finder) classify(tool, candidate, resolved string) (Copy, error) {
 		return c, nil
 	}
 	slash := slashPath(resolved)
-	npmRef, err := f.npmReference(tool, candidate, slash)
-	if err != nil {
-		return Copy{}, err
-	}
+	npmRef := f.npmReference(tool, candidate, slash)
 	switch {
 	case homebrewName(slash, "/Caskroom/", tool) != "":
 		c.Channel, c.Package = ChannelHomebrew, homebrewName(slash, "/Caskroom/", tool)
@@ -221,24 +220,27 @@ func homebrewName(slash, root, tool string) string {
 // npmReference returns the text that ties a copy to the npm package of
 // tool: the resolved path, or for a script shim the path that the script
 // runs. npm on Windows, and pnpm everywhere, write a script shim rather
-// than a link.
-func (f Finder) npmReference(tool, candidate, slash string) (string, error) {
+// than a link. A copy that the user cannot read, such as a root-owned
+// /usr/local/bin/pmg with mode 0711, has no reference. The install must
+// still refuse it and name its remove step.
+func (f Finder) npmReference(tool, candidate, slash string) string {
 	pkg := "/node_modules/@safedep/" + tool
 	if refersTo(slash, pkg) {
-		return slash, nil
+		return slash
 	}
 	head, err := readHead(candidate)
 	if err != nil {
-		return "", err
+		log.Warnf("toolowner: no npm reference for %s: %v", candidate, err)
+		return ""
 	}
 	if !strings.HasPrefix(head, "#!") && !strings.HasSuffix(strings.ToLower(candidate), ".cmd") {
-		return "", nil
+		return ""
 	}
 	head = strings.ReplaceAll(head, `\`, "/")
 	if refersTo(head, pkg) {
-		return head + "\n" + slash, nil
+		return head + "\n" + slash
 	}
-	return "", nil
+	return ""
 }
 
 // refersTo matches the package folder of tool or of one of its platform
@@ -247,8 +249,12 @@ func refersTo(text, pkg string) bool {
 	return strings.Contains(text, pkg+"/") || strings.Contains(text, pkg+"-")
 }
 
+// openFile opens a copy to read its head. A test replaces it to fail the
+// open, as an unreadable copy does for a user that is not root.
+var openFile = os.Open
+
 func readHead(path string) (string, error) {
-	f, err := os.Open(path)
+	f, err := openFile(path)
 	if err != nil {
 		return "", fmt.Errorf("toolowner: read %s: %w", path, err)
 	}

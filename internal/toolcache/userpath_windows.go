@@ -33,17 +33,24 @@ func (registryEnv) Path() (string, error) {
 }
 
 // SetPath writes REG_EXPAND_SZ unless the value is REG_SZ today. Windows
-// expands the %VAR% entries of other tools only in REG_EXPAND_SZ.
+// expands the %VAR% entries of other tools only in REG_EXPAND_SZ. When the
+// type is not known, it writes nothing, because a REG_EXPAND_SZ write would
+// change what a REG_SZ value means.
 func (registryEnv) SetPath(value string) error {
 	k, err := registry.OpenKey(registry.CURRENT_USER, environmentKey, registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
 		return fmt.Errorf("toolcache: open HKCU\\Environment: %w", err)
 	}
 	defer func() { _ = k.Close() }()
-	if _, kind, err := k.GetStringValue("Path"); err == nil && kind == registry.SZ {
+	_, kind, err := k.GetStringValue("Path")
+	switch {
+	case err == nil && kind == registry.SZ:
 		return k.SetStringValue("Path", value)
+	case err == nil, errors.Is(err, registry.ErrNotExist):
+		return k.SetExpandStringValue("Path", value)
+	default:
+		return fmt.Errorf("toolcache: read the type of the user PATH: %w", err)
 	}
-	return k.SetExpandStringValue("Path", value)
 }
 
 var sendMessageTimeout = windows.NewLazySystemDLL("user32.dll").NewProc("SendMessageTimeoutW")

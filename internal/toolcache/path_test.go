@@ -2,13 +2,17 @@ package toolcache
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+
+	"github.com/safedep/cli/internal/toolcache/mocks"
 )
 
 const zshBlock = "# >>> safedep PATH >>>\n" +
@@ -48,7 +52,7 @@ func TestEnsurePathAddsOneBlockAndRemovePathTakesItOut(t *testing.T) {
 		{
 			name:        "CRLF line endings",
 			original:    ptr("export EDITOR=vim\r\nalias ll='ls -l'\r\n"),
-			afterEnsure: "export EDITOR=vim\r\nalias ll='ls -l'\r\n" + strings.ReplaceAll(zshBlock, "\n", "\r\n"),
+			afterEnsure: "export EDITOR=vim\r\nalias ll='ls -l'\r\n" + zshBlock,
 			afterRemove: "export EDITOR=vim\r\nalias ll='ls -l'\r\n",
 		},
 		{
@@ -69,9 +73,14 @@ func TestEnsurePathAddsOneBlockAndRemovePathTakesItOut(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			s, _ := testStore(t, "linux")
 			zshrc := filepath.Join(s.layout.Home, ".zshrc")
+			var mode fs.FileMode
 			if tt.original != nil {
 				//nolint:gosec // a startup file is often 0644, and the edit must keep that mode
 				require.NoError(t, os.WriteFile(zshrc, []byte(*tt.original), 0o644))
+				// Windows reports its own mode bits for any file.
+				info, err := os.Stat(zshrc)
+				require.NoError(t, err)
+				mode = info.Mode().Perm()
 			}
 
 			res, err := s.EnsurePath()
@@ -91,7 +100,7 @@ func TestEnsurePathAddsOneBlockAndRemovePathTakesItOut(t *testing.T) {
 			assert.Equal(t, tt.afterRemove, readString(t, zshrc))
 			assert.NoFileExists(t, s.layout.pathReceiptPath())
 			if tt.original != nil {
-				assertMode(t, zshrc, 0o644)
+				assertMode(t, zshrc, mode)
 			}
 		})
 	}
@@ -112,7 +121,9 @@ func TestEnsurePathPicksTheStartupFilesOfTheUser(t *testing.T) {
 	// have gets no file. A login bash reads only the first of .bash_profile,
 	// .bash_login and .profile, so a new .bash_profile would hide the setup
 	// of the user in the other two. RemovePath must take out each block
-	// that EnsurePath wrote.
+	// that EnsurePath wrote. On Linux a login bash also needs the block,
+	// in the login file that exists, as a terminal can start bash as a
+	// login shell.
 	tests := []struct {
 		name    string
 		goos    string
@@ -144,6 +155,16 @@ func TestEnsurePathPicksTheStartupFilesOfTheUser(t *testing.T) {
 			want:    []string{".zshrc", ".bashrc", ".config/fish/config.fish"},
 		},
 		{name: "fish user", goos: "linux", shell: "fish", want: []string{".config/fish/config.fish"}},
+		{
+			name: "bash on Linux with a .bash_profile", goos: "linux", shell: "bash",
+			present: []string{".bash_profile"},
+			want:    []string{".bashrc", ".bash_profile"},
+		},
+		{
+			name: "bash on Linux with a .bash_login and a .profile", goos: "linux", shell: "bash",
+			present: []string{".bash_login", ".profile"},
+			want:    []string{".bashrc", ".bash_login"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -165,7 +186,11 @@ func TestEnsurePathPicksTheStartupFilesOfTheUser(t *testing.T) {
 				var got []string
 				for _, p := range []string{".zshrc", ".bashrc", ".bash_profile", ".bash_login", ".profile", ".config/fish/config.fish"} {
 					data, err := os.ReadFile(filepath.Join(s.layout.Home, p))
-					if err == nil && strings.Contains(string(data), blockBegin) {
+					if errors.Is(err, fs.ErrNotExist) {
+						continue
+					}
+					require.NoError(t, err)
+					if strings.Contains(string(data), blockBegin) {
 						got = append(got, p)
 					}
 				}
@@ -427,6 +452,21 @@ func TestEnsurePathNamesAShellWithNoStartupFile(t *testing.T) {
 	assert.NoFileExists(t, s.layout.pathReceiptPath())
 }
 
+func TestEnsurePathReportsAStartupFileItCannotInspect(t *testing.T) {
+	// When the CLI cannot tell whether a startup file exists, the person
+	// must see why, and not a message that they have no startup file.
+	s, _ := testStore(t, "linux")
+	s.layout.Shell = "tcsh"
+	s.layout.ZDotDir = filepath.Join(s.layout.Home, "zdot")
+	require.NoError(t, os.WriteFile(s.layout.ZDotDir, nil, 0o600))
+
+	res, err := s.EnsurePath()
+
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrNoStartupFile)
+	assert.Equal(t, []string{filepath.Join(s.layout.ZDotDir, ".zshrc")}, res.Kept)
+}
+
 func FuzzStartupFileBlock(f *testing.F) {
 	for _, seed := range []string{
 		"",
@@ -469,9 +509,151 @@ func FuzzStartupFileBlock(f *testing.F) {
 			// the block needed one.
 			want := string(content)
 			if want != "" && !strings.HasSuffix(want, "\n") {
-				want += lineEnding(content)
+				want += "\n"
 			}
 			assert.Equal(t, want, string(without))
 		}
 	})
+}
+
+// windowsStore returns a store with the Windows layout and the user PATH of
+// env, for a test that sets each answer of the registry itself.
+func windowsStore(t *testing.T, env *mocks.UserEnvMock) *Store {
+	t.Helper()
+	return &Store{layout: testLayout(t, "windows"), env: env}
+}
+
+func TestRemovePathKeepsAUserPathEntryThatThePersonAddedAgain(t *testing.T) {
+	// A person can add the link folder to the user PATH by hand after
+	// setup. Uninstall takes out only the entry that setup added, so the
+	// folder stays on PATH.
+	s, env := testStore(t, "windows")
+	links := s.layout.Links
+	env.path = `C:\Go\bin`
+	_, err := s.EnsurePath()
+	require.NoError(t, err)
+	env.path += ";" + links
+
+	_, err = s.RemovePath()
+
+	require.NoError(t, err)
+	assert.Equal(t, `C:\Go\bin;`+links, env.path)
+}
+
+func TestEnsurePathForgetsAUserPathEntryThatItDidNotWrite(t *testing.T) {
+	// When the registry write fails, the receipt must not name the entry. A
+	// person who then adds the folder by hand keeps it after uninstall.
+	env := mocks.NewUserEnvMock(t)
+	path := `C:\Go\bin`
+	env.EXPECT().Path().RunAndReturn(func() (string, error) { return path, nil })
+	env.EXPECT().SetPath(mock.Anything).Return(os.ErrPermission).Once()
+	s := windowsStore(t, env)
+
+	_, err := s.EnsurePath()
+	require.ErrorIs(t, err, os.ErrPermission)
+	path += ";" + s.layout.Links
+	_, err = s.RemovePath()
+
+	require.NoError(t, err)
+	assert.Equal(t, `C:\Go\bin;`+s.layout.Links, path)
+	assert.NoFileExists(t, s.layout.pathReceiptPath())
+}
+
+func TestEnsurePathKeepsAUserPathEntryThatAnotherProgramAddedDuringTheSetup(t *testing.T) {
+	// Another installer can add its folder to the user PATH while setup
+	// writes the receipt. The registry write must keep that folder.
+	env := mocks.NewUserEnvMock(t)
+	reads := 0
+	env.EXPECT().Path().RunAndReturn(func() (string, error) {
+		reads++
+		if reads == 1 {
+			return `C:\Go\bin`, nil
+		}
+		return `C:\Go\bin;C:\New`, nil
+	})
+	var written string
+	env.EXPECT().SetPath(mock.Anything).RunAndReturn(func(v string) error {
+		written = v
+		return nil
+	})
+	env.EXPECT().Broadcast().Return(nil)
+	s := windowsStore(t, env)
+
+	_, err := s.EnsurePath()
+
+	require.NoError(t, err)
+	assert.Equal(t, `C:\Go\bin;C:\New;`+s.layout.Links, written)
+}
+
+func TestPathSetupSendsAFailedBroadcastAgain(t *testing.T) {
+	// Programs that Explorer starts read the new user PATH only after the
+	// broadcast. When it fails after the registry write, the next run of
+	// setup or of uninstall must send it again.
+	tests := []struct {
+		name string
+		run  func(s *Store) error
+	}{
+		{name: "setup", run: func(s *Store) error {
+			_, err := s.EnsurePath()
+			return err
+		}},
+		{name: "uninstall", run: func(s *Store) error {
+			_, err := s.RemovePath()
+			return err
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := mocks.NewUserEnvMock(t)
+			path := ""
+			env.EXPECT().Path().RunAndReturn(func() (string, error) { return path, nil })
+			env.EXPECT().SetPath(mock.Anything).RunAndReturn(func(v string) error {
+				path = v
+				return nil
+			})
+			fail := false
+			sent := 0
+			env.EXPECT().Broadcast().RunAndReturn(func() error {
+				if fail {
+					fail = false
+					return errors.New("no answer")
+				}
+				sent++
+				return nil
+			})
+			s := windowsStore(t, env)
+			if tt.name == "uninstall" {
+				_, err := s.EnsurePath()
+				require.NoError(t, err)
+				sent = 0
+			}
+
+			fail = true
+			require.Error(t, tt.run(s))
+			require.NoError(t, tt.run(s))
+
+			assert.Equal(t, 1, sent)
+		})
+	}
+}
+
+func TestEnsurePathStopsWhenTheStartupFileBecomesALinkDuringTheEdit(t *testing.T) {
+	// A person can move .zshrc into a dotfiles repository while setup runs.
+	// The link reaches the same bytes, but the rename would replace the
+	// link with a file.
+	home := t.TempDir()
+	zshrc := filepath.Join(home, ".zshrc")
+	require.NoError(t, os.WriteFile(zshrc, []byte("export A=1\n"), 0o600))
+	dotfile := writeSource(t, "zshrc", "export A=1\n")
+
+	_, err := editStartupFile(zshrc, true, func(c []byte) ([]byte, error) {
+		require.NoError(t, os.Remove(zshrc))
+		require.NoError(t, os.Symlink(dotfile, zshrc))
+		return withBlock(c, shBlock("$HOME/.local/bin"))
+	})
+
+	require.ErrorIs(t, err, ErrChangedDuringEdit)
+	target, err := os.Readlink(zshrc)
+	require.NoError(t, err)
+	assert.Equal(t, dotfile, target)
 }

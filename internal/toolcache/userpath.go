@@ -1,6 +1,9 @@
 package toolcache
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // userEnv is the user PATH of Windows, which lives in the registry.
 type userEnv interface {
@@ -28,20 +31,17 @@ func addPathEntry(list, entry string) (string, bool) {
 	return list + ";" + entry, true
 }
 
-// removePathEntry drops every copy of entry and keeps the other entries as
-// they are.
+// removePathEntry drops the last copy of entry and keeps the other entries
+// as they are. addPathEntry adds one copy at the end. A copy that the user
+// added later stays, so the user keeps the folder on PATH.
 func removePathEntry(list, entry string) (string, bool) {
 	parts := strings.Split(list, ";")
-	kept := parts[:0]
-	for _, e := range parts {
-		if !samePathEntry(e, entry) {
-			kept = append(kept, e)
+	for i := len(parts) - 1; i >= 0; i-- {
+		if samePathEntry(parts[i], entry) {
+			return strings.Join(slices.Delete(parts, i, i+1), ";"), true
 		}
 	}
-	if len(kept) == len(parts) {
-		return list, false
-	}
-	return strings.Join(kept, ";"), true
+	return list, false
 }
 
 func samePathEntry(a, b string) bool {

@@ -60,6 +60,11 @@ func (s *Store) EnsurePath() (PathResult, error) {
 	var res PathResult
 	var errs []error
 	for _, f := range files {
+		if f.err != nil {
+			res.Kept = append(res.Kept, f.path)
+			errs = append(errs, f.err)
+			continue
+		}
 		edited, err := editStartupFile(f.path, true, func(c []byte) ([]byte, error) { return withBlock(c, f.block) })
 		if err != nil {
 			res.Kept = append(res.Kept, f.path)
@@ -90,24 +95,53 @@ func (s *Store) ensureUserPath(r Receipt) (PathResult, error) {
 	if err != nil {
 		return PathResult{}, err
 	}
-	next, added := addPathEntry(list, s.layout.Links)
-	if !added {
-		return PathResult{}, nil
-	}
 	a := Action{Kind: ActionUserPath, Path: s.layout.Links}
-	planned := slices.Clone(r.Actions)
-	if !containsAction(planned, a) {
-		planned = append(planned, a)
+	recorded := containsAction(r.Actions, a)
+	if _, added := addPathEntry(list, s.layout.Links); !added {
+		// The broadcast of an earlier run can fail after the registry
+		// write. The receipt names the entry, so this run sends it again.
+		if recorded {
+			return PathResult{}, s.env.Broadcast()
+		}
+		return PathResult{}, nil
 	}
 	// The entry is recorded before the registry write: a user PATH entry
 	// that RemovePath does not find is harmless, an unrecorded one stays.
-	if _, err := s.writePathReceipt(r, planned); err != nil {
-		return PathResult{}, err
+	if !recorded {
+		if _, err := s.writePathReceipt(r, append(slices.Clone(r.Actions), a)); err != nil {
+			return PathResult{}, err
+		}
+	}
+	// Another program can change the user PATH while the receipt is
+	// written, so the write starts from a new read. The registry has no
+	// write that fails on a change after the read, so a change in that
+	// short time is still lost.
+	list, err = s.env.Path()
+	if err != nil {
+		return PathResult{}, errors.Join(err, s.forgetUserPath(r, recorded))
+	}
+	next, added := addPathEntry(list, s.layout.Links)
+	if !added {
+		return PathResult{}, s.forgetUserPath(r, recorded)
 	}
 	if err := s.env.SetPath(next); err != nil {
-		return PathResult{}, err
+		return PathResult{}, errors.Join(err, s.forgetUserPath(r, recorded))
 	}
 	return PathResult{Changed: []string{s.layout.Links}}, s.env.Broadcast()
+}
+
+// forgetUserPath writes back the receipt r of before ensureUserPath, when the
+// entry was not in it and the registry write did not happen. Without that, a
+// later RemovePath would take out an entry that the user added.
+func (s *Store) forgetUserPath(r Receipt, recorded bool) error {
+	if recorded {
+		return nil
+	}
+	if len(r.Actions) == 0 {
+		return removeReceipt(s.layout.pathReceiptPath())
+	}
+	_, err := savePathReceipt(s.layout.pathReceiptPath(), r)
+	return err
 }
 
 // RemovePath undoes each change that the receipt of the PATH entry names:
@@ -172,7 +206,9 @@ func (s *Store) removeUserPath(entry string) (bool, error) {
 	}
 	next, removed := removePathEntry(list, entry)
 	if !removed {
-		return false, nil
+		// An earlier run can remove the entry and fail to broadcast. The
+		// receipt still names the entry, so this run sends it again.
+		return false, s.env.Broadcast()
 	}
 	if err := s.env.SetPath(next); err != nil {
 		return false, err

@@ -26,17 +26,22 @@ var (
 	ErrChangedDuringEdit = errors.New("toolcache: file changed during the edit")
 )
 
-// startupFile is a shell startup file and the block that it gets.
+// startupFile is a shell startup file and the block that it gets. err says
+// why the CLI cannot tell whether the file exists, such as a folder on the
+// way that the user cannot read.
 type startupFile struct {
 	path  string
 	block []string
+	err   error
 }
 
 // startupFiles lists the shell startup files that get the PATH block: zsh
-// reads .zshrc in every interactive shell. bash reads .bashrc on Linux, and
-// macOS Terminal starts bash as a login shell, which reads bashLoginFile.
-// fish gets the block only when the user has fish. A file that does not
-// exist is listed only for the login shell of the user.
+// reads .zshrc in every interactive shell. bash reads .bashrc in an
+// interactive shell on Linux, and a login bash reads bashLoginFile. macOS
+// Terminal starts bash as a login shell. On Linux the login file gets the
+// block only when it exists, because a new one would change what a login
+// bash reads. fish gets the block only when the user has fish. A file that
+// does not exist is listed only for the login shell of the user.
 func (l Layout) startupFiles() ([]startupFile, error) {
 	dir, err := shellPath(l.Home, l.Links)
 	if err != nil {
@@ -47,10 +52,7 @@ func (l Layout) startupFiles() ([]startupFile, error) {
 	if !filepath.IsAbs(zdot) {
 		zdot = l.Home
 	}
-	bash := filepath.Join(l.Home, ".bashrc")
-	if l.GOOS == "darwin" {
-		bash = bashLoginFile(l.Home)
-	}
+	login, loginExists, loginErr := bashLoginFile(l.Home)
 	configHome := l.XDGConfigHome
 	if !filepath.IsAbs(configHome) {
 		configHome = filepath.Join(l.Home, ".config")
@@ -58,28 +60,50 @@ func (l Layout) startupFiles() ([]startupFile, error) {
 	fishDir := filepath.Join(configHome, "fish")
 
 	var files []startupFile
-	add := func(shell, path string, block []string, present bool) {
-		if present || l.Shell == shell {
-			files = append(files, startupFile{path: path, block: block})
+	add := func(shell, path string, block []string, present bool, err error) {
+		if err != nil || present || l.Shell == shell {
+			files = append(files, startupFile{path: path, block: block, err: err})
 		}
 	}
-	add("zsh", filepath.Join(zdot, ".zshrc"), sh, exists(filepath.Join(zdot, ".zshrc")))
-	add("bash", bash, sh, exists(bash))
-	add("fish", filepath.Join(fishDir, "config.fish"), fishBlock(dir), exists(fishDir))
+	zshrc := filepath.Join(zdot, ".zshrc")
+	zshExists, zshErr := present(zshrc)
+	add("zsh", zshrc, sh, zshExists, zshErr)
+	if l.GOOS == "darwin" {
+		add("bash", login, sh, loginExists, loginErr)
+	} else {
+		bashrc := filepath.Join(l.Home, ".bashrc")
+		bashExists, bashErr := present(bashrc)
+		add("bash", bashrc, sh, bashExists, bashErr)
+		add("", login, sh, loginExists, loginErr)
+	}
+	fishExists, fishErr := present(fishDir)
+	add("fish", filepath.Join(fishDir, "config.fish"), fishBlock(dir), fishExists, fishErr)
 	return files, nil
 }
 
+// present reports whether path exists. An error other than a missing path
+// is returned, because it does not tell that the path is absent.
+func present(path string) (bool, error) {
+	_, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // bashLoginFile returns the file that a login bash reads: the first of
-// .bash_profile, .bash_login and .profile that exists. A new .bash_profile
-// would hide an existing .bash_login or .profile, and bash would stop
-// reading the setup of the user in it.
-func bashLoginFile(home string) string {
+// .bash_profile, .bash_login and .profile that exists, or .bash_profile. A
+// new .bash_profile would hide an existing .bash_login or .profile, and bash
+// would stop reading the setup of the user in it.
+func bashLoginFile(home string) (string, bool, error) {
 	for _, name := range []string{".bash_profile", ".bash_login", ".profile"} {
-		if path := filepath.Join(home, name); exists(path) {
-			return path
+		path := filepath.Join(home, name)
+		ok, err := present(path)
+		if ok || err != nil {
+			return path, ok, err
 		}
 	}
-	return filepath.Join(home, ".bash_profile")
+	return filepath.Join(home, ".bash_profile"), false, nil
 }
 
 // shellPath writes the link folder for a startup file. Below the home folder
@@ -159,31 +183,25 @@ func findBlocks(content []byte) ([]blockSpan, error) {
 	return spans, nil
 }
 
-func lineEnding(content []byte) string {
-	if bytes.Contains(content, []byte("\r\n")) {
-		return "\r\n"
-	}
-	return "\n"
-}
-
 // withBlock returns content with exactly one block that holds lines. A file
 // that has the block already comes back unchanged. A changed block is
 // replaced where it stands, so the PATH order that the user chose holds. A
-// new block goes at the end, with the line ending of the file.
+// new block goes at the end. The block always has LF line endings, also in
+// a file with CRLF: bash reads "in\r" as another word and refuses the case
+// statement.
 func withBlock(content []byte, lines []string) ([]byte, error) {
 	spans, err := findBlocks(content)
 	if err != nil {
 		return nil, err
 	}
-	eol := lineEnding(content)
-	block := []byte(strings.Join(lines, eol) + eol)
+	block := []byte(strings.Join(lines, "\n") + "\n")
 	if len(spans) == 1 && equalLines(spans[0].lines, lines) {
 		return content, nil
 	}
 	if len(spans) == 0 {
 		out := bytes.Clone(content)
 		if len(out) > 0 && out[len(out)-1] != '\n' {
-			out = append(out, eol...)
+			out = append(out, '\n')
 		}
 		return append(out, block...), nil
 	}
@@ -232,7 +250,9 @@ func equalLines(a, b []string) bool {
 // link, because the link often points into a dotfiles repository that the
 // CLI does not own, and a rename would replace the link with a file. A
 // missing file is created only when create is set. Before the rename it
-// reads the file again and stops when another program changed it.
+// reads the file again and stops when another program changed or replaced
+// it. That check is best effort: no portable rename refuses a write that an
+// editor makes between the check and the rename, and that write is lost.
 func editStartupFile(path string, create bool, edit func([]byte) ([]byte, error)) (bool, error) {
 	info, err := os.Lstat(path)
 	perm := os.FileMode(0o600)
@@ -272,12 +292,26 @@ func editStartupFile(path string, create bool, edit func([]byte) ([]byte, error)
 	if err := fillTemp(tmp, bytes.NewReader(next), perm); err != nil {
 		return false, errors.Join(err, os.Remove(tmp.Name()))
 	}
-	again, err := os.ReadFile(path)
-	if (err == nil) != existed || !bytes.Equal(again, current) {
+	if !unchanged(path, existed, current) {
 		return false, errors.Join(fmt.Errorf("%w: %s", ErrChangedDuringEdit, path), os.Remove(tmp.Name()))
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		return false, errors.Join(err, os.Remove(tmp.Name()))
 	}
 	return true, nil
+}
+
+// unchanged reports whether path is still what editStartupFile read: a
+// regular file with the same bytes, or still no file. A link that replaced
+// the file can lead to the same bytes, and the rename would replace it.
+func unchanged(path string, existed bool, content []byte) bool {
+	info, err := os.Lstat(path)
+	if !existed {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	again, err := os.ReadFile(path)
+	return err == nil && bytes.Equal(again, content)
 }

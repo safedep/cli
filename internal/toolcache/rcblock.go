@@ -34,7 +34,7 @@ type startupFile struct {
 
 // startupFiles lists the shell startup files that get the PATH block: zsh
 // reads .zshrc in every interactive shell. bash reads .bashrc on Linux, and
-// macOS Terminal starts bash as a login shell, which reads .bash_profile.
+// macOS Terminal starts bash as a login shell, which reads bashLoginFile.
 // fish gets the block only when the user has fish. A file that does not
 // exist is listed only for the login shell of the user.
 func (l Layout) startupFiles() ([]startupFile, error) {
@@ -49,7 +49,7 @@ func (l Layout) startupFiles() ([]startupFile, error) {
 	}
 	bash := filepath.Join(l.Home, ".bashrc")
 	if l.GOOS == "darwin" {
-		bash = filepath.Join(l.Home, ".bash_profile")
+		bash = bashLoginFile(l.Home)
 	}
 	configHome := l.XDGConfigHome
 	if !filepath.IsAbs(configHome) {
@@ -67,6 +67,19 @@ func (l Layout) startupFiles() ([]startupFile, error) {
 	add("bash", bash, sh, exists(bash))
 	add("fish", filepath.Join(fishDir, "config.fish"), fishBlock(dir), exists(fishDir))
 	return files, nil
+}
+
+// bashLoginFile returns the file that a login bash reads: the first of
+// .bash_profile, .bash_login and .profile that exists. A new .bash_profile
+// would hide an existing .bash_login or .profile, and bash would stop
+// reading the setup of the user in it.
+func bashLoginFile(home string) string {
+	for _, name := range []string{".bash_profile", ".bash_login", ".profile"} {
+		if path := filepath.Join(home, name); exists(path) {
+			return path
+		}
+	}
+	return filepath.Join(home, ".bash_profile")
 }
 
 // shellPath writes the link folder for a startup file. Below the home folder

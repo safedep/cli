@@ -321,7 +321,7 @@ func (s *Store) undo(tool string, a Action) (bool, error) {
 		if !s.ownsFile(tool, a) {
 			return false, nil
 		}
-		return removeIfExists(a.Path)
+		return removeIfExists(toolDir, a.Path)
 	case ActionDir:
 		if !within(toolDir, a.Path) || a.Path == toolDir {
 			return false, fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, toolDir)
@@ -329,12 +329,12 @@ func (s *Store) undo(tool string, a Action) (bool, error) {
 		if !s.resolvesInToolDir(tool, a.Path) {
 			return false, nil
 		}
-		err := os.Remove(a.Path)
-		if err != nil && exists(a.Path) {
+		removed, err := removeIfExists(toolDir, a.Path)
+		if err != nil {
 			// A folder with files that the CLI did not place stays.
 			return false, nil
 		}
-		return err == nil, nil
+		return removed, nil
 	case ActionLink, ActionCopy:
 		if filepath.Dir(a.Path) != s.layout.Links {
 			return false, fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, s.layout.Links)
@@ -342,7 +342,7 @@ func (s *Store) undo(tool string, a Action) (bool, error) {
 		if !s.ownsRecordedLink(tool, a) {
 			return false, nil
 		}
-		return removeIfExists(a.Path)
+		return removeIfExists(s.layout.Links, a.Path)
 	default:
 		return false, fmt.Errorf("%w: a tool receipt names a %s action", ErrInvalidReceipt, a.Kind)
 	}

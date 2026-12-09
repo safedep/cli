@@ -589,13 +589,13 @@ func TestUninstallDoesNotUndoASetupTwiceAfterALaterFailure(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, s.RecordSetup("pmg", []string{"setup", "install"}))
 	license := filepath.Join(s.layout.Tools, "pmg", "1.2.0", "LICENSE")
-	removeEntry = func(path string) error {
-		if path == license {
+	removeEntry = func(root *os.Root, name string) error {
+		if filepath.Join(root.Name(), name) == license {
 			return os.ErrPermission
 		}
-		return os.Remove(path)
+		return root.Remove(name)
 	}
-	t.Cleanup(func() { removeEntry = os.Remove })
+	t.Cleanup(func() { removeEntry = (*os.Root).Remove })
 
 	undone := 0
 	undo := func(Action) error {
@@ -606,7 +606,7 @@ func TestUninstallDoesNotUndoASetupTwiceAfterALaterFailure(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, 1, undone)
 
-	removeEntry = os.Remove
+	removeEntry = (*os.Root).Remove
 	_, err = s.Uninstall("pmg", undo)
 	require.NoError(t, err)
 	assert.Equal(t, 1, undone)
@@ -655,6 +655,32 @@ func TestUninstallKeepsACachedFileThatAPersonChanged(t *testing.T) {
 			assert.FileExists(t, outside)
 		})
 	}
+}
+
+func TestUninstallKeepsAFileOutsideTheCacheWhenAFolderBecomesALinkDuringTheRemoval(t *testing.T) {
+	// Another process can replace a version folder with a link after
+	// Uninstall checked the cached file. The removal must not follow the link
+	// and delete the file of the same name in the other folder.
+	s, _ := testStore(t, "linux")
+	_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+	require.NoError(t, err)
+	verDir := filepath.Join(s.layout.toolDir("pmg"), "1.2.0")
+	outside := t.TempDir()
+	outsideLicense := filepath.Join(outside, "LICENSE")
+	require.NoError(t, os.WriteFile(outsideLicense, []byte("Apache-2.0"), 0o600))
+	removeEntry = func(root *os.Root, name string) error {
+		if name == filepath.Join("1.2.0", "LICENSE") {
+			require.NoError(t, os.Rename(verDir, verDir+".moved"))
+			require.NoError(t, os.Symlink(outside, verDir))
+		}
+		return root.Remove(name)
+	}
+	t.Cleanup(func() { removeEntry = (*os.Root).Remove })
+
+	_, err = s.Uninstall("pmg", nil)
+
+	require.Error(t, err)
+	assert.FileExists(t, outsideLicense)
 }
 
 func TestUninstallUndoesTheSetupFirstAfterAFailedUpdate(t *testing.T) {

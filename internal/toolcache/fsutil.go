@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/safedep/dry/log"
 )
 
 // ErrNotOwned is returned when a path that the CLI would write holds a file
@@ -137,16 +139,35 @@ func within(root, path string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
-// removeIfExists removes a file or a symbolic link, never the target of the
-// link. A missing path is not an error.
-func removeIfExists(path string) (bool, error) {
-	err := removeEntry(path)
+// removeIfExists removes the file or symbolic link at path in dir, never the
+// target of the link. A missing path is not an error. The removal goes
+// through an os.Root on dir. A folder on the way can turn into a link to
+// another folder after the ownership check, and the root then refuses the
+// removal and does not delete a file outside dir.
+func removeIfExists(dir, path string) (bool, error) {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return false, err
+	}
+	root, err := os.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer func() {
+		if err := root.Close(); err != nil {
+			log.Debugf("toolcache: close %s: %v", dir, err)
+		}
+	}()
+	err = removeEntry(root, rel)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	return err == nil, err
 }
 
-// removeEntry removes one file or link. A test replaces it to fail a removal,
-// which Windows does when a program holds the file open.
-var removeEntry = os.Remove
+// removeEntry removes one file or link in root. A test replaces it to fail a
+// removal, which Windows does when a program holds the file open.
+var removeEntry = (*os.Root).Remove

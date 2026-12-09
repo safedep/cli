@@ -76,3 +76,31 @@ func FuzzFindReadsAnyShim(f *testing.F) {
 		}
 	})
 }
+
+func FuzzSplitWindowsPathGivesBackAQuotedEntry(f *testing.F) {
+	for _, seed := range [][2]string{
+		{`C:\Legacy Tools`, `C:\Go\bin`},
+		{`C:\a;b`, `D:\c`},
+		{"", ""},
+		{`C:\x`, `"D:\y"`},
+	} {
+		f.Add(seed[0], seed[1])
+	}
+	f.Fuzz(func(t *testing.T, entry, rest string) {
+		entry = strings.ReplaceAll(entry, `"`, "")
+		if strings.Count(rest, `"`)%2 != 0 {
+			rest += `"`
+		}
+
+		got := splitWindowsPath(`"` + entry + `";` + rest)
+
+		require.NotEmpty(t, got)
+		assert.Equal(t, entry, got[0])
+		for _, e := range got {
+			assert.NotContains(t, e, `"`)
+		}
+		if !strings.Contains(rest, `"`) {
+			assert.Equal(t, append([]string{entry}, strings.Split(rest, ";")...), got)
+		}
+	})
+}

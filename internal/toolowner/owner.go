@@ -102,7 +102,10 @@ type Finder struct {
 }
 
 // Find returns each copy of each tool that a PATH folder holds, in PATH
-// order. Two entries that resolve to one file give one copy.
+// order. Two PATH folders that resolve to one folder give one copy, such as
+// ~/.local/bin when it is a link to ~/bin. Two links in other folders give
+// two copies, also when they reach one file: the receipt names one of them,
+// and the other has another owner.
 func (f Finder) Find(tools ...string) ([]Copy, error) {
 	var copies []Copy
 	for _, tool := range tools {
@@ -112,7 +115,11 @@ func (f Finder) Find(tools ...string) ([]Copy, error) {
 			if err != nil {
 				return nil, fmt.Errorf("toolowner: resolve %s: %w", candidate, err)
 			}
-			key := resolved
+			dir, err := filepath.EvalSymlinks(filepath.Dir(candidate))
+			if err != nil {
+				return nil, fmt.Errorf("toolowner: resolve %s: %w", filepath.Dir(candidate), err)
+			}
+			key := filepath.Join(dir, filepath.Base(candidate))
 			if f.windows() {
 				key = strings.ToLower(key)
 			}
@@ -142,8 +149,12 @@ func (f Finder) candidates(tool string) []string {
 	if f.windows() {
 		sep, names = ";", []string{tool + ".exe", tool + ".cmd"}
 	}
+	dirs := strings.Split(f.Env.PATH, sep)
+	if f.windows() {
+		dirs = splitWindowsPath(f.Env.PATH)
+	}
 	var out []string
-	for _, dir := range strings.Split(f.Env.PATH, sep) {
+	for _, dir := range dirs {
 		if !filepath.IsAbs(dir) {
 			continue
 		}
@@ -158,6 +169,28 @@ func (f Finder) candidates(tool string) []string {
 			}
 			out = append(out, p)
 		}
+	}
+	return out
+}
+
+// splitWindowsPath splits a Windows PATH as Windows reads it, the same as
+// filepath.SplitList on Windows: a ";" inside double quotes is part of the
+// entry, and the quotes go.
+func splitWindowsPath(list string) []string {
+	var out []string
+	start, quoted := 0, false
+	for i := 0; i < len(list); i++ {
+		switch {
+		case list[i] == '"':
+			quoted = !quoted
+		case list[i] == ';' && !quoted:
+			out = append(out, list[start:i])
+			start = i + 1
+		}
+	}
+	out = append(out, list[start:])
+	for i, entry := range out {
+		out[i] = strings.ReplaceAll(entry, `"`, "")
 	}
 	return out
 }
@@ -320,7 +353,9 @@ func (f Finder) removeFile(p string) string {
 		return "Delete the file " + strings.Map(visible, p)
 	}
 	if f.windows() {
-		return "Remove-Item " + quoted
+		// -Path reads [ and ] as a wildcard, so C:\tools[1]\vet.exe would
+		// match C:\tools1\vet.exe.
+		return "Remove-Item -LiteralPath " + quoted
 	}
 	return "rm " + quoted
 }

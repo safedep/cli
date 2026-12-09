@@ -152,6 +152,20 @@ func TestFindNamesTheOwnerOfEachCopyOnPath(t *testing.T) {
 			},
 		},
 		{
+			name: "unknown binary in a quoted Windows PATH entry",
+			goos: "windows",
+			setup: func(t *testing.T, m machine) ([]string, []Copy) {
+				// Windows drops the quotes of an entry and reads a ";" in
+				// them as part of the folder. PowerShell reads [1] in
+				// -Path as a wildcard.
+				bin := m.file(t, "Legacy;Tools[1]/vet.exe", "vet")
+				return []string{`"` + filepath.Dir(bin) + `"`}, []Copy{{
+					Tool: "vet", Path: bin, Owner: OwnerExternal, Channel: ChannelUnknown,
+					Steps: []string{"Remove-Item -LiteralPath '" + bin + "'"},
+				}}
+			},
+		},
+		{
 			name: "unknown binary with a quote in its path",
 			goos: "linux",
 			setup: func(t *testing.T, m machine) ([]string, []Copy) {
@@ -305,6 +319,38 @@ func TestFindKnowsTheCopyOfSafedepThroughALinkedLinkFolder(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []Copy{{Tool: "pmg", Path: m.path("home/dev/bin/pmg"), Owner: OwnerSafedep, Channel: ChannelSafedep}}, got)
 	assert.NoError(t, f.Check(nil, "pmg"))
+}
+
+func TestCheckRefusesASecondLinkToTheCopyOfSafedep(t *testing.T) {
+	// A person can link ~/bin/pmg to the cached pmg by hand. The receipt
+	// does not name that link, so it has another owner, also when the link
+	// of the receipt comes first on PATH.
+	m := newMachine(t)
+	layout := toolcache.Layout{
+		Tools: m.path("home/dev/.local/share/safedep/tools"),
+		Links: m.path("home/dev/.local/bin"),
+		Home:  m.home,
+		GOOS:  "linux",
+	}
+	store := toolcache.New(layout)
+	src := m.file(t, "download/pmg", "pmg 0.31.0")
+	_, err := store.Install(toolcache.Release{
+		Tool: "pmg", Version: "0.31.0",
+		Files: []toolcache.File{{Name: "pmg", Source: src, Link: true}},
+	})
+	require.NoError(t, err)
+	second := m.link(t, "home/dev/bin/pmg", filepath.Join(layout.Tools, "pmg", "0.31.0", "pmg"))
+	f := Finder{Env: Env{PATH: layout.Links + ":" + filepath.Dir(second), GOOS: "linux", Home: m.home}, Receipts: store}
+
+	got, err := f.Find("pmg")
+
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Equal(t, OwnerSafedep, got[0].Owner)
+	assert.Equal(t, second, got[1].Path)
+	assert.Equal(t, OwnerExternal, got[1].Owner)
+	var refusal *ExistingInstallError
+	assert.ErrorAs(t, f.Check(nil, "pmg"), &refusal)
 }
 
 func TestCheckRefusesACopyThatTheUserCannotRead(t *testing.T) {

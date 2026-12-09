@@ -329,7 +329,7 @@ func (s *Store) undo(tool string, a Action) (bool, error) {
 		if filepath.Dir(a.Path) != s.layout.Links {
 			return false, fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, s.layout.Links)
 		}
-		if !s.ownsLinkPath(tool, a) {
+		if !s.ownsRecordedLink(tool, a) {
 			return false, nil
 		}
 		return removeIfExists(a.Path)
@@ -396,18 +396,13 @@ func (s *Store) Owns(tool, path string) bool {
 		if a.Kind != ActionLink && a.Kind != ActionCopy {
 			continue
 		}
-		if !s.samePath(a.Path, path) || !s.ownsLinkPath(tool, a) {
+		// During an update the receipt names the old and the new link, so
+		// another link action can still match.
+		if !s.samePath(a.Path, path) || !s.ownsRecordedLink(tool, a) {
 			continue
 		}
 		if a.Kind == ActionCopy {
 			return true
-		}
-		// ownsLinkPath accepts any target in the tool folder, so that an
-		// install can replace a link of an earlier version. Ownership needs
-		// the file of the receipt itself. During an update the receipt names
-		// the old and the new link, so another link action can still match.
-		if target, err := linkTarget(a.Path); err != nil || target != a.Target {
-			continue
 		}
 		for _, f := range r.Actions {
 			if f.Kind == ActionFile && f.Path == a.Target {
@@ -419,9 +414,17 @@ func (s *Store) Owns(tool, path string) bool {
 	return false
 }
 
+// samePath also accepts two paths that reach one directory entry, such as
+// ~/.local/bin/pmg and ~/bin/pmg when ~/.local/bin is a link to ~/bin.
+// PATH can name either folder.
 func (s *Store) samePath(a, b string) bool {
-	if s.layout.windows() {
-		return strings.EqualFold(a, b)
+	if a == b || s.layout.windows() && strings.EqualFold(a, b) {
+		return true
 	}
-	return a == b
+	ai, err := os.Lstat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := os.Lstat(b)
+	return err == nil && os.SameFile(ai, bi)
 }

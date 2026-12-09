@@ -237,20 +237,47 @@ func TestUninstallRemovesEveryPathTheReceiptNames(t *testing.T) {
 
 func TestUninstallKeepsALinkPathThatAnotherOwnerReplaced(t *testing.T) {
 	// After a person puts their own pmg at the link path, uninstall must
-	// not delete it.
-	for _, goos := range []string{"linux", "windows"} {
-		t.Run(goos, func(t *testing.T) {
-			s, _ := testStore(t, goos)
+	// not delete it. That holds for a link to another file in the tool
+	// folder too: the receipt names the file that the link must reach.
+	tests := []struct {
+		name    string
+		goos    string
+		replace func(t *testing.T, s *Store, linkPath string)
+	}{
+		{
+			name: "own file on linux", goos: "linux",
+			replace: func(t *testing.T, _ *Store, linkPath string) {
+				require.NoError(t, os.WriteFile(linkPath, []byte("their pmg"), 0o600))
+			},
+		},
+		{
+			name: "own file on windows", goos: "windows",
+			replace: func(t *testing.T, _ *Store, linkPath string) {
+				require.NoError(t, os.WriteFile(linkPath, []byte("their pmg"), 0o600))
+			},
+		},
+		{
+			name: "link to another file in the tool folder", goos: "linux",
+			replace: func(t *testing.T, s *Store, linkPath string) {
+				other := filepath.Join(s.layout.toolDir("pmg"), "their-pmg")
+				require.NoError(t, os.WriteFile(other, []byte("their pmg"), 0o600))
+				require.NoError(t, os.Symlink(other, linkPath))
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := testStore(t, tt.goos)
 			_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
 			require.NoError(t, err)
 			linkPath := filepath.Join(s.layout.Links, "pmg")
 			require.NoError(t, os.Remove(linkPath))
-			require.NoError(t, os.WriteFile(linkPath, []byte("their pmg"), 0o600))
+			tt.replace(t, s, linkPath)
 
 			res, err := s.Uninstall("pmg", nil)
 			require.NoError(t, err)
 
-			assert.Equal(t, []string{linkPath}, res.Kept)
+			assert.Contains(t, res.Kept, linkPath)
 			got, err := os.ReadFile(linkPath)
 			require.NoError(t, err)
 			assert.Equal(t, "their pmg", string(got))

@@ -277,6 +277,36 @@ func TestFindTellsACopyOfSafedepFromATamperedOne(t *testing.T) {
 	}
 }
 
+func TestFindKnowsTheCopyOfSafedepThroughALinkedLinkFolder(t *testing.T) {
+	// Some users make ~/.local/bin a link to ~/bin and put ~/bin on PATH.
+	// The receipt names ~/.local/bin/pmg, but PATH reaches the same entry
+	// as ~/bin/pmg. The CLI must still see its own copy, or every install
+	// stops on its own pmg.
+	m := newMachine(t)
+	require.NoError(t, os.MkdirAll(m.path("home/dev/bin"), 0o700))
+	require.NoError(t, os.MkdirAll(m.path("home/dev/.local"), 0o700))
+	require.NoError(t, os.Symlink(m.path("home/dev/bin"), m.path("home/dev/.local/bin")))
+	layout := toolcache.Layout{
+		Tools: m.path("home/dev/.local/share/safedep/tools"),
+		Links: m.path("home/dev/.local/bin"),
+		Home:  m.home,
+		GOOS:  "linux",
+	}
+	store := toolcache.New(layout)
+	src := m.file(t, "download/pmg", "pmg 0.31.0")
+	_, err := store.Install(toolcache.Release{
+		Tool: "pmg", Version: "0.31.0",
+		Files: []toolcache.File{{Name: "pmg", Source: src, Link: true}},
+	})
+	require.NoError(t, err)
+	f := Finder{Env: Env{PATH: m.path("home/dev/bin"), GOOS: "linux", Home: m.home}, Receipts: store}
+
+	got, err := f.Find("pmg")
+	require.NoError(t, err)
+	assert.Equal(t, []Copy{{Tool: "pmg", Path: m.path("home/dev/bin/pmg"), Owner: OwnerSafedep, Channel: ChannelSafedep}}, got)
+	assert.NoError(t, f.Check(nil, "pmg"))
+}
+
 func TestCheckRefusesACopyThatTheUserCannotRead(t *testing.T) {
 	// A root-owned /usr/local/bin/pmg with mode 0711 runs but does not
 	// open for the user. The install must still stop with EXISTING_INSTALL

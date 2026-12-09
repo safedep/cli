@@ -67,6 +67,23 @@ func (s *Store) ownsLinkPath(tool string, a Action) bool {
 	return within(s.layout.toolDir(tool), target)
 }
 
+// ownsRecordedLink reports whether the path of a link or copy action holds
+// that action itself: a copy with the recorded digest, or a link to the
+// recorded target. ownsLinkPath accepts any target in the tool folder, so
+// that an install can replace the link of an earlier version. Uninstall and
+// Owns need the link of the receipt, because a person can point the link at
+// another file in the tool folder.
+func (s *Store) ownsRecordedLink(tool string, a Action) bool {
+	if !s.ownsLinkPath(tool, a) {
+		return false
+	}
+	if a.Kind == ActionCopy {
+		return true
+	}
+	target, err := linkTarget(a.Path)
+	return err == nil && target == a.Target
+}
+
 // linkTarget returns the clean, absolute path that the symbolic link at path
 // points at.
 func linkTarget(path string) (string, error) {

@@ -713,6 +713,29 @@ func TestInstallKeepsTheCachedFileWhenTheSourceChangesDuringTheCopy(t *testing.T
 	assert.Equal(t, "pmg-1.2.0", readString(t, dest))
 }
 
+func TestInstallKeepsACopyThatAnotherOwnerWroteDuringTheCopy(t *testing.T) {
+	// The link path is empty when the copy starts. An installer of another
+	// owner can write pmg.exe while the CLI copies the file. The rename must
+	// not replace that copy.
+	s, _ := testStore(t, "windows")
+	linkPath := filepath.Join(s.layout.Links, "pmg")
+	require.NoError(t, os.MkdirAll(s.layout.Links, 0o700))
+	source := writeSource(t, "pmg", "pmg-1.3.0")
+	digest, err := fileDigest(source)
+	require.NoError(t, err)
+	a := Action{Kind: ActionCopy, Path: linkPath, Target: source, SHA256: digest}
+	copyStaged = func() { require.NoError(t, os.WriteFile(linkPath, []byte("msi pmg"), 0o600)) }
+	t.Cleanup(func() { copyStaged = func() {} })
+
+	_, err = s.writeLink(a, "pmg", Receipt{})
+
+	require.ErrorIs(t, err, ErrNotOwned)
+	assert.Equal(t, "msi pmg", readString(t, linkPath))
+	matches, err := filepath.Glob(filepath.Join(s.layout.Links, ".pmg*"))
+	require.NoError(t, err)
+	assert.Empty(t, matches)
+}
+
 func TestInstallPutsBackACopyThatAnotherOwnerWroteDuringTheInstall(t *testing.T) {
 	// Install checks the copy on Windows before it places the files. An
 	// installer of another owner can write pmg.exe after that check. The

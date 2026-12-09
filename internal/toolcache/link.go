@@ -164,6 +164,12 @@ func (s *Store) writeCopy(a Action, tool string, receipt Receipt) (bool, error) 
 	if err := fillTemp(tmp, src, 0o700); err != nil {
 		return false, errors.Join(err, os.Remove(tmp.Name()))
 	}
+	copyStaged()
+	// Another program can write the path during the copy. Read it again, so
+	// that a new file goes through the ownership check and not the rename.
+	if digest, err = regularDigest(a.Path); err != nil {
+		return false, errors.Join(err, os.Remove(tmp.Name()))
+	}
 	if digest == "" {
 		if err := renameIntoPlace(tmp.Name(), a.Path); err != nil {
 			return false, errors.Join(err, os.Remove(tmp.Name()))
@@ -201,6 +207,10 @@ func (s *Store) ownsOldCopy(path string, a Action, receipt Receipt) bool {
 		return o.Kind == ActionCopy && o.Path == a.Path && o.SHA256 == digest
 	})
 }
+
+// copyStaged runs when the new copy is staged. A test replaces it to write
+// the path at that moment, as another installer can.
+var copyStaged = func() {}
 
 // renameIntoPlace moves a new link or copy into the link folder. A test
 // replaces it to fail the move, which Windows does when a scanner holds the

@@ -533,49 +533,79 @@ func TestEnsure(t *testing.T) {
 	}
 }
 
-// TestEnsureUsesANewSignInWhenTheStoredKeyExpired guards the stored sign-in
-// check: pmg and vet cannot reach SafeDep Cloud with an expired key, so the
-// flow signs in again and keeps the stored tenant.
-func TestEnsureUsesANewSignInWhenTheStoredKeyExpired(t *testing.T) {
-	output.SetWriters(io.Discard, &bytes.Buffer{})
-	t.Cleanup(func() { output.SetWriters(os.Stdout, os.Stderr) })
-
-	fc := &fakeCloud{tenants: map[string]*fakeTenant{
-		acme:               {owner: true, status: msgv1.SubscriptionAccountStatus_SUBSCRIPTION_ACCOUNT_STATUS_ACTIVE},
-		"other.safedep.io": {owner: true},
-	}}
-	opts := []cloud.KeychainOption{
-		cloud.WithAppName("safedep-cli-test-" + t.Name()),
-		cloud.WithInsecureFileFallbackPath(t.TempDir() + "/creds.json"),
+// TestEnsureSignsInAgainWhenTheStoredKeyIsNotUsable guards the stored
+// sign-in check: pmg and vet cannot reach SafeDep Cloud with an expired or a
+// revoked key, so the flow signs in again and keeps the stored tenant. A
+// check that fails on the network says nothing about the key, so the flow
+// keeps the stored sign-in.
+func TestEnsureSignsInAgainWhenTheStoredKeyIsNotUsable(t *testing.T) {
+	tests := []struct {
+		name           string
+		expiresAt      time.Duration
+		verifyOldKey   error
+		wantSignIn     bool
+		wantKeysCreate int
+	}{
+		{name: "expired key", expiresAt: -time.Hour, wantSignIn: true, wantKeysCreate: 1},
+		{
+			name: "revoked key", expiresAt: 60 * 24 * time.Hour,
+			verifyOldKey: status.Error(codes.PermissionDenied, "unknown key"),
+			wantSignIn:   true, wantKeysCreate: 1,
+		},
+		{
+			name: "check fails on the network", expiresAt: 60 * 24 * time.Hour,
+			verifyOldKey: status.Error(codes.Unavailable, "no route"),
+			wantSignIn:   false, wantKeysCreate: 0,
+		},
 	}
-	store, err := cloud.NewKeychainCredentialStore(opts...)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	require.NoError(t, store.SaveAPIKeyCredentialWithMetadata("sk-old", acme, cloud.APIKeyMetadata{
-		KeyID: "key-old", ExpiresAt: time.Now().Add(-time.Hour),
-	}))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			output.SetWriters(io.Discard, &bytes.Buffer{})
+			t.Cleanup(func() { output.SetWriters(os.Stdout, os.Stderr) })
 
-	deviceFlows := 0
-	res, err := Ensure(context.Background(), Input{Interactive: true}, Deps{
-		Store:        store,
-		Stored:       func() (*Session, error) { return &Session{AccessToken: "access-old", Tenant: acme}, nil },
-		StoredAPIKey: func() (*cloud.Credentials, error) { return cliauth.StoredAPIKey(opts) },
-		VerifyAPIKey: func(context.Context, cliauth.APIKeyInput) error { return nil },
-		DeviceFlow: func(context.Context) (*cliauth.DeviceFlowResult, error) {
-			deviceFlows++
-			return &cliauth.DeviceFlowResult{AccessToken: "access-new", RefreshToken: "refresh-new"}, nil
-		},
-		ConnFor: serve(t, fc),
-		Prompts: Prompts{
-			Tenant:  func([]string) (string, error) { return "", errors.New("the stored tenant must win") },
-			Confirm: func([]string) (bool, error) { return true, nil },
-		},
-	})
-	require.NoError(t, err)
-	assert.Equal(t, 1, deviceFlows)
-	assert.Equal(t, acme, res.Tenant)
-	assert.True(t, res.SignedIn)
-	assert.Equal(t, 1, fc.apiKeysCreated)
+			fc := &fakeCloud{tenants: map[string]*fakeTenant{
+				acme:               {owner: true, status: msgv1.SubscriptionAccountStatus_SUBSCRIPTION_ACCOUNT_STATUS_ACTIVE},
+				"other.safedep.io": {owner: true},
+			}}
+			opts := []cloud.KeychainOption{
+				cloud.WithAppName("safedep-cli-test-" + t.Name()),
+				cloud.WithInsecureFileFallbackPath(t.TempDir() + "/creds.json"),
+			}
+			store, err := cloud.NewKeychainCredentialStore(opts...)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
+			require.NoError(t, store.SaveAPIKeyCredentialWithMetadata("sk-old", acme, cloud.APIKeyMetadata{
+				KeyID: "key-old", ExpiresAt: time.Now().Add(tt.expiresAt),
+			}))
+
+			deviceFlows := 0
+			res, err := Ensure(context.Background(), Input{Interactive: true}, Deps{
+				Store:        store,
+				Stored:       func() (*Session, error) { return &Session{AccessToken: "access-old", Tenant: acme}, nil },
+				StoredAPIKey: func() (*cloud.Credentials, error) { return cliauth.StoredAPIKey(opts) },
+				VerifyAPIKey: func(_ context.Context, in cliauth.APIKeyInput) error {
+					if in.APIKey == "sk-old" {
+						return tt.verifyOldKey
+					}
+					return nil
+				},
+				DeviceFlow: func(context.Context) (*cliauth.DeviceFlowResult, error) {
+					deviceFlows++
+					return &cliauth.DeviceFlowResult{AccessToken: "access-new", RefreshToken: "refresh-new"}, nil
+				},
+				ConnFor: serve(t, fc),
+				Prompts: Prompts{
+					Tenant:  func([]string) (string, error) { return "", errors.New("the stored tenant must win") },
+					Confirm: func([]string) (bool, error) { return true, nil },
+				},
+			})
+			require.NoError(t, err)
+			assert.Equal(t, acme, res.Tenant)
+			assert.Equal(t, tt.wantSignIn, res.SignedIn)
+			assert.Equal(t, tt.wantSignIn, deviceFlows == 1)
+			assert.Equal(t, tt.wantKeysCreate, fc.apiKeysCreated)
+		})
+	}
 }
 
 func issueKeys(issues []Issue) []string {

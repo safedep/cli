@@ -70,9 +70,9 @@ func signIn(ctx context.Context, in Input, deps Deps) (*session, error) {
 
 // storedSession returns the stored sign-in when it is complete: a token, a
 // tenant that the person can still reach, and an API key of that tenant
-// that has not expired. Without a usable key, pmg and vet cannot reach
-// SafeDep Cloud, so the flow signs in again. hint is the stored tenant, so
-// that a new sign-in picks it again.
+// that has not expired and that SafeDep Cloud accepts. Without a usable key,
+// pmg and vet cannot reach SafeDep Cloud, so the flow signs in again. hint is
+// the stored tenant, so that a new sign-in picks it again.
 func storedSession(ctx context.Context, deps Deps) (sess *session, hint string, err error) {
 	stored, err := deps.Stored()
 	if err != nil || stored == nil {
@@ -85,6 +85,16 @@ func storedSession(ctx context.Context, deps Deps) (sess *session, hint string, 
 	}
 	if !usableAPIKey(key, stored.Tenant, time.Now()) {
 		return nil, stored.Tenant, nil
+	}
+	apiKey, err := key.GetAPIKey()
+	if err != nil {
+		return nil, stored.Tenant, nil
+	}
+	if err := deps.VerifyAPIKey(ctx, cliauth.APIKeyInput{APIKey: apiKey, Tenant: stored.Tenant}); err != nil {
+		if cliauth.APIKeyRejected(err) {
+			return nil, stored.Tenant, nil
+		}
+		tui.Warning("Could not verify the stored API key: %v", err)
 	}
 
 	tenants, err := cliauth.ListTenants(ctx, deps.ConnFor, stored.AccessToken)

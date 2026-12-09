@@ -67,7 +67,7 @@ type Deps struct {
 	Stored func() (*Session, error)
 	// StoredAPIKey returns the API key that the keychain holds, or nil.
 	StoredAPIKey func() (*cloud.Credentials, error)
-	// VerifyAPIKey checks a stored key before a new sign-in keeps it.
+	// VerifyAPIKey checks a stored key before the flow keeps it.
 	VerifyAPIKey cliauth.APIKeyVerifier
 	// DeviceFlow runs the device code sign-in. A person with no account
 	// signs up on the same page.

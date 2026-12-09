@@ -371,7 +371,7 @@ func TestEnsure(t *testing.T) {
 			stored:      true,
 			tenant:      &fakeTenant{owner: true, status: free(), features: freeFeatures},
 			wantRefusal: IssueBillingDetailsMissing,
-			wantFix:     "--phone, --country, --state, --city, --postal, --line1",
+			wantFix:     "--phone, --country, --city, --postal, --line1",
 		},
 		{
 			name:        "--start-trial with no terminal takes the billing details from the flags",
@@ -418,7 +418,7 @@ func TestEnsure(t *testing.T) {
 			stored:      true,
 			tenant:      &fakeTenant{owner: true, status: free(), features: freeFeatures},
 			billing:     &BillingDetails{Name: "Acme"},
-			wantErrText: "account: missing billing details: --phone, --country, --state, --city, --postal, --line1",
+			wantErrText: "account: missing billing details: --phone, --country, --city, --postal, --line1",
 			wantLines:   trialLine,
 			wantConfirm: true,
 		},

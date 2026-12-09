@@ -23,6 +23,7 @@ type BillingDetails struct {
 }
 
 // MissingBillingFlags returns the flag of each required field that is empty.
+// The state is not required, because some countries have no states.
 func MissingBillingFlags(d BillingDetails) []string {
 	var missing []string
 	for _, req := range []struct {
@@ -30,7 +31,7 @@ func MissingBillingFlags(d BillingDetails) []string {
 		val  string
 	}{
 		{"--company", d.Name}, {"--phone", d.Phone}, {"--country", d.Country},
-		{"--state", d.State}, {"--city", d.City}, {"--postal", d.Postal}, {"--line1", d.Line1},
+		{"--city", d.City}, {"--postal", d.Postal}, {"--line1", d.Line1},
 	} {
 		if strings.TrimSpace(req.val) == "" {
 			missing = append(missing, req.flag)
@@ -50,7 +51,7 @@ func PromptBillingDetails(d BillingDetails) (BillingDetails, error) {
 		{"Company / name", "", &d.Name, true},
 		{"Phone", "", &d.Phone, true},
 		{"Country", "ISO 3166-1 alpha-2, e.g. US", &d.Country, true},
-		{"State / region", "ISO 3166-2, e.g. CA", &d.State, true},
+		{"State / region", "ISO 3166-2, e.g. CA. Leave empty if the country has no states", &d.State, false},
 		{"City", "", &d.City, true},
 		{"Postal code", "", &d.Postal, true},
 		{"Address line 1", "", &d.Line1, true},

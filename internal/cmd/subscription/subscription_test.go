@@ -140,7 +140,7 @@ func TestEnsureCustomer_MissingFlagsErrors(t *testing.T) {
 	svc.EXPECT().GetCustomer(mock.Anything).Return(nil, false, nil)
 	err := ensureCustomer(context.Background(), svc, customerForm{Name: "Acme"})
 	assert.EqualError(t, err,
-		"missing billing details: --phone, --country, --state, --city, --postal, --line1 (or run interactively in a terminal)")
+		"missing billing details: --phone, --country, --city, --postal, --line1 (or run interactively in a terminal)")
 }
 
 // A field that the billing provider refuses stops trial enable and create
@@ -170,6 +170,31 @@ func TestEnsureCustomer_CreatesFromFlags(t *testing.T) {
 	require.NoError(t, ensureCustomer(context.Background(), svc, form))
 	assert.Equal(t, "Acme", got.Name)
 	assert.Equal(t, "US", got.Country)
+}
+
+// Some countries, such as Gibraltar, have no states. A customer there must be
+// able to create a billing profile without --state, and the address output
+// must not show an empty slot for the state.
+func TestEnsureCustomer_CreatesForACountryWithoutStates(t *testing.T) {
+	t.Parallel()
+	var got account.BillingDetails
+	svc := mocks.NewCustomerSvcMock(t)
+	svc.EXPECT().GetCustomer(mock.Anything).Return(nil, false, nil)
+	svc.EXPECT().CreateCustomer(mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, in account.BillingDetails) (*account.Customer, []account.ProviderError, error) {
+			got = in
+			return &account.Customer{Name: in.Name}, nil, nil
+		})
+	form := customerForm{Name: "Acme", Phone: "+350", Country: "GI", City: "Gibraltar", Postal: "GX11 1AA", Line1: "1 Main St"}
+	require.NoError(t, ensureCustomer(context.Background(), svc, form))
+	assert.Equal(t, "GI", got.Country)
+	assert.Empty(t, got.State)
+
+	r := &customerResult{cust: &account.Customer{
+		Name: "Acme", Line1: "1 Main St", City: "Gibraltar", Postal: "GX11 1AA", Country: "GI",
+	}}
+	assert.Contains(t, r.RenderPlain(), "Gibraltar, GX11 1AA, GI")
+	assert.Contains(t, r.RenderTable(), "1 Main St, Gibraltar, GX11 1AA, GI")
 }
 
 func TestRunTrialEnable_NoWaitDoesNotReadStatus(t *testing.T) {

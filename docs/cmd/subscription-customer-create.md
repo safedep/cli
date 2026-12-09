@@ -20,7 +20,7 @@ trial or subscribing.
 | `--company` | yes | Company or customer name. |
 | `--phone` | yes | Contact phone number. |
 | `--country` | yes | Billing country (ISO 3166-1 alpha-2). |
-| `--state` | yes | Billing state/region (ISO 3166-2). |
+| `--state` | no | Billing state/region (ISO 3166-2). Leave it out when the country has no states. |
 | `--city` | yes | Billing city. |
 | `--postal` | yes | Billing postal code. |
 | `--line1` | yes | Billing address line 1. |

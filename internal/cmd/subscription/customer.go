@@ -34,7 +34,7 @@ func addCustomerFlags(cmd *cobra.Command, f *customerForm) {
 	fl.StringVar(&f.Name, "company", "", "company or customer name")
 	fl.StringVar(&f.Phone, "phone", "", "contact phone number")
 	fl.StringVar(&f.Country, "country", "", "billing country (ISO 3166-1 alpha-2, e.g. US)")
-	fl.StringVar(&f.State, "state", "", "billing state/region (ISO 3166-2, e.g. CA)")
+	fl.StringVar(&f.State, "state", "", "billing state/region (ISO 3166-2, e.g. CA), empty if the country has no states")
 	fl.StringVar(&f.City, "city", "", "billing city")
 	fl.StringVar(&f.Postal, "postal", "", "billing postal code")
 	fl.StringVar(&f.Line1, "line1", "", "billing address line 1")
@@ -165,7 +165,7 @@ func (r *customerResult) RenderJSON() ([]byte, error) {
 func (r *customerResult) RenderPlain() string {
 	return strings.Join([]string{
 		r.cust.Name, r.cust.Email, r.cust.Phone,
-		fmt.Sprintf("%s, %s %s, %s", r.cust.City, r.cust.State, r.cust.Postal, r.cust.Country),
+		fmt.Sprintf("%s, %s, %s", r.cust.City, statePostal(r.cust), r.cust.Country),
 	}, "\t")
 }
 
@@ -174,7 +174,13 @@ func (r *customerResult) RenderTable() string {
 		Field("Name", r.cust.Name).
 		Field("Email", r.cust.Email).
 		Field("Phone", r.cust.Phone).
-		Field("Address", fmt.Sprintf("%s, %s, %s %s, %s", r.cust.Line1, r.cust.City, r.cust.State, r.cust.Postal, r.cust.Country)).
+		Field("Address", fmt.Sprintf("%s, %s, %s, %s", r.cust.Line1, r.cust.City, statePostal(r.cust), r.cust.Country)).
 		FieldIf(r.cust.TaxID != "", "Tax ID", r.cust.TaxID).
 		Render()
+}
+
+// statePostal joins the state and the postal code. A country with no states
+// has an empty state, and the address must not show an empty slot.
+func statePostal(c *account.Customer) string {
+	return strings.TrimSpace(c.State + " " + c.Postal)
 }

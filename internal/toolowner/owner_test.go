@@ -219,38 +219,62 @@ func TestFindNamesTheOwnerOfEachCopyOnPath(t *testing.T) {
 }
 
 func TestFindTellsACopyOfSafedepFromATamperedOne(t *testing.T) {
-	// A copy that the user tool cache installed is safedep's only while its
-	// bytes match the receipt. Otherwise the CLI must not treat it as its
-	// own.
-	m := newMachine(t)
-	layout := toolcache.Layout{
-		Tools: m.path("home/dev/.local/share/safedep/tools"),
-		Links: m.path("home/dev/.local/bin"),
-		Home:  m.home,
-		GOOS:  "linux",
+	// A copy that the user tool cache installed is safedep's only while the
+	// link points at the file of the receipt and its bytes match the
+	// receipt. Otherwise the CLI must not treat it as its own, and an
+	// install must not replace it.
+	const cached = "home/dev/.local/share/safedep/tools/pmg/0.31.0/pmg"
+	tests := []struct {
+		name   string
+		tamper func(t *testing.T, m machine, link string)
+	}{
+		{
+			name: "changed bytes",
+			tamper: func(t *testing.T, m machine, _ string) {
+				require.NoError(t, os.WriteFile(m.path(cached), []byte("not pmg"), 0o600))
+			},
+		},
+		{
+			name: "link to another file in the tool folder",
+			tamper: func(t *testing.T, m machine, link string) {
+				other := m.file(t, "home/dev/.local/share/safedep/tools/pmg/0.31.0/other", "not pmg")
+				require.NoError(t, os.Remove(link))
+				require.NoError(t, os.Symlink(other, link))
+			},
+		},
 	}
-	store := toolcache.New(layout)
-	src := m.file(t, "download/pmg", "pmg 0.31.0")
-	_, err := store.Install(toolcache.Release{
-		Tool: "pmg", Version: "0.31.0",
-		Files: []toolcache.File{{Name: "pmg", Source: src, Link: true}},
-	})
-	require.NoError(t, err)
-	f := Finder{Env: Env{PATH: layout.Links, GOOS: "linux", Home: m.home}, Receipts: store}
-	link := filepath.Join(layout.Links, "pmg")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := newMachine(t)
+			layout := toolcache.Layout{
+				Tools: m.path("home/dev/.local/share/safedep/tools"),
+				Links: m.path("home/dev/.local/bin"),
+				Home:  m.home,
+				GOOS:  "linux",
+			}
+			store := toolcache.New(layout)
+			src := m.file(t, "download/pmg", "pmg 0.31.0")
+			_, err := store.Install(toolcache.Release{
+				Tool: "pmg", Version: "0.31.0",
+				Files: []toolcache.File{{Name: "pmg", Source: src, Link: true}},
+			})
+			require.NoError(t, err)
+			f := Finder{Env: Env{PATH: layout.Links, GOOS: "linux", Home: m.home}, Receipts: store}
+			link := filepath.Join(layout.Links, "pmg")
 
-	got, err := f.Find("pmg")
-	require.NoError(t, err)
-	assert.Equal(t, []Copy{{Tool: "pmg", Path: link, Owner: OwnerSafedep, Channel: ChannelSafedep}}, got)
-	require.NoError(t, f.Check(nil, "pmg"))
+			got, err := f.Find("pmg")
+			require.NoError(t, err)
+			assert.Equal(t, []Copy{{Tool: "pmg", Path: link, Owner: OwnerSafedep, Channel: ChannelSafedep}}, got)
+			require.NoError(t, f.Check(nil, "pmg"))
 
-	cached := filepath.Join(layout.Tools, "pmg", "0.31.0", "pmg")
-	require.NoError(t, os.WriteFile(cached, []byte("not pmg"), 0o600))
-	got, err = f.Find("pmg")
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	assert.Equal(t, OwnerExternal, got[0].Owner)
-	assert.Equal(t, ChannelUnknown, got[0].Channel)
+			tt.tamper(t, m, link)
+			got, err = f.Find("pmg")
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, OwnerExternal, got[0].Owner)
+			assert.Equal(t, ChannelUnknown, got[0].Channel)
+		})
+	}
 }
 
 func TestCheckRefusesACopyThatTheUserCannotRead(t *testing.T) {

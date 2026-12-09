@@ -383,8 +383,9 @@ func placeFile(dest, src, digest string, checkMode bool) (bool, error) {
 }
 
 // Owns reports whether path, an entry that PATH names, is the link or the
-// copy that the receipt of tool names, and whether the file behind it still
-// has the digest of the receipt. Any other copy belongs to another owner.
+// copy that the receipt of tool names, whether a link still points at the
+// file of the receipt, and whether that file still has the digest of the
+// receipt. Any other copy belongs to another owner.
 func (s *Store) Owns(tool, path string) bool {
 	r, err := s.Receipt(tool)
 	if err != nil {
@@ -400,6 +401,12 @@ func (s *Store) Owns(tool, path string) bool {
 		}
 		if a.Kind == ActionCopy {
 			return true
+		}
+		// ownsLinkPath accepts any target in the tool folder, so that an
+		// install can replace a link of an earlier version. Ownership needs
+		// the file of the receipt itself.
+		if target, err := linkTarget(a.Path); err != nil || target != a.Target {
+			return false
 		}
 		for _, f := range r.Actions {
 			if f.Kind == ActionFile && f.Path == a.Target {

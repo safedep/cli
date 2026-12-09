@@ -60,14 +60,24 @@ func (s *Store) ownsLinkPath(tool string, a Action) bool {
 	if info.Mode()&fs.ModeSymlink == 0 {
 		return false
 	}
-	target, err := os.Readlink(a.Path)
+	target, err := linkTarget(a.Path)
 	if err != nil {
 		return false
 	}
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(filepath.Dir(a.Path), target)
+	return within(s.layout.toolDir(tool), target)
+}
+
+// linkTarget returns the clean, absolute path that the symbolic link at path
+// points at.
+func linkTarget(path string) (string, error) {
+	target, err := os.Readlink(path)
+	if err != nil {
+		return "", err
 	}
-	return within(s.layout.toolDir(tool), filepath.Clean(target))
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(path), target)
+	}
+	return filepath.Clean(target), nil
 }
 
 // ensureUserDir creates a folder of the user, such as the link folder, when

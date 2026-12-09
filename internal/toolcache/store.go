@@ -355,3 +355,39 @@ func placeFile(dest, src, digest string) (bool, error) {
 	}
 	return true, nil
 }
+
+// Owns reports whether path, an entry that PATH names, is the link or the
+// copy that the receipt of tool names, and whether the file behind it still
+// has the digest of the receipt. Any other copy belongs to another owner.
+func (s *Store) Owns(tool, path string) bool {
+	r, err := s.Receipt(tool)
+	if err != nil {
+		return false
+	}
+	path = filepath.Clean(path)
+	for _, a := range r.Actions {
+		if a.Kind != ActionLink && a.Kind != ActionCopy {
+			continue
+		}
+		if !s.samePath(a.Path, path) || !s.ownsLinkPath(tool, a) {
+			continue
+		}
+		if a.Kind == ActionCopy {
+			return true
+		}
+		for _, f := range r.Actions {
+			if f.Kind == ActionFile && f.Path == a.Target {
+				digest, err := regularDigest(f.Path)
+				return err == nil && digest == f.SHA256
+			}
+		}
+	}
+	return false
+}
+
+func (s *Store) samePath(a, b string) bool {
+	if s.layout.windows() {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}

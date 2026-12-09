@@ -176,13 +176,14 @@ func (s *Store) RemovePath() (PathResult, error) {
 		default:
 			return res, fmt.Errorf("%w: the PATH receipt names a %s action", ErrInvalidReceipt, a.Kind)
 		}
+		// A user PATH edit can succeed when its broadcast fails. The edit
+		// still happened, so the result names it.
+		if edited {
+			res.Changed = append(res.Changed, a.Path)
+		}
 		if err != nil {
 			errs = append(errs, err)
 			left = append([]Action{a}, left...)
-			continue
-		}
-		if edited {
-			res.Changed = append(res.Changed, a.Path)
 		}
 	}
 	if len(r.Actions) == 0 {

@@ -2,8 +2,11 @@ package toolcache
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -161,8 +164,15 @@ func (s *Store) writeCopy(a Action, tool string, receipt Receipt) (bool, error) 
 	if err != nil {
 		return false, err
 	}
-	if err := fillTemp(tmp, src, 0o700); err != nil {
+	h := sha256.New()
+	if err := fillTemp(tmp, io.TeeReader(src, h), 0o700); err != nil {
 		return false, errors.Join(err, os.Remove(tmp.Name()))
+	}
+	// The cached file can change after the install verified it. Only the
+	// verified bytes may reach PATH, or Owns and Uninstall cannot match them.
+	if hex.EncodeToString(h.Sum(nil)) != a.SHA256 {
+		return false, errors.Join(fmt.Errorf("toolcache: %s changed while it was copied", a.Target),
+			os.Remove(tmp.Name()))
 	}
 	copyStaged()
 	// Another program can write the path during the copy. Read it again, so

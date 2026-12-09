@@ -329,6 +329,11 @@ func (s *Store) undo(tool string, a Action) (bool, error) {
 		if !s.resolvesInToolDir(tool, a.Path) {
 			return false, nil
 		}
+		// A person can put a file where the CLI made a folder. The file is
+		// not the CLI's, so it stays.
+		if info, err := os.Lstat(a.Path); err == nil && !info.IsDir() {
+			return false, nil
+		}
 		removed, err := removeIfExists(toolDir, a.Path)
 		if err != nil {
 			// A folder with files that the CLI did not place stays.

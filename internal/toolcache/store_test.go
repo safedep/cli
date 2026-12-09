@@ -762,6 +762,43 @@ func TestInstallKeepsACopyThatAnotherOwnerWroteDuringTheCopy(t *testing.T) {
 	assert.Empty(t, matches)
 }
 
+func TestInstallPutsNoCopyOnPathWhenTheCachedFileChangesDuringTheCopy(t *testing.T) {
+	// Install verified the cached file before the copy. When the cached file
+	// changes after that check, its new bytes must not reach PATH.
+	s, _ := testStore(t, "windows")
+	linkPath := filepath.Join(s.layout.Links, "pmg")
+	require.NoError(t, os.MkdirAll(s.layout.Links, 0o700))
+	verified, err := fileDigest(writeSource(t, "pmg", "pmg-1.3.0"))
+	require.NoError(t, err)
+	changed := writeSource(t, "pmg", "changed pmg")
+	a := Action{Kind: ActionCopy, Path: linkPath, Target: changed, SHA256: verified}
+
+	_, err = s.writeLink(a, "pmg", Receipt{})
+
+	require.ErrorContains(t, err, "changed while it was copied")
+	assert.NoFileExists(t, linkPath)
+	matches, err := filepath.Glob(filepath.Join(s.layout.Links, ".pmg*"))
+	require.NoError(t, err)
+	assert.Empty(t, matches)
+}
+
+func TestUninstallKeepsAFileThatAPersonPutWhereAVersionFolderWas(t *testing.T) {
+	// The receipt records the version folder. A person can move the folder
+	// and put a file of their own at its path. That file is not the CLI's.
+	s, _ := testStore(t, "linux")
+	_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+	require.NoError(t, err)
+	verDir := filepath.Join(s.layout.toolDir("pmg"), "1.2.0")
+	require.NoError(t, os.Rename(verDir, filepath.Join(t.TempDir(), "moved")))
+	require.NoError(t, os.WriteFile(verDir, []byte("notes"), 0o600))
+
+	res, err := s.Uninstall("pmg", nil)
+
+	require.NoError(t, err)
+	assert.Contains(t, res.Kept, verDir)
+	assert.Equal(t, "notes", readString(t, verDir))
+}
+
 func TestInstallPutsBackACopyThatAnotherOwnerWroteDuringTheInstall(t *testing.T) {
 	// Install checks the copy on Windows before it places the files. An
 	// installer of another owner can write pmg.exe after that check. The

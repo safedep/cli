@@ -589,18 +589,13 @@ func TestPathSetupSendsAFailedBroadcastAgain(t *testing.T) {
 	// Programs that Explorer starts read the new user PATH only after the
 	// broadcast. When it fails after the registry write, the next run of
 	// setup or of uninstall must send it again.
+	// The run with the failed broadcast still reports the edit it made.
 	tests := []struct {
 		name string
-		run  func(s *Store) error
+		run  func(s *Store) (PathResult, error)
 	}{
-		{name: "setup", run: func(s *Store) error {
-			_, err := s.EnsurePath()
-			return err
-		}},
-		{name: "uninstall", run: func(s *Store) error {
-			_, err := s.RemovePath()
-			return err
-		}},
+		{name: "setup", run: (*Store).EnsurePath},
+		{name: "uninstall", run: (*Store).RemovePath},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -629,8 +624,11 @@ func TestPathSetupSendsAFailedBroadcastAgain(t *testing.T) {
 			}
 
 			fail = true
-			require.Error(t, tt.run(s))
-			require.NoError(t, tt.run(s))
+			res, err := tt.run(s)
+			require.Error(t, err)
+			assert.Equal(t, []string{s.layout.Links}, res.Changed)
+			_, err = tt.run(s)
+			require.NoError(t, err)
 
 			assert.Equal(t, 1, sent)
 		})

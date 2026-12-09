@@ -52,7 +52,9 @@ func (f *fakeSvc) Checkout(ctx context.Context, in CheckoutInput) (*CheckoutResu
 }
 
 func customerExists(*fakeSvc) func(context.Context) (*account.Customer, bool, error) {
-	return func(context.Context) (*account.Customer, bool, error) { return &account.Customer{Name: "Acme"}, true, nil }
+	return func(context.Context) (*account.Customer, bool, error) {
+		return &account.Customer{Name: "Acme"}, true, nil
+	}
 }
 
 func TestRegister_buildsSubscriptionTree(t *testing.T) {
@@ -133,8 +135,23 @@ func TestEnsureCustomer_MissingFlagsErrors(t *testing.T) {
 	// Non-TTY test env -> not interactive -> missing required flags error.
 	svc := &fakeSvc{getCustFn: func(context.Context) (*account.Customer, bool, error) { return nil, false, nil }}
 	err := ensureCustomer(context.Background(), svc, customerForm{Name: "Acme"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "missing billing details")
+	assert.EqualError(t, err,
+		"missing billing details: --phone, --country, --state, --city, --postal, --line1 (or run interactively in a terminal)")
+}
+
+// A field that the billing provider refuses stops trial enable and create
+// before the trial or the checkout, with the message of the provider.
+func TestEnsureCustomer_ProviderRejectionErrors(t *testing.T) {
+	t.Parallel()
+	svc := &fakeSvc{
+		getCustFn: func(context.Context) (*account.Customer, bool, error) { return nil, false, nil },
+		createCustFn: func(context.Context, account.BillingDetails) (*account.Customer, []account.ProviderError, error) {
+			return nil, []account.ProviderError{{Param: "postal_code", Message: "invalid postal code"}}, nil
+		},
+	}
+	form := customerForm{Name: "Acme", Phone: "+1", Country: "US", State: "CA", City: "SF", Postal: "x", Line1: "500 Howard"}
+	err := ensureCustomer(context.Background(), svc, form)
+	assert.EqualError(t, err, "billing provider rejected the customer: invalid postal code")
 }
 
 func TestEnsureCustomer_CreatesFromFlags(t *testing.T) {

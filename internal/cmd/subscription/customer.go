@@ -42,13 +42,26 @@ func addCustomerFlags(cmd *cobra.Command, f *customerForm) {
 	fl.StringVar(&f.TaxID, "tax-id", "", "tax ID (optional)")
 }
 
-// billingPrompt asks for the missing billing fields on a terminal. Without
-// a terminal the flags must hold every required field.
-func billingPrompt() func(account.BillingDetails) (account.BillingDetails, error) {
+// createCustomer creates the billing customer from the form. On a terminal
+// it asks for the missing fields. Without a terminal the flags must hold
+// every required field.
+func createCustomer(ctx context.Context, svc account.CustomerCreator, f customerForm) (*account.Customer, error) {
+	var prompt func(account.BillingDetails) (account.BillingDetails, error)
 	if clitui.IsInteractive() {
-		return account.PromptBillingDetails
+		prompt = account.PromptBillingDetails
 	}
-	return nil
+	cust, err := account.CreateBillingProfile(ctx, svc, account.BillingDetails(f), prompt)
+	var missing *account.MissingBillingError
+	var refused *account.BillingRefusedError
+	switch {
+	case errors.As(err, &missing):
+		return nil, fmt.Errorf("missing billing details: %s (or run interactively in a terminal)", strings.Join(missing.Flags, ", "))
+	case errors.As(err, &refused):
+		return nil, fmt.Errorf("billing provider rejected the customer: %s", refused.Refused.Message)
+	case err != nil:
+		return nil, err
+	}
+	return cust, nil
 }
 
 // ensureCustomer guarantees a billing customer exists, creating one from the
@@ -64,7 +77,7 @@ func ensureCustomer(ctx context.Context, svc customerSvc, f customerForm) error 
 	if clitui.IsInteractive() {
 		tui.Info("No billing profile yet - let's set one up (required to continue).")
 	}
-	if _, err := account.CreateBillingProfile(ctx, svc, account.BillingDetails(f), billingPrompt()); err != nil {
+	if _, err := createCustomer(ctx, svc, f); err != nil {
 		return err
 	}
 	tui.Success("Billing profile created.")
@@ -73,7 +86,7 @@ func ensureCustomer(ctx context.Context, svc customerSvc, f customerForm) error 
 
 type customerSvc interface {
 	CustomerGetter
-	CustomerCreator
+	account.CustomerCreator
 }
 
 func customerCmd(a *app.App) *cobra.Command {
@@ -105,7 +118,7 @@ func createCustomerCmd(a *app.App) *cobra.Command {
 			} else if exists {
 				return errors.New("a billing customer already exists for this account")
 			}
-			cust, err := account.CreateBillingProfile(cmd.Context(), svc, account.BillingDetails(form), billingPrompt())
+			cust, err := createCustomer(cmd.Context(), svc, form)
 			if err != nil {
 				return err
 			}

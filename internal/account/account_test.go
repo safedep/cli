@@ -49,6 +49,9 @@ type fakeCloud struct {
 	tenants map[string]*fakeTenant
 
 	activateErr error
+	// billingRefusal is the message of a field that the billing provider
+	// refuses. An empty value accepts the billing profile.
+	billingRefusal string
 	// lateEntitlements keeps a new trial out of the status reads, as a
 	// webhook of the billing provider that does not come.
 	lateEntitlements bool
@@ -174,6 +177,13 @@ func (f fakeBilling) CreateBillingCustomer(ctx context.Context, req *ctv1.Create
 ) (*ctv1.CreateBillingCustomerResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.billingRefusal != "" {
+		res := &ctv1.CreateBillingCustomerResponse{}
+		refusal := &msgv1.BillingProviderError{}
+		refusal.SetMessage(f.billingRefusal)
+		res.SetErrors([]*msgv1.BillingProviderError{refusal})
+		return res, nil
+	}
 	f.tenant(ctx).billingProfile = true
 	f.billingCreated = append(f.billingCreated, BillingDetails{
 		Name: req.GetCustomerName(), Phone: req.GetCustomerPhone(), Country: req.GetCustomerBillingAddressCountry(),
@@ -238,12 +248,15 @@ func TestEnsure(t *testing.T) {
 		stored      bool // a complete sign-in of acme is in the keychain
 		tenant      *fakeTenant
 		activateErr error
+		refusal     string
+		billing     *BillingDetails // what the billing prompt returns, when not fullBilling
 		late        bool
 		decline     bool
 
 		wantRefusal    string
 		wantFix        string
 		wantErr        error
+		wantErrText    string
 		wantResult     *Result
 		wantIssues     []string
 		wantLines      []string
@@ -388,6 +401,26 @@ func TestEnsure(t *testing.T) {
 			wantLines:   trialLine,
 			wantConfirm: true,
 		},
+		{
+			name:        "a billing prompt that leaves a required field empty starts no trial",
+			in:          Input{Interactive: true},
+			stored:      true,
+			tenant:      &fakeTenant{owner: true, status: free(), features: freeFeatures},
+			billing:     &BillingDetails{Name: "Acme"},
+			wantErrText: "account: missing billing details: --phone, --country, --state, --city, --postal, --line1",
+			wantLines:   trialLine,
+			wantConfirm: true,
+		},
+		{
+			name:        "a billing profile that the billing provider refuses starts no trial",
+			in:          Input{Interactive: true},
+			stored:      true,
+			tenant:      &fakeTenant{owner: true, status: free(), features: freeFeatures},
+			refusal:     "invalid postal code",
+			wantErrText: "account: the billing provider refused the billing profile: invalid postal code",
+			wantLines:   trialLine,
+			wantConfirm: true,
+		},
 	}
 
 	for _, tc := range tests {
@@ -395,7 +428,8 @@ func TestEnsure(t *testing.T) {
 			output.SetWriters(io.Discard, &bytes.Buffer{})
 			t.Cleanup(func() { output.SetWriters(os.Stdout, os.Stderr) })
 
-			fc := &fakeCloud{tenants: map[string]*fakeTenant{}, activateErr: tc.activateErr, lateEntitlements: tc.late}
+			fc := &fakeCloud{tenants: map[string]*fakeTenant{}, activateErr: tc.activateErr, lateEntitlements: tc.late,
+				billingRefusal: tc.refusal}
 			if tc.tenant != nil {
 				fc.tenants[acme] = tc.tenant
 			}
@@ -437,8 +471,13 @@ func TestEnsure(t *testing.T) {
 						return &cliauth.RegistrationInput{Email: "priya@acme.dev", Name: "Priya",
 							OrganizationName: "Acme", OrganizationDomain: acme}, nil
 					},
-					Tenant:  func(tenants []string) (string, error) { return tenants[0], nil },
-					Billing: func(BillingDetails) (BillingDetails, error) { return fullBilling, nil },
+					Tenant: func(tenants []string) (string, error) { return tenants[0], nil },
+					Billing: func(BillingDetails) (BillingDetails, error) {
+						if tc.billing != nil {
+							return *tc.billing, nil
+						}
+						return fullBilling, nil
+					},
 					Confirm: func(lines []string) (bool, error) {
 						confirmCalled, confirmLines = true, lines
 						return !tc.decline, nil
@@ -458,6 +497,8 @@ func TestEnsure(t *testing.T) {
 				assert.Contains(t, refusal.Fix, tc.wantFix)
 			case tc.wantErr != nil:
 				require.ErrorIs(t, err, tc.wantErr)
+			case tc.wantErrText != "":
+				require.EqualError(t, err, tc.wantErrText)
 			default:
 				require.NoError(t, err)
 				issues := res.Issues

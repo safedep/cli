@@ -2,6 +2,7 @@ package account
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -140,7 +141,13 @@ func createBillingProfile(ctx context.Context, in Input, deps Deps, acct *Cloud)
 		drytui.Info("The trial needs a billing profile of the tenant.")
 		prompt = deps.Prompts.Billing
 	}
-	if _, err := CreateBillingProfile(ctx, acct, in.Billing, prompt); err != nil {
+	_, err := CreateBillingProfile(ctx, acct, in.Billing, prompt)
+	var missing *MissingBillingError
+	var refused *BillingRefusedError
+	switch {
+	case errors.As(err, &missing), errors.As(err, &refused):
+		return fmt.Errorf("account: %w", err)
+	case err != nil:
 		return fmt.Errorf("account: create the billing profile: %w", err)
 	}
 	drytui.Success("Billing profile created.")

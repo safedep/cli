@@ -43,10 +43,6 @@ type CustomerGetter interface {
 	GetCustomer(ctx context.Context) (*account.Customer, bool, error)
 }
 
-type CustomerCreator interface {
-	CreateCustomer(ctx context.Context, in account.BillingDetails) (*account.Customer, []account.ProviderError, error)
-}
-
 type Subscriber interface {
 	Checkout(ctx context.Context, in CheckoutInput) (*CheckoutResult, error)
 }
@@ -102,7 +98,6 @@ var (
 	_ StatusGetter        = (*Service)(nil)
 	_ TrialActivator      = (*Service)(nil)
 	_ CustomerGetter      = (*Service)(nil)
-	_ CustomerCreator     = (*Service)(nil)
 	_ Subscriber          = (*Service)(nil)
 	_ PortalOpener        = (*Service)(nil)
 	_ OnDemandStateGetter = (*Service)(nil)
@@ -112,6 +107,8 @@ var (
 	_ AddOnDetacher       = (*Service)(nil)
 	_ CatalogGetter       = (*Service)(nil)
 )
+
+var _ account.CustomerCreator = (*Service)(nil)
 
 // CLI-side types. Proto stays out of command code.
 

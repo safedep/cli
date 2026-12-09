@@ -139,9 +139,30 @@ type CustomerCreator interface {
 	CreateCustomer(ctx context.Context, d BillingDetails) (*Customer, []ProviderError, error)
 }
 
+// MissingBillingError lists the flags of the required billing fields that
+// have no value. Each caller writes its own text, because only a run without
+// a terminal can give the fields in a prompt instead.
+type MissingBillingError struct {
+	Flags []string
+}
+
+func (e *MissingBillingError) Error() string {
+	return "missing billing details: " + strings.Join(e.Flags, ", ")
+}
+
+// BillingRefusedError is the first field that the billing provider refused.
+type BillingRefusedError struct {
+	Refused ProviderError
+}
+
+func (e *BillingRefusedError) Error() string {
+	return "the billing provider refused the billing profile: " + e.Refused.Message
+}
+
 // CreateBillingProfile asks for the missing billing fields with prompt, when
 // prompt is not nil, and creates the billing profile. A missing required
-// field or a field that the billing provider refuses is an error.
+// field is a MissingBillingError, and a field that the billing provider
+// refuses is a BillingRefusedError.
 func CreateBillingProfile(ctx context.Context, c CustomerCreator, d BillingDetails,
 	prompt func(BillingDetails) (BillingDetails, error),
 ) (*Customer, error) {
@@ -152,14 +173,14 @@ func CreateBillingProfile(ctx context.Context, c CustomerCreator, d BillingDetai
 		}
 	}
 	if missing := MissingBillingFlags(d); len(missing) > 0 {
-		return nil, fmt.Errorf("missing billing details: %s (or run interactively in a terminal)", strings.Join(missing, ", "))
+		return nil, &MissingBillingError{Flags: missing}
 	}
 	cust, perr, err := c.CreateCustomer(ctx, d)
 	if err != nil {
 		return nil, err
 	}
 	if len(perr) > 0 {
-		return nil, fmt.Errorf("billing provider rejected the customer: %s", perr[0].Message)
+		return nil, &BillingRefusedError{Refused: perr[0]}
 	}
 	return cust, nil
 }

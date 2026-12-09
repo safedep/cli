@@ -154,7 +154,7 @@ func Ensure(ctx context.Context, in Input, deps Deps) (*Result, error) {
 		return nil, err
 	}
 	defer closeConn(conn)
-	acct := newCloudAccount(conn)
+	acct := NewCloud(conn)
 
 	st, err := acct.state(ctx)
 	if err != nil {

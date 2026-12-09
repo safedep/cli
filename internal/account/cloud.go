@@ -3,6 +3,7 @@ package account
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	ctv1grpc "buf.build/gen/go/safedep/api/grpc/go/safedep/services/controltower/v1/controltowerv1grpc"
 	msgv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/controltower/v1"
@@ -12,18 +13,42 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// cloudAccount holds the subscription and billing calls of the flow, on a
-// connection for one tenant.
-type cloudAccount struct {
+// Cloud holds the subscription and billing calls of one tenant. It is the
+// only builder of the billing profile and trial requests, for this flow and
+// for the subscription commands. Its methods return the gRPC error without a
+// prefix, so that each caller keeps its own error text.
+type Cloud struct {
 	sub     ctv1grpc.SubscriptionServiceClient
 	billing ctv1grpc.BillingServiceClient
 }
 
-func newCloudAccount(conn *grpc.ClientConn) *cloudAccount {
-	return &cloudAccount{
+func NewCloud(conn grpc.ClientConnInterface) *Cloud {
+	return &Cloud{
 		sub:     ctv1grpc.NewSubscriptionServiceClient(conn),
 		billing: ctv1grpc.NewBillingServiceClient(conn),
 	}
+}
+
+// Customer is the billing profile of a tenant.
+type Customer struct {
+	ID      string
+	Name    string
+	Email   string
+	Phone   string
+	Country string
+	State   string
+	City    string
+	Postal  string
+	Line1   string
+	Line2   string
+	TaxID   string
+}
+
+// ProviderError is a field that the billing provider refused.
+type ProviderError struct {
+	Type    string
+	Param   string
+	Message string
 }
 
 // accountState is what the flow reads about the subscription of a tenant.
@@ -47,7 +72,7 @@ func (s *accountState) subscribed() bool {
 	}
 }
 
-func (c *cloudAccount) state(ctx context.Context) (*accountState, error) {
+func (c *Cloud) state(ctx context.Context) (*accountState, error) {
 	res, err := c.sub.GetSubscriptionAccountStatus(ctx, &ctv1.GetSubscriptionAccountStatusRequest{})
 	if err != nil {
 		return nil, fmt.Errorf("account: subscription status: %w", err)
@@ -62,25 +87,27 @@ func (c *cloudAccount) state(ctx context.Context) (*accountState, error) {
 	return st, nil
 }
 
-func (c *cloudAccount) activateTrial(ctx context.Context) error {
-	if _, err := c.sub.ActivateTrialSubscription(ctx, &ctv1.ActivateTrialSubscriptionRequest{}); err != nil {
-		return fmt.Errorf("account: start the trial: %w", err)
-	}
-	return nil
+func (c *Cloud) ActivateTrial(ctx context.Context) error {
+	_, err := c.sub.ActivateTrialSubscription(ctx, &ctv1.ActivateTrialSubscriptionRequest{})
+	return err
 }
 
-func (c *cloudAccount) hasBillingProfile(ctx context.Context) (bool, error) {
-	_, err := c.billing.GetBillingCustomer(ctx, &ctv1.GetBillingCustomerRequest{})
+// GetCustomer returns false and no error when the tenant has no billing
+// profile.
+func (c *Cloud) GetCustomer(ctx context.Context) (*Customer, bool, error) {
+	res, err := c.billing.GetBillingCustomer(ctx, &ctv1.GetBillingCustomerRequest{})
 	if status.Code(err) == codes.NotFound {
-		return false, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("account: billing profile: %w", err)
+		return nil, false, err
 	}
-	return true, nil
+	return customerFromProto(res.GetBillingCustomer()), true, nil
 }
 
-func (c *cloudAccount) createBillingProfile(ctx context.Context, d BillingDetails) error {
+// CreateCustomer returns the fields that the billing provider refused
+// separately from the error of the call.
+func (c *Cloud) CreateCustomer(ctx context.Context, d BillingDetails) (*Customer, []ProviderError, error) {
 	req := &ctv1.CreateBillingCustomerRequest{}
 	req.SetCustomerName(d.Name)
 	req.SetCustomerPhone(d.Phone)
@@ -97,10 +124,58 @@ func (c *cloudAccount) createBillingProfile(ctx context.Context, d BillingDetail
 	}
 	res, err := c.billing.CreateBillingCustomer(ctx, req)
 	if err != nil {
-		return fmt.Errorf("account: create the billing profile: %w", err)
+		return nil, nil, err
 	}
-	if errs := res.GetErrors(); len(errs) > 0 {
-		return fmt.Errorf("account: the billing provider refused the billing profile: %s", errs[0].GetMessage())
+	var perr []ProviderError
+	for _, e := range res.GetErrors() {
+		perr = append(perr, ProviderError{Type: e.GetType(), Param: e.GetParam(), Message: e.GetMessage()})
 	}
-	return nil
+	return customerFromProto(res.GetBillingCustomer()), perr, nil
+}
+
+// CustomerCreator is the call that CreateBillingProfile needs. The
+// subscription commands give their own service, which adds its error text.
+type CustomerCreator interface {
+	CreateCustomer(ctx context.Context, d BillingDetails) (*Customer, []ProviderError, error)
+}
+
+// CreateBillingProfile asks for the missing billing fields with prompt, when
+// prompt is not nil, and creates the billing profile. A missing required
+// field or a field that the billing provider refuses is an error.
+func CreateBillingProfile(ctx context.Context, c CustomerCreator, d BillingDetails,
+	prompt func(BillingDetails) (BillingDetails, error),
+) (*Customer, error) {
+	if prompt != nil {
+		var err error
+		if d, err = prompt(d); err != nil {
+			return nil, err
+		}
+	}
+	if missing := MissingBillingFlags(d); len(missing) > 0 {
+		return nil, fmt.Errorf("missing billing details: %s (or run interactively in a terminal)", strings.Join(missing, ", "))
+	}
+	cust, perr, err := c.CreateCustomer(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	if len(perr) > 0 {
+		return nil, fmt.Errorf("billing provider rejected the customer: %s", perr[0].Message)
+	}
+	return cust, nil
+}
+
+func customerFromProto(c *msgv1.BillingCustomer) *Customer {
+	return &Customer{
+		ID:      c.GetId(),
+		Name:    c.GetCustomerName(),
+		Email:   c.GetCustomerEmail(),
+		Phone:   c.GetCustomerPhone(),
+		Country: c.GetCustomerBillingAddressCountry(),
+		State:   c.GetCustomerBillingAddressState(),
+		City:    c.GetCustomerBillingAddressCity(),
+		Postal:  c.GetCustomerBillingAddressPostalCode(),
+		Line1:   c.GetCustomerBillingAddressLine_1(),
+		Line2:   c.GetCustomerBillingAddressLine_2(),
+		TaxID:   c.GetCustomerTaxId(),
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	errorv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/error/v1"
+	"github.com/safedep/cli/internal/account"
 	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/cli/internal/config"
 	"github.com/stretchr/testify/assert"
@@ -224,7 +225,7 @@ func TestRunCreate_PassesAddOnsToCheckout(t *testing.T) {
 func TestRunCreate_RejectsBadAddOnBeforeCustomer(t *testing.T) {
 	t.Parallel()
 	svc := &fakeSvc{
-		getCustFn: func(context.Context) (*Customer, bool, error) {
+		getCustFn: func(context.Context) (*account.Customer, bool, error) {
 			t.Fatal("a bad add-on token must be rejected before any customer call")
 			return nil, false, nil
 		},

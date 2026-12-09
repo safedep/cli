@@ -7,6 +7,7 @@ import (
 	"time"
 
 	errorv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/error/v1"
+	"github.com/safedep/cli/internal/account"
 	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/cli/internal/config"
 	"github.com/spf13/cobra"
@@ -20,8 +21,8 @@ import (
 // they exercise.
 type fakeSvc struct {
 	statusFn     func(context.Context) (*AccountStatus, error)
-	getCustFn    func(context.Context) (*Customer, bool, error)
-	createCustFn func(context.Context, CustomerInput) (*Customer, []ProviderError, error)
+	getCustFn    func(context.Context) (*account.Customer, bool, error)
+	createCustFn func(context.Context, account.BillingDetails) (*account.Customer, []account.ProviderError, error)
 	activateFn   func(context.Context) error
 	checkoutFn   func(context.Context, CheckoutInput) (*CheckoutResult, error)
 	attachFn     func(context.Context, string, string) ([]string, error)
@@ -39,10 +40,10 @@ func (f *fakeSvc) DetachAddOn(ctx context.Context, addOn string) ([]string, erro
 }
 
 func (f *fakeSvc) Status(ctx context.Context) (*AccountStatus, error) { return f.statusFn(ctx) }
-func (f *fakeSvc) GetCustomer(ctx context.Context) (*Customer, bool, error) {
+func (f *fakeSvc) GetCustomer(ctx context.Context) (*account.Customer, bool, error) {
 	return f.getCustFn(ctx)
 }
-func (f *fakeSvc) CreateCustomer(ctx context.Context, in CustomerInput) (*Customer, []ProviderError, error) {
+func (f *fakeSvc) CreateCustomer(ctx context.Context, in account.BillingDetails) (*account.Customer, []account.ProviderError, error) {
 	return f.createCustFn(ctx, in)
 }
 func (f *fakeSvc) ActivateTrial(ctx context.Context) error { return f.activateFn(ctx) }
@@ -50,8 +51,8 @@ func (f *fakeSvc) Checkout(ctx context.Context, in CheckoutInput) (*CheckoutResu
 	return f.checkoutFn(ctx, in)
 }
 
-func customerExists(*fakeSvc) func(context.Context) (*Customer, bool, error) {
-	return func(context.Context) (*Customer, bool, error) { return &Customer{Name: "Acme"}, true, nil }
+func customerExists(*fakeSvc) func(context.Context) (*account.Customer, bool, error) {
+	return func(context.Context) (*account.Customer, bool, error) { return &account.Customer{Name: "Acme"}, true, nil }
 }
 
 func TestRegister_buildsSubscriptionTree(t *testing.T) {
@@ -130,7 +131,7 @@ func TestEnsureCustomer_ExistsIsNoop(t *testing.T) {
 func TestEnsureCustomer_MissingFlagsErrors(t *testing.T) {
 	t.Parallel()
 	// Non-TTY test env -> not interactive -> missing required flags error.
-	svc := &fakeSvc{getCustFn: func(context.Context) (*Customer, bool, error) { return nil, false, nil }}
+	svc := &fakeSvc{getCustFn: func(context.Context) (*account.Customer, bool, error) { return nil, false, nil }}
 	err := ensureCustomer(context.Background(), svc, customerForm{Name: "Acme"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "missing billing details")
@@ -138,12 +139,12 @@ func TestEnsureCustomer_MissingFlagsErrors(t *testing.T) {
 
 func TestEnsureCustomer_CreatesFromFlags(t *testing.T) {
 	t.Parallel()
-	var got CustomerInput
+	var got account.BillingDetails
 	svc := &fakeSvc{
-		getCustFn: func(context.Context) (*Customer, bool, error) { return nil, false, nil },
-		createCustFn: func(_ context.Context, in CustomerInput) (*Customer, []ProviderError, error) {
+		getCustFn: func(context.Context) (*account.Customer, bool, error) { return nil, false, nil },
+		createCustFn: func(_ context.Context, in account.BillingDetails) (*account.Customer, []account.ProviderError, error) {
 			got = in
-			return &Customer{Name: in.Name}, nil, nil
+			return &account.Customer{Name: in.Name}, nil, nil
 		},
 	}
 	form := customerForm{Name: "Acme", Phone: "+1", Country: "US", State: "CA", City: "SF", Postal: "94105", Line1: "500 Howard"}

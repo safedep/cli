@@ -42,21 +42,13 @@ func addCustomerFlags(cmd *cobra.Command, f *customerForm) {
 	fl.StringVar(&f.TaxID, "tax-id", "", "tax ID (optional)")
 }
 
-// resolveCustomerInput turns the form into a CustomerInput, prompting for
-// any missing required field when interactive, or erroring with the missing
-// flags otherwise.
-func resolveCustomerInput(f customerForm) (CustomerInput, error) {
-	d := account.BillingDetails(f)
+// billingPrompt asks for the missing billing fields on a terminal. Without
+// a terminal the flags must hold every required field.
+func billingPrompt() func(account.BillingDetails) (account.BillingDetails, error) {
 	if clitui.IsInteractive() {
-		var err error
-		if d, err = account.PromptBillingDetails(d); err != nil {
-			return CustomerInput{}, err
-		}
+		return account.PromptBillingDetails
 	}
-	if missing := account.MissingBillingFlags(d); len(missing) > 0 {
-		return CustomerInput{}, fmt.Errorf("missing billing details: %s (or run interactively in a terminal)", strings.Join(missing, ", "))
-	}
-	return CustomerInput(d), nil
+	return nil
 }
 
 // ensureCustomer guarantees a billing customer exists, creating one from the
@@ -72,16 +64,8 @@ func ensureCustomer(ctx context.Context, svc customerSvc, f customerForm) error 
 	if clitui.IsInteractive() {
 		tui.Info("No billing profile yet - let's set one up (required to continue).")
 	}
-	in, err := resolveCustomerInput(f)
-	if err != nil {
+	if _, err := account.CreateBillingProfile(ctx, svc, account.BillingDetails(f), billingPrompt()); err != nil {
 		return err
-	}
-	_, perr, err := svc.CreateCustomer(ctx, in)
-	if err != nil {
-		return err
-	}
-	if len(perr) > 0 {
-		return fmt.Errorf("billing provider rejected the customer: %s", perr[0].Message)
 	}
 	tui.Success("Billing profile created.")
 	return nil
@@ -121,16 +105,9 @@ func createCustomerCmd(a *app.App) *cobra.Command {
 			} else if exists {
 				return errors.New("a billing customer already exists for this account")
 			}
-			in, err := resolveCustomerInput(form)
+			cust, err := account.CreateBillingProfile(cmd.Context(), svc, account.BillingDetails(form), billingPrompt())
 			if err != nil {
 				return err
-			}
-			cust, perr, err := svc.CreateCustomer(cmd.Context(), in)
-			if err != nil {
-				return err
-			}
-			if len(perr) > 0 {
-				return fmt.Errorf("billing provider rejected the customer: %s", perr[0].Message)
 			}
 			return a.Output.Print(&customerResult{cust: cust})
 		},
@@ -162,7 +139,7 @@ func showCustomerCmd(a *app.App) *cobra.Command {
 	}
 }
 
-type customerResult struct{ cust *Customer }
+type customerResult struct{ cust *account.Customer }
 
 func (r *customerResult) RenderJSON() ([]byte, error) {
 	return json.MarshalIndent(map[string]any{

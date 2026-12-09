@@ -74,10 +74,13 @@ func trialUsedIssue(tenant string, features []msgv1.Feature) *Issue {
 // checkBillingProfile reports whether the trial needs a new billing profile.
 // Without a prompt, the billing flags must hold every required field before
 // the plan shows, so that a missing flag changes nothing.
-func checkBillingProfile(ctx context.Context, in Input, acct *cloudAccount, tenant string) (bool, error) {
-	exists, err := acct.hasBillingProfile(ctx)
-	if err != nil || exists {
-		return false, err
+func checkBillingProfile(ctx context.Context, in Input, acct *Cloud, tenant string) (bool, error) {
+	_, exists, err := acct.GetCustomer(ctx)
+	if err != nil {
+		return false, fmt.Errorf("account: billing profile: %w", err)
+	}
+	if exists {
+		return false, nil
 	}
 	if prompting(in) {
 		return true, nil
@@ -96,7 +99,7 @@ func checkBillingProfile(ctx context.Context, in Input, acct *cloudAccount, tena
 // waits for the entitlements. It returns the account state to use for the
 // plan scope, and CloudActivating when the entitlements did not come in time.
 // A trial that SafeDep Cloud refuses for a known reason becomes an issue.
-func startTrial(ctx context.Context, in Input, deps Deps, acct *cloudAccount, st *accountState,
+func startTrial(ctx context.Context, in Input, deps Deps, acct *Cloud, st *accountState,
 	needProfile bool, res *Result,
 ) (*accountState, string, error) {
 	if needProfile {
@@ -105,7 +108,7 @@ func startTrial(ctx context.Context, in Input, deps Deps, acct *cloudAccount, st
 		}
 	}
 
-	if err := acct.activateTrial(ctx); err != nil {
+	if err := acct.ActivateTrial(ctx); err != nil {
 		switch status.Code(err) {
 		case codes.AlreadyExists:
 			res.Issues = append(res.Issues, *trialUsedIssue(res.Tenant, st.features))
@@ -118,7 +121,7 @@ func startTrial(ctx context.Context, in Input, deps Deps, acct *cloudAccount, st
 			})
 			return st, "", nil
 		}
-		return nil, "", err
+		return nil, "", fmt.Errorf("account: start the trial: %w", err)
 	}
 	res.TrialStarted = true
 
@@ -131,20 +134,14 @@ func startTrial(ctx context.Context, in Input, deps Deps, acct *cloudAccount, st
 	return st, CloudActivating, nil
 }
 
-func createBillingProfile(ctx context.Context, in Input, deps Deps, acct *cloudAccount) error {
-	details := in.Billing
+func createBillingProfile(ctx context.Context, in Input, deps Deps, acct *Cloud) error {
+	var prompt func(BillingDetails) (BillingDetails, error)
 	if prompting(in) {
 		drytui.Info("The trial needs a billing profile of the tenant.")
-		var err error
-		if details, err = deps.Prompts.Billing(details); err != nil {
-			return err
-		}
+		prompt = deps.Prompts.Billing
 	}
-	if missing := MissingBillingFlags(details); len(missing) > 0 {
-		return fmt.Errorf("account: missing billing details: %s", strings.Join(missing, ", "))
-	}
-	if err := acct.createBillingProfile(ctx, details); err != nil {
-		return err
+	if _, err := CreateBillingProfile(ctx, acct, in.Billing, prompt); err != nil {
+		return fmt.Errorf("account: create the billing profile: %w", err)
 	}
 	drytui.Success("Billing profile created.")
 	return nil
@@ -154,7 +151,7 @@ func createBillingProfile(ctx context.Context, in Input, deps Deps, acct *cloudA
 // provider sends the entitlements through a webhook after the trial starts.
 // A failed read is not an error: the trial started, and the tools get the
 // policy at their next fetch.
-func waitForTrial(ctx context.Context, acct *cloudAccount, wait, every time.Duration) (*accountState, bool) {
+func waitForTrial(ctx context.Context, acct *Cloud, wait, every time.Duration) (*accountState, bool) {
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	for {

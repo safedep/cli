@@ -11,6 +11,7 @@ import (
 	msgv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/controltower/v1"
 	errorv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/error/v1"
 	ctv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/services/controltower/v1"
+	"github.com/safedep/cli/internal/account"
 	"github.com/safedep/cli/internal/tui"
 	"github.com/safedep/dry/usefulerror"
 	"google.golang.org/grpc"
@@ -39,11 +40,11 @@ type TrialActivator interface {
 type CustomerGetter interface {
 	// GetCustomer returns the billing customer and whether one exists. A
 	// missing customer is (nil, false, nil), not an error.
-	GetCustomer(ctx context.Context) (*Customer, bool, error)
+	GetCustomer(ctx context.Context) (*account.Customer, bool, error)
 }
 
 type CustomerCreator interface {
-	CreateCustomer(ctx context.Context, in CustomerInput) (*Customer, []ProviderError, error)
+	CreateCustomer(ctx context.Context, in account.BillingDetails) (*account.Customer, []account.ProviderError, error)
 }
 
 type Subscriber interface {
@@ -86,12 +87,14 @@ type CatalogGetter interface {
 type Service struct {
 	sub     ctv1grpc.SubscriptionServiceClient
 	billing ctv1grpc.BillingServiceClient
+	cloud   *account.Cloud
 }
 
 func NewService(conn *grpc.ClientConn) *Service {
 	return &Service{
 		sub:     ctv1grpc.NewSubscriptionServiceClient(conn),
 		billing: ctv1grpc.NewBillingServiceClient(conn),
+		cloud:   account.NewCloud(conn),
 	}
 }
 
@@ -224,38 +227,6 @@ type CheckoutResult struct {
 	ErrorMessage string
 }
 
-type Customer struct {
-	ID      string
-	Name    string
-	Email   string
-	Phone   string
-	Country string
-	State   string
-	City    string
-	Postal  string
-	Line1   string
-	Line2   string
-	TaxID   string
-}
-
-type CustomerInput struct {
-	Name    string
-	Phone   string
-	Country string
-	State   string
-	City    string
-	Postal  string
-	Line1   string
-	Line2   string
-	TaxID   string
-}
-
-type ProviderError struct {
-	Type    string
-	Param   string
-	Message string
-}
-
 func (s *Service) Status(ctx context.Context) (*AccountStatus, error) {
 	res, err := s.sub.GetSubscriptionAccountStatus(ctx, &ctv1.GetSubscriptionAccountStatusRequest{})
 	if err != nil {
@@ -312,48 +283,26 @@ func endpointUsageFromProto(u *msgv1.SdlcEndpointUsage) *EndpointUsage {
 }
 
 func (s *Service) ActivateTrial(ctx context.Context) error {
-	_, err := s.sub.ActivateTrialSubscription(ctx, &ctv1.ActivateTrialSubscriptionRequest{})
-	if err != nil {
+	if err := s.cloud.ActivateTrial(ctx); err != nil {
 		return fmt.Errorf("subscription: activate trial: %w", err)
 	}
 	return nil
 }
 
-func (s *Service) GetCustomer(ctx context.Context) (*Customer, bool, error) {
-	res, err := s.billing.GetBillingCustomer(ctx, &ctv1.GetBillingCustomerRequest{})
+func (s *Service) GetCustomer(ctx context.Context) (*account.Customer, bool, error) {
+	cust, exists, err := s.cloud.GetCustomer(ctx)
 	if err != nil {
-		if st, ok := status.FromError(err); ok && st.Code() == codes.NotFound {
-			return nil, false, nil
-		}
 		return nil, false, fmt.Errorf("subscription: get customer: %w", err)
 	}
-	return customerFromProto(res.GetBillingCustomer()), true, nil
+	return cust, exists, nil
 }
 
-func (s *Service) CreateCustomer(ctx context.Context, in CustomerInput) (*Customer, []ProviderError, error) {
-	req := &ctv1.CreateBillingCustomerRequest{}
-	req.SetCustomerName(in.Name)
-	req.SetCustomerPhone(in.Phone)
-	req.SetCustomerBillingAddressCountry(in.Country)
-	req.SetCustomerBillingAddressState(in.State)
-	req.SetCustomerBillingAddressCity(in.City)
-	req.SetCustomerBillingAddressPostalCode(in.Postal)
-	req.SetCustomerBillingAddressLine_1(in.Line1)
-	if in.Line2 != "" {
-		req.SetCustomerBillingAddressLine_2(in.Line2)
-	}
-	if in.TaxID != "" {
-		req.SetCustomerTaxId(in.TaxID)
-	}
-	res, err := s.billing.CreateBillingCustomer(ctx, req)
+func (s *Service) CreateCustomer(ctx context.Context, in account.BillingDetails) (*account.Customer, []account.ProviderError, error) {
+	cust, perr, err := s.cloud.CreateCustomer(ctx, in)
 	if err != nil {
 		return nil, nil, fmt.Errorf("subscription: create customer: %w", err)
 	}
-	var perr []ProviderError
-	for _, e := range res.GetErrors() {
-		perr = append(perr, ProviderError{Type: e.GetType(), Param: e.GetParam(), Message: e.GetMessage()})
-	}
-	return customerFromProto(res.GetBillingCustomer()), perr, nil
+	return cust, perr, nil
 }
 
 func (s *Service) Checkout(ctx context.Context, in CheckoutInput) (*CheckoutResult, error) {
@@ -534,22 +483,6 @@ func mapOnDemandEnableError(err error) error {
 		return errors.New("no payment method on file: add one via `safedep subscription portal open`, then retry")
 	default:
 		return fmt.Errorf("subscription: enable on-demand: %w", err)
-	}
-}
-
-func customerFromProto(c *msgv1.BillingCustomer) *Customer {
-	return &Customer{
-		ID:      c.GetId(),
-		Name:    c.GetCustomerName(),
-		Email:   c.GetCustomerEmail(),
-		Phone:   c.GetCustomerPhone(),
-		Country: c.GetCustomerBillingAddressCountry(),
-		State:   c.GetCustomerBillingAddressState(),
-		City:    c.GetCustomerBillingAddressCity(),
-		Postal:  c.GetCustomerBillingAddressPostalCode(),
-		Line1:   c.GetCustomerBillingAddressLine_1(),
-		Line2:   c.GetCustomerBillingAddressLine_2(),
-		TaxID:   c.GetCustomerTaxId(),
 	}
 }
 

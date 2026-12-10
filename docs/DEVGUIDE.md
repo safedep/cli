@@ -13,6 +13,9 @@ internal/
   config/                     config load + override precedence
   tui/                        Renderable contract, Printer dispatcher, CLI theme
   version/                    build metadata
+  orchestrator/               Runner: subprocesses of tools and of the OS
+  schedule/                   per-user daily job: launchd, systemd timer or crontab, Task Scheduler
+  toolsetup/                  adapter of each tool: setup steps, undo, status
   cmd/                        verb allow-list lives at cmd/verbs.go
     <domain>/                 one package per top-level noun
       cmd.go                  Register(root, app) + parent cobra command
@@ -27,7 +30,6 @@ docs/
 Deferred subsystems (introduced when first command needs them):
 
 - `internal/auth/` — currently App methods are the auth surface; a dedicated package will land when the credential surface grows beyond accessors.
-- `internal/orchestrator/` — subprocess adapter for upstream tools; deferred until the first integration.
 - `internal/testutil/` — fakes and golden helpers; added with the first reusable test fixture.
 - `pkg/` — CLI public API; stays empty until an external consumer exists.
 
@@ -157,7 +159,8 @@ closed in `App.Close`).
 ## External tool orchestration
 
 - Upstream SafeDep tools (vet, pmg, gryph) are invoked as subprocesses, not linked.
-- The orchestrator interface lives at `internal/orchestrator/` and is added when the first command needs it.
+- The `Runner` interface of `internal/orchestrator/` runs each subprocess: a program and an explicit argument list, never a shell string. Tests fake it at that port.
+- `internal/toolsetup/` holds the setup, undo and status commands of each tool. A new tool adds one adapter entry there.
 - Commands depend on the orchestrator interface, not on upstream binaries directly.
 - Translate upstream output types into CLI-side structs at the boundary so upstream changes do not leak into command I/O.
 

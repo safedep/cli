@@ -1,0 +1,215 @@
+package schedule
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/safedep/dry/log"
+
+	"github.com/safedep/cli/internal/orchestrator"
+)
+
+const systemctl = "systemctl"
+
+type systemd struct {
+	dir  string
+	run  orchestrator.Runner
+	cron *cron
+}
+
+func (s *systemd) absolute(p string) bool {
+	return path.IsAbs(p)
+}
+
+func (s *systemd) paths(id string) (timer, service, timerPath, servicePath, wantsPath string) {
+	timer, service = unitName(id)+".timer", unitName(id)+".service"
+	return timer, service, filepath.Join(s.dir, timer), filepath.Join(s.dir, service),
+		filepath.Join(s.dir, "timers.target.wants", timer)
+}
+
+func (s *systemd) install(ctx context.Context, job Job) (State, error) {
+	if !s.managerRuns(ctx) {
+		return s.cron.install(ctx, job)
+	}
+	timer, _, timerPath, servicePath, _ := s.paths(job.ID)
+	wroteService, err := writeJobFile(servicePath, []byte(renderService(job)))
+	if err != nil {
+		return State{}, err
+	}
+	wroteTimer, err := writeJobFile(timerPath, []byte(renderTimer(job)))
+	if err != nil {
+		return State{}, err
+	}
+	st := State{Scheduler: "systemd", Installed: true, Changed: wroteService || wroteTimer, Paths: []string{servicePath, timerPath}}
+	// A job lives in one scheduler. A crontab line from a time with no
+	// systemd manager goes, so the job does not run twice a day.
+	if s.removeCronJob(ctx, job.ID) {
+		st.Changed = true
+	}
+	if !st.Changed && s.enabled(ctx, timer) {
+		st.Enabled = true
+		return st, nil
+	}
+	st.Next = systemctl + " --user daemon-reload && " + systemctl + " --user enable --now " + timer
+	if err := s.systemctl(ctx, "daemon-reload"); err != nil {
+		log.Warnf("schedule: %v", err)
+		return st, nil
+	}
+	if err := s.systemctl(ctx, "enable", "--now", timer); err != nil {
+		log.Warnf("schedule: %v", err)
+		return st, nil
+	}
+	st.Changed, st.Enabled, st.Next = true, true, ""
+	return st, nil
+}
+
+func (s *systemd) check(ctx context.Context, job Job) (State, error) {
+	if !s.managerRuns(ctx) {
+		return s.cron.check(ctx, job)
+	}
+	timer, _, timerPath, servicePath, _ := s.paths(job.ID)
+	st := State{Scheduler: "systemd", Installed: true}
+	for path, data := range map[string]string{servicePath: renderService(job), timerPath: renderTimer(job)} {
+		found, matches, err := jobFileMatches(path, []byte(data))
+		if err != nil {
+			return State{}, err
+		}
+		if found {
+			st.Paths = append(st.Paths, path)
+		}
+		st.Installed = st.Installed && matches
+	}
+	slices.Sort(st.Paths)
+	st.Enabled = s.enabled(ctx, timer)
+	return st, nil
+}
+
+func (s *systemd) remove(ctx context.Context, id string) (State, error) {
+	timer, _, timerPath, servicePath, wantsPath := s.paths(id)
+	st := State{Scheduler: "systemd"}
+	manager := s.managerRuns(ctx)
+	if manager && exists(timerPath) {
+		if err := s.systemctl(ctx, "disable", "--now", timer); err != nil {
+			log.Warnf("schedule: %v", err)
+			st.Next = systemctl + " --user stop " + timer
+		}
+	}
+	// disable removes the link of an enabled timer. It stays when the user
+	// had no systemd manager at the time of the remove.
+	for _, path := range []string{wantsPath, timerPath, servicePath} {
+		removed, err := removeJobFile(path)
+		if err != nil {
+			return st, err
+		}
+		if removed {
+			st.Changed = true
+			st.Paths = append(st.Paths, path)
+		}
+	}
+	if manager && st.Changed {
+		if err := s.systemctl(ctx, "daemon-reload"); err != nil {
+			log.Warnf("schedule: %v", err)
+		}
+	}
+	if s.removeCronJob(ctx, id) {
+		st.Changed = true
+	}
+	return st, nil
+}
+
+// A crontab that the CLI cannot read, such as under cron.deny, must not
+// stop the systemd job. The crontab then keeps its lines.
+func (s *systemd) removeCronJob(ctx context.Context, id string) bool {
+	st, err := s.cron.remove(ctx, id)
+	if err != nil {
+		log.Warnf("schedule: remove the crontab line of %s: %v", unitName(id), err)
+	}
+	return st.Changed
+}
+
+var managerStates = []string{"running", "degraded", "starting", "initializing", "maintenance", "stopping"}
+
+// managerRuns reports whether the user has a systemd manager. WSL with
+// systemd off and a container have none. is-system-running exits with a
+// code other than 0 for a degraded manager too, so the output decides.
+func (s *systemd) managerRuns(ctx context.Context) bool {
+	res, err := s.run.Run(ctx, orchestrator.Command{Path: systemctl, Args: []string{"--user", "is-system-running"}})
+	if err != nil && !isExitError(err) {
+		if !errors.Is(err, exec.ErrNotFound) {
+			log.Warnf("schedule: %v", err)
+		}
+		return false
+	}
+	return slices.Contains(managerStates, strings.TrimSpace(string(res.Stdout)))
+}
+
+func (s *systemd) enabled(ctx context.Context, timer string) bool {
+	res, err := s.run.Run(ctx, orchestrator.Command{Path: systemctl, Args: []string{"--user", "is-enabled", timer}})
+	return err == nil && strings.TrimSpace(string(res.Stdout)) == "enabled"
+}
+
+func (s *systemd) systemctl(ctx context.Context, args ...string) error {
+	_, err := s.run.Run(ctx, orchestrator.Command{Path: systemctl, Args: append([]string{"--user"}, args...)})
+	return err
+}
+
+func renderService(job Job) string {
+	return `[Unit]
+Description=` + unitText(job.Description) + `
+
+[Service]
+Type=oneshot
+ExecStart=` + execStart(job.Command) + `
+Nice=10
+`
+}
+
+// The timer runs the job once a day, at a random time in the first hour of
+// the day. Persistent runs a missed run when the user manager starts, at
+// the next login.
+func renderTimer(job Job) string {
+	return `[Unit]
+Description=` + unitText(job.Description) + `
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+`
+}
+
+// systemd expands "%" specifiers in each value, and "$" variables in the
+// arguments of ExecStart. Both are doubled so that a value keeps them as text.
+func unitText(s string) string {
+	return strings.ReplaceAll(s, "%", "%%")
+}
+
+func execStart(command []string) string {
+	words := make([]string, 0, len(command))
+	for i, arg := range command {
+		arg = unitText(arg)
+		// systemd expands "$$" in an argument and not in the program path.
+		if i > 0 {
+			arg = strings.ReplaceAll(arg, "$", "$$")
+		}
+		if arg == "" || strings.ContainsAny(arg, " \t\"'\\;") {
+			arg = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(arg) + `"`
+		}
+		words = append(words, arg)
+	}
+	return strings.Join(words, " ")
+}
+
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}

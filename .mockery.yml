@@ -46,3 +46,11 @@ packages:
       filename: "CustomerSvc_mock.go"
     interfaces:
       customerSvc:
+  github.com/safedep/cli/internal/toolsetup:
+    config:
+      dir: "internal/toolsetup/mocks"
+      pkgname: "mocks"
+      structname: "{{.InterfaceName}}Mock"
+      filename: "{{.InterfaceName}}_mock.go"
+    interfaces:
+      JobScheduler:

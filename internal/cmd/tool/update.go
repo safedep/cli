@@ -16,6 +16,7 @@ import (
 	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/cli/internal/cloudpolicy"
 	"github.com/safedep/cli/internal/toolcache"
+	"github.com/safedep/cli/internal/toolinstall"
 	"github.com/safedep/cli/internal/toolowner"
 	"github.com/safedep/cli/internal/toolrelease"
 	clitui "github.com/safedep/cli/internal/tui"
@@ -81,31 +82,17 @@ type toolPlan struct {
 	missing bool
 }
 
-func planChange(owner, from, to string) string {
-	switch {
-	case to == "":
-		return changeNotInSuite
-	case owner == "":
-		return changeInstall
-	case owner != string(toolowner.OwnerSafedep):
-		return changeOtherOwner
-	case toolrelease.Older(from, to):
-		return changeUpdate
-	case toolrelease.Older(to, from):
-		return changeDowngrade
-	}
-	return changeNone
-}
+var planChange = toolinstall.PlanChange
 
 func (i *installer) update(ctx context.Context, check bool) (*planResult, error) {
-	if err := i.userScope(); err != nil {
+	if err := i.UserScope(); err != nil {
 		return nil, err
 	}
 	plans, owned, base, err := i.owned()
 	if err != nil {
 		return nil, err
 	}
-	client, m, err := i.prepare(ctx, owned...)
+	client, m, err := i.Prepare(ctx, owned...)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +139,7 @@ func (i *installer) apply(ctx context.Context, client *toolrelease.Client, m sch
 			return nil
 		}
 		// The version stays, so the receipt moves to the new suite alone.
-		err := i.store.RecordSuite(p.Name, p.From, m.Suite)
+		err := i.Store.RecordSuite(p.Name, p.From, m.Suite)
 		if errors.Is(err, toolcache.ErrReceiptChanged) {
 			p.Action, p.Note = changeSkipped, noteChanged
 			return nil
@@ -161,7 +148,7 @@ func (i *installer) apply(ctx context.Context, client *toolrelease.Client, m sch
 	default:
 		return nil
 	}
-	placed, kept, err := i.place(ctx, client, m, p.Name, version, keepUnless(p.Action, p.From))
+	placed, kept, err := i.Place(ctx, client, m, p.Name, version, "", keepUnless(p.Action, p.From))
 	if err != nil {
 		return err
 	}
@@ -183,7 +170,7 @@ const noteChanged = "Another safedep run changed the tool after the plan."
 // keepUnless accepts a release only while the receipt still names from. An
 // update accepts only a higher version, because the fallback of a version
 // with no archive for this platform can give a lower one.
-func keepUnless(action, from string) accept {
+func keepUnless(action, from string) toolinstall.Accept {
 	return func(r *toolcache.Receipt, rel toolcache.Release) string {
 		switch {
 		case r == nil || r.Version != from:
@@ -199,13 +186,13 @@ func keepUnless(action, from string) accept {
 // installed version, the tools that safedep owns, and the base suite. It
 // reads local files only.
 func (i *installer) owned() ([]toolPlan, []string, string, error) {
-	finder := i.owners()
+	finder := i.Owners()
 	var plans []toolPlan
 	var owned []string
 	base := ""
 	for _, name := range toolrelease.Tools() {
 		p := toolPlan{Name: name}
-		r, err := i.store.Receipt(name)
+		r, err := i.Store.Receipt(name)
 		if err != nil && !errors.Is(err, toolcache.ErrNoReceipt) {
 			return nil, nil, "", err
 		}

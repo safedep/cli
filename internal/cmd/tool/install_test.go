@@ -23,6 +23,7 @@ import (
 	"github.com/safedep/cli/internal/orchestrator"
 	"github.com/safedep/cli/internal/testutil/pkghost"
 	"github.com/safedep/cli/internal/toolcache"
+	"github.com/safedep/cli/internal/toolinstall"
 	"github.com/safedep/cli/internal/toolowner"
 	"github.com/safedep/cli/internal/toolrelease"
 	"github.com/safedep/cli/internal/toolsetup"
@@ -41,16 +42,16 @@ func testInstaller(t *testing.T, h *pkghost.Host, shell string) *installer {
 	client := toolrelease.NewClient(h.URL(), toolrelease.NewHTTPFetcher(h.Client()), h.Verifier(),
 		toolrelease.Dirs{Cache: t.TempDir(), State: filepath.Dir(layout.Tools)})
 	store := toolcache.New(layout)
-	return &installer{
-		userScope: func() error { return nil },
-		newClient: func(context.Context) (*toolrelease.Client, error) { return client, nil },
-		store:     store,
-		layout:    layout,
-		env:       toolowner.Env{GOOS: "linux", Home: home},
-		setup:     toolsetup.New(store, layout, &fakeRunner{}, nil),
-		platform:  "linux/amd64",
-		tempDir:   t.TempDir(),
-	}
+	return &installer{&toolinstall.Installer{
+		UserScope: func() error { return nil },
+		NewClient: func(context.Context) (*toolrelease.Client, error) { return client, nil },
+		Store:     store,
+		Layout:    layout,
+		Env:       toolowner.Env{GOOS: "linux", Home: home},
+		Setup:     toolsetup.New(store, layout, &fakeRunner{}, nil),
+		Platform:  "linux/amd64",
+		TempDir:   t.TempDir(),
+	}}
 }
 
 // fakeRunner stands for the setup commands of the tools. It fails each
@@ -92,23 +93,23 @@ func TestInstallPutsTheVerifiedReleaseOnPath(t *testing.T) {
 	res, err := inst.install(context.Background(), installInput{Tool: "pmg"})
 
 	require.NoError(t, err)
-	link := filepath.Join(inst.layout.Links, "pmg")
-	zshrc := filepath.Join(inst.layout.Home, ".zshrc")
+	link := filepath.Join(inst.Layout.Links, "pmg")
+	zshrc := filepath.Join(inst.Layout.Home, ".zshrc")
 	assert.Equal(t, &installResult{Tool: "pmg", Version: "0.38.0", Link: link, Changed: true, PathChanged: []string{zshrc}}, res)
 	target, err := os.Readlink(link)
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(inst.layout.Tools, "pmg", "0.38.0", "pmg"), target)
+	assert.Equal(t, filepath.Join(inst.Layout.Tools, "pmg", "0.38.0", "pmg"), target)
 	got, err := os.ReadFile(link)
 	require.NoError(t, err)
 	assert.Equal(t, "#!/bin/sh\necho pmg 0.38.0\n", string(got))
 	rc, err := os.ReadFile(zshrc)
 	require.NoError(t, err)
 	assert.Contains(t, string(rc), `export PATH="$HOME/.local/bin:$PATH"`)
-	receipt, err := inst.store.Receipt("pmg")
+	receipt, err := inst.Store.Receipt("pmg")
 	require.NoError(t, err)
 	assert.Equal(t, "0.38.0", receipt.Version)
 	assert.Equal(t, "26.12.1", receipt.Suite, "the receipt records the suite that names the version")
-	assertEmptyDir(t, inst.tempDir)
+	assertEmptyDir(t, inst.TempDir)
 
 	res, err = inst.install(context.Background(), installInput{Tool: "pmg", Version: "0.38.0"})
 
@@ -126,15 +127,15 @@ func TestInstallRefusesACopyOfAnotherOwner(t *testing.T) {
 			name: "a pmg on PATH",
 			place: func(t *testing.T, inst *installer) string {
 				dir := t.TempDir()
-				inst.env.PATH = dir
+				inst.Env.PATH = dir
 				return dir
 			},
 		},
 		{
 			name: "a pmg in the link folder that PATH does not name",
 			place: func(t *testing.T, inst *installer) string {
-				require.NoError(t, os.MkdirAll(inst.layout.Links, 0o700))
-				return inst.layout.Links
+				require.NoError(t, os.MkdirAll(inst.Layout.Links, 0o700))
+				return inst.Layout.Links
 			},
 		},
 	}
@@ -155,9 +156,9 @@ func TestInstallRefusesACopyOfAnotherOwner(t *testing.T) {
 			require.Len(t, refusal.Copies, 1)
 			assert.Equal(t, foreign, refusal.Copies[0].Path)
 			assert.Empty(t, h.Requests(), "a refusal fetches nothing")
-			_, err = inst.store.Receipt("pmg")
+			_, err = inst.Store.Receipt("pmg")
 			assert.ErrorIs(t, err, toolcache.ErrNoReceipt)
-			assert.NoFileExists(t, filepath.Join(inst.layout.Home, ".zshrc"))
+			assert.NoFileExists(t, filepath.Join(inst.Layout.Home, ".zshrc"))
 		})
 	}
 }
@@ -167,7 +168,7 @@ func TestInstallRefusesOnAManagedEndpoint(t *testing.T) {
 	h := pkghost.New(t)
 	publishPMG(h)
 	inst := testInstaller(t, h, "zsh")
-	inst.userScope = func() error {
+	inst.UserScope = func() error {
 		return &cloudmode.ManagedEndpointError{Source: "/etc/safedep/cloud.yml"}
 	}
 
@@ -178,10 +179,10 @@ func TestInstallRefusesOnAManagedEndpoint(t *testing.T) {
 	assert.Equal(t, cloudmode.CodeManagedEndpoint, managed.Code())
 	assert.Equal(t, toolowner.ExitCodeRefused, managed.ExitCode())
 	assert.Empty(t, h.Requests(), "a refusal fetches nothing")
-	assert.NoDirExists(t, inst.layout.Tools)
-	assert.NoDirExists(t, inst.layout.Links)
-	assert.NoFileExists(t, filepath.Join(inst.layout.Home, ".zshrc"))
-	assertEmptyDir(t, inst.tempDir)
+	assert.NoDirExists(t, inst.Layout.Tools)
+	assert.NoDirExists(t, inst.Layout.Links)
+	assert.NoFileExists(t, filepath.Join(inst.Layout.Home, ".zshrc"))
+	assertEmptyDir(t, inst.TempDir)
 }
 
 func TestInstallWritesNothingWhenTheReleaseFailsVerification(t *testing.T) {
@@ -194,10 +195,10 @@ func TestInstallWritesNothingWhenTheReleaseFailsVerification(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "pmg_linux_amd64.tar.gz: digest")
-	assert.NoDirExists(t, inst.layout.Tools)
-	assert.NoDirExists(t, inst.layout.Links)
-	assert.NoFileExists(t, filepath.Join(inst.layout.Home, ".zshrc"))
-	assertEmptyDir(t, inst.tempDir)
+	assert.NoDirExists(t, inst.Layout.Tools)
+	assert.NoDirExists(t, inst.Layout.Links)
+	assert.NoFileExists(t, filepath.Join(inst.Layout.Home, ".zshrc"))
+	assertEmptyDir(t, inst.TempDir)
 }
 
 type stderrRecorder struct {
@@ -230,7 +231,7 @@ func TestInstallWaitsForAnotherRunAndSaysSo(t *testing.T) {
 	stderr := &stderrRecorder{wrote: make(chan struct{}, 1)}
 	output.SetWriters(io.Discard, stderr)
 	t.Cleanup(func() { output.SetWriters(os.Stdout, os.Stderr) })
-	_, unlock, err := toolcache.New(inst.layout).Lock(t.Context(), nil)
+	_, unlock, err := toolcache.New(inst.Layout).Lock(t.Context(), nil)
 	require.NoError(t, err)
 
 	type result struct {
@@ -253,17 +254,17 @@ func TestInstallWaitsForAnotherRunAndSaysSo(t *testing.T) {
 	}
 
 	assert.Contains(t, stderr.String(), "safedep waits for another safedep run to finish")
-	_, err = inst.store.Receipt("pmg")
+	_, err = inst.Store.Receipt("pmg")
 	require.ErrorIs(t, err, toolcache.ErrNoReceipt, "the install writes no receipt while it waits")
-	assert.NoDirExists(t, inst.layout.Links)
-	zshrc := filepath.Join(inst.layout.Home, ".zshrc")
+	assert.NoDirExists(t, inst.Layout.Links)
+	zshrc := filepath.Join(inst.Layout.Home, ".zshrc")
 	assert.NoFileExists(t, zshrc)
 
 	unlock()
 	select {
 	case r := <-done:
 		require.NoError(t, r.err)
-		link := filepath.Join(inst.layout.Links, "pmg")
+		link := filepath.Join(inst.Layout.Links, "pmg")
 		assert.Equal(t, &installResult{Tool: "pmg", Version: "0.38.0", Link: link, Changed: true, PathChanged: []string{zshrc}}, r.res)
 	case <-time.After(5 * time.Second):
 		require.Fail(t, "the install did not finish after the lock was released")

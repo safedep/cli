@@ -10,6 +10,7 @@ import (
 	"github.com/safedep/cli/internal/cloudmode"
 	"github.com/safedep/cli/internal/orchestrator"
 	"github.com/safedep/cli/internal/schedule"
+	"github.com/safedep/cli/internal/setuprecord"
 	"github.com/safedep/cli/internal/toolcache"
 	"github.com/safedep/cli/internal/toolowner"
 	"github.com/safedep/cli/internal/toolsetup"
@@ -64,7 +65,7 @@ func newUninstaller(a *app.App) (*uninstaller, error) {
 		newSetup: func(store *toolcache.Store) *toolsetup.Service {
 			return toolsetup.New(store, layout, run, jobs)
 		},
-		record:        noRecord{},
+		recordPath:    setuprecord.Path(layout),
 		agents:        agent.NewRegistry(),
 		credentials:   a.CredentialStore,
 		userCloudFile: cloud.UserCloudFilePath,

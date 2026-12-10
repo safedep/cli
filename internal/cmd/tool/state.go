@@ -12,6 +12,7 @@ import (
 	"github.com/safedep/dry/usefulerror"
 
 	"github.com/safedep/cli/internal/toolcache"
+	"github.com/safedep/cli/internal/toolinstall"
 	"github.com/safedep/cli/internal/toolowner"
 	"github.com/safedep/cli/internal/toolrelease"
 	"github.com/safedep/cli/internal/toolupdate"
@@ -134,7 +135,7 @@ func (i *inspector) tool(m *schema.Manifest, name string) (toolState, error) {
 		return toolState{}, err
 	}
 
-	copies, err := toolowner.LinkFolderFinder(i.env, i.layout, i.store).Find(name)
+	copies, err := toolinstall.LinkFolderFinder(i.env, i.layout, i.store).Find(name)
 	if err != nil {
 		return toolState{}, err
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/safedep/cli/internal/cloudmode"
 	"github.com/safedep/cli/internal/orchestrator"
 	"github.com/safedep/cli/internal/schedule"
+	"github.com/safedep/cli/internal/setuprecord"
 	"github.com/safedep/cli/internal/testutil/pkghost"
 	"github.com/safedep/cli/internal/toolcache"
 	"github.com/safedep/cli/internal/toolowner"
@@ -35,20 +36,20 @@ type fixture struct {
 	u      *uninstaller
 	layout toolcache.Layout
 	store  *toolcache.Store
-	run    *fakeRunner
+	run    *eventRunner
 	events *[]string
 	client *toolrelease.Client
 	m      schema.Manifest
 }
 
-type fakeRunner struct {
+type eventRunner struct {
 	events *[]string
 	fail   []string
 }
 
 // Run answers "pmg config get cloud.enabled" with false, so setup turns the
 // cloud connection on and records it.
-func (f *fakeRunner) Run(_ context.Context, c orchestrator.Command) (orchestrator.Result, error) {
+func (f *eventRunner) Run(_ context.Context, c orchestrator.Command) (orchestrator.Result, error) {
 	cmd := strings.Join(append([]string{filepath.Base(c.Path)}, c.Args...), " ")
 	*f.events = append(*f.events, cmd)
 	if slices.Contains(f.fail, cmd) {
@@ -87,7 +88,7 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, err)
 
 	events := &[]string{}
-	run := &fakeRunner{events: events}
+	run := &eventRunner{events: events}
 	jobs := mocks.NewJobSchedulerMock(t)
 	jobs.EXPECT().Install(mock.Anything, mock.Anything).Return(schedule.State{Installed: true, Enabled: true}, nil).Maybe()
 	jobs.EXPECT().Remove(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, id string) (schedule.State, error) {
@@ -102,7 +103,7 @@ func newFixture(t *testing.T) *fixture {
 			layout:        layout,
 			env:           toolowner.Env{GOOS: "linux", Home: home},
 			newSetup:      func(s *toolcache.Store) *toolsetup.Service { return toolsetup.New(s, layout, run, jobs) },
-			record:        noRecord{},
+			recordPath:    setuprecord.Path(layout),
 			userCloudFile: func() (string, error) { return filepath.Join(home, ".config", "safedep", "cloud.yml"), nil },
 		},
 		layout: layout,
@@ -181,7 +182,7 @@ func TestSetupUninstallWithNoConfirmationPrintsThePlanAndChangesNothing(t *testi
 
 	res, err := f.u.run(context.Background(), uninstallInput{})
 
-	assertRefusal(t, err, CodeConfirmationRequired)
+	assertRefusal(t, err, issueConfirmationRequired)
 	require.NotNil(t, res)
 	assert.True(t, res.Plan)
 	assert.Equal(t, []string{
@@ -317,8 +318,9 @@ func TestSetupUninstallRemovesTheMCPEntriesThatTheRecordNames(t *testing.T) {
 	written := &fakeAgent{name: "claude-code"}
 	other := &fakeAgent{name: "cursor"}
 	f.u.agents = []agent.Agent{written, other}
-	rec := &fakeRecord{info: recordInfo{path: "/home/me/.local/state/safedep/setup.json", mcpAgents: []string{"claude-code"}}}
-	f.u.record = rec
+	require.NoError(t, setuprecord.Write(f.u.recordPath, setuprecord.Record{
+		MCPEntries: map[string]string{"claude-code": written.GlobalConfigPath()},
+	}))
 
 	res, err := f.u.run(context.Background(), uninstallInput{Yes: true})
 
@@ -326,19 +328,27 @@ func TestSetupUninstallRemovesTheMCPEntriesThatTheRecordNames(t *testing.T) {
 	assert.Equal(t, []string{"done remove the MCP entries", "done remove the setup record"}, stepNames(res))
 	assert.True(t, written.removed)
 	assert.False(t, other.removed, "setup did not write the entry of this agent")
-	assert.True(t, rec.removed)
+	assert.NoFileExists(t, f.u.recordPath)
 }
 
-type fakeRecord struct {
-	info    recordInfo
-	removed bool
-}
+// A newer CLI can record changes that this CLI does not know how to undo, so
+// a partial uninstall would leave them behind with no record.
+func TestSetupUninstallRefusesASetupRecordOfANewerFormat(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "pmg")
+	written := &fakeAgent{name: "claude-code"}
+	f.u.agents = []agent.Agent{written}
+	require.NoError(t, os.WriteFile(f.u.recordPath, []byte(`{"format": 99, "mcp_entries": {"claude-code": "/home/me/.claude.json"}}`), 0o600))
 
-func (r *fakeRecord) read() (recordInfo, error) { return r.info, nil }
+	res, err := f.u.run(context.Background(), uninstallInput{Yes: true})
 
-func (r *fakeRecord) remove() error {
-	r.removed = true
-	return nil
+	assertRefusal(t, err, issueNewerSetupRecord)
+	assert.Nil(t, res)
+	assert.Empty(t, *f.events)
+	assert.False(t, written.removed)
+	assert.FileExists(t, f.u.recordPath)
+	_, err = f.store.Receipt("pmg")
+	assert.NoError(t, err)
 }
 
 type fakeAgent struct {

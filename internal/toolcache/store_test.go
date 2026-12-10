@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1098,6 +1099,68 @@ func TestLockKeepsOtherRunsOutUntilItsHolderIsDone(t *testing.T) {
 				require.Fail(t, tc.name+" did not run after the lock was released")
 			}
 			assert.NotEqual(t, before, snapshot(t, s.layout.Home), "the change lands after the release")
+		})
+	}
+}
+
+// On Windows the CLI cannot delete the copy that it runs from. An uninstall
+// of the CLI must still free the path and drop the receipt, so the PATH entry
+// can go, and name a copy that stays.
+func TestUninstallMovesTheCopyOfTheRunningCLIAside(t *testing.T) {
+	tests := []struct {
+		name         string
+		deleteAside  bool
+		failRename   bool
+		wantLeftover bool
+	}{
+		{name: "the delete fails while the copy runs", wantLeftover: true},
+		{name: "the delete works", deleteAside: true},
+		{name: "the rename fails", failRename: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := testStore(t, "windows")
+			_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+			require.NoError(t, err)
+			link := filepath.Join(s.layout.Links, "pmg")
+			executable = func() (string, error) { return link, nil }
+			// Windows refuses to delete the file of a running program.
+			removeIn = func(dir, path string) (bool, error) {
+				if path == link || (!tc.deleteAside && strings.HasPrefix(path, oldCopyPrefix(link))) {
+					return false, os.ErrPermission
+				}
+				return safefile.RemoveIn(dir, path)
+			}
+			if tc.failRename {
+				renameAside = func(string, string) error { return os.ErrPermission }
+			}
+			t.Cleanup(func() { executable, removeIn, renameAside = os.Executable, safefile.RemoveIn, os.Rename })
+
+			res, err := s.Uninstall("pmg", nil)
+
+			if tc.failRename {
+				require.ErrorIs(t, err, os.ErrPermission)
+				r, rerr := s.Receipt("pmg")
+				require.NoError(t, rerr)
+				assert.True(t, slices.ContainsFunc(r.Actions, func(a Action) bool { return a.Kind == ActionCopy && a.Path == link }),
+					"the receipt keeps the copy that is still there")
+				assert.FileExists(t, link)
+				return
+			}
+			require.NoError(t, err)
+			assert.NoFileExists(t, link)
+			assert.Contains(t, res.Removed, link)
+			_, err = s.Receipt("pmg")
+			assert.ErrorIs(t, err, ErrNoReceipt)
+			aside, err := filepath.Glob(globEscape(oldCopyPrefix(link)) + "*")
+			require.NoError(t, err)
+			if !tc.wantLeftover {
+				assert.Empty(t, aside)
+				assert.Empty(t, res.Leftover)
+				return
+			}
+			require.Len(t, aside, 1)
+			assert.Equal(t, aside, res.Leftover)
 		})
 	}
 }

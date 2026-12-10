@@ -12,6 +12,7 @@ import (
 
 	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/cli/internal/toolcache"
+	"github.com/safedep/cli/internal/toolinstall"
 	"github.com/safedep/cli/internal/toolowner"
 	"github.com/safedep/cli/internal/toolsetup"
 	clitui "github.com/safedep/cli/internal/tui"
@@ -57,18 +58,18 @@ type uninstallResult struct {
 }
 
 func (i *installer) uninstall(ctx context.Context, tool string, check bool) (*uninstallResult, error) {
-	if err := i.userScope(); err != nil {
+	if err := i.UserScope(); err != nil {
 		return nil, err
 	}
 	if err := checkCatalogTool(tool); err != nil {
 		return nil, err
 	}
 	// A tool of another owner refuses before the lock, which creates the tool cache.
-	if _, err := i.store.Receipt(tool); errors.Is(err, toolcache.ErrNoReceipt) {
+	if _, err := i.Store.Receipt(tool); errors.Is(err, toolcache.ErrNoReceipt) {
 		return nil, i.notOwned(tool, err)
 	}
 	if check {
-		r, err := i.store.Receipt(tool)
+		r, err := i.Store.Receipt(tool)
 		if errors.Is(err, toolcache.ErrNoReceipt) {
 			return nil, i.notOwned(tool, err)
 		}
@@ -83,7 +84,7 @@ func (i *installer) uninstall(ctx context.Context, tool string, check bool) (*un
 		}
 		return res, nil
 	}
-	r, out, err := i.setup.Uninstall(ctx, tool, waitNotice)
+	r, out, err := i.Setup.Uninstall(ctx, tool, toolinstall.WaitNotice)
 	if errors.Is(err, toolcache.ErrNoReceipt) {
 		return nil, i.notOwned(tool, err)
 	}
@@ -101,7 +102,7 @@ func newUninstallResult(r toolcache.Receipt, check bool) *uninstallResult {
 }
 
 func (i *installer) notOwned(tool string, cause error) error {
-	copies, err := i.owners().Find(tool)
+	copies, err := i.Owners().Find(tool)
 	if err != nil {
 		return err
 	}

@@ -28,22 +28,26 @@ var osKeychainAvailable = func() bool {
 	return true
 }
 
-// KeyStorageInUse returns where a credential store of the CLI keeps the
-// shared credential now. A user cloud file with key_storage file opens only
-// the plaintext file. Otherwise the OS keychain opens, and the plaintext
-// file only when the OS keychain is not available and the person allowed
-// the insecure fallback. dry makes the same choice when it opens the store.
+// CheckKeyStorage returns where a credential store of the CLI keeps the
+// shared credential. A user cloud file with key_storage file opens only the
+// plaintext file. Otherwise the OS keychain opens, and the plaintext file
+// only when the OS keychain is not available and the person allowed the
+// insecure fallback. dry makes the same choice when it opens the store. With
+// no OS keychain and no fallback, it returns a *NoKeychainError.
 //
 // The user cloud file must record this value. pmg and vet open the store
 // with no fallback of their own, so a file that says keychain while the key
 // is in the plaintext file hides the key from them.
-func KeyStorageInUse(insecureFallback bool) (cloud.KeyStorage, error) {
+func CheckKeyStorage(insecureFallback bool) (cloud.KeyStorage, error) {
 	storage, err := cloud.ReadKeyStorage()
 	if err != nil {
 		return "", UserCloudFileError(err)
 	}
-	if storage == cloud.KeyStorageFile || !insecureFallback || osKeychainAvailable() {
+	if storage == cloud.KeyStorageFile || osKeychainAvailable() {
 		return storage, nil
+	}
+	if !insecureFallback {
+		return "", &NoKeychainError{}
 	}
 	return cloud.KeyStorageFile, nil
 }
@@ -52,7 +56,7 @@ func KeyStorageInUse(insecureFallback bool) (cloud.KeyStorage, error) {
 // cloud file through cloud.WriteUserCloudFile, so that the mode of the
 // machine is user and every SafeDep tool finds the tenant and the
 // credential. storage is where the sign-in saved the credential, from
-// KeyStorageInUse.
+// CheckKeyStorage.
 //
 // It refuses with a *ManagedEndpointError on a managed endpoint before the
 // write. dry does not check the mode of the machine, and a user cloud file

@@ -86,7 +86,7 @@ func TestUpdateMovesOwnedToolsAndLeavesOtherOwners(t *testing.T) {
 	require.NoError(t, err)
 	publishSuite(h, 5, "26.12.2", "0.38.0", "0.37.0")
 	dir := t.TempDir()
-	inst.env.PATH = dir
+	inst.Env.PATH = dir
 	vet := placeForeign(t, dir, "vet")
 
 	res, err := inst.update(context.Background(), false)
@@ -102,14 +102,14 @@ func TestUpdateMovesOwnedToolsAndLeavesOtherOwners(t *testing.T) {
 		},
 		PathChanged: []string{},
 	}, res)
-	target, err := os.Readlink(filepath.Join(inst.layout.Links, "pmg"))
+	target, err := os.Readlink(filepath.Join(inst.Layout.Links, "pmg"))
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(inst.layout.Tools, "pmg", "0.38.0", "pmg"), target)
-	r, err := inst.store.Receipt("pmg")
+	assert.Equal(t, filepath.Join(inst.Layout.Tools, "pmg", "0.38.0", "pmg"), target)
+	r, err := inst.Store.Receipt("pmg")
 	require.NoError(t, err)
 	assert.Equal(t, "0.38.0", r.Version)
 	assert.Equal(t, "26.12.2", r.Suite)
-	assert.NoDirExists(t, filepath.Join(inst.layout.Tools, "pmg", "0.37.0"))
+	assert.NoDirExists(t, filepath.Join(inst.Layout.Tools, "pmg", "0.37.0"))
 	got, err := os.ReadFile(vet)
 	require.NoError(t, err)
 	assert.Equal(t, "#!/bin/sh\n", string(got), "the copy of another owner stays as it is")
@@ -128,7 +128,7 @@ func TestUpdateMovesTheSuiteOfAToolThatIsCurrent(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, toolPlan{Name: "pmg", Owner: "safedep", From: "0.38.0", To: "0.38.0", Action: changeNone}, res.Tools[0])
-	r, err := inst.store.Receipt("pmg")
+	r, err := inst.Store.Receipt("pmg")
 	require.NoError(t, err)
 	assert.Equal(t, "26.12.2", r.Suite)
 }
@@ -141,9 +141,9 @@ func TestUpdateRepairsAToolWhoseCopyIsGone(t *testing.T) {
 	inst := testInstaller(t, h, "zsh")
 	_, err := inst.install(context.Background(), installInput{Tool: "pmg"})
 	require.NoError(t, err)
-	link := filepath.Join(inst.layout.Links, "pmg")
+	link := filepath.Join(inst.Layout.Links, "pmg")
 	require.NoError(t, os.Remove(link))
-	require.NoError(t, os.Remove(filepath.Join(inst.layout.Tools, "pmg", "0.38.0", "pmg")))
+	require.NoError(t, os.Remove(filepath.Join(inst.Layout.Tools, "pmg", "0.38.0", "pmg")))
 
 	res, err := inst.update(context.Background(), false)
 
@@ -182,13 +182,13 @@ func TestUpdateKeepsAToolWhenOnlyALowerVersionHasAnArchive(t *testing.T) {
 	assert.Equal(t, changeNone, pmg.Action)
 	assert.Equal(t, "0.37.0", pmg.To)
 	assert.NotEmpty(t, pmg.Note)
-	r, err := inst.store.Receipt("pmg")
+	r, err := inst.Store.Receipt("pmg")
 	require.NoError(t, err)
 	assert.Equal(t, "0.37.0", r.Version)
 	assert.Equal(t, "26.12.1", r.Suite, "the receipt keeps the suite of its version")
-	target, err := os.Readlink(filepath.Join(inst.layout.Links, "pmg"))
+	target, err := os.Readlink(filepath.Join(inst.Layout.Links, "pmg"))
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(inst.layout.Tools, "pmg", "0.37.0", "pmg"), target)
+	assert.Equal(t, filepath.Join(inst.Layout.Tools, "pmg", "0.37.0", "pmg"), target)
 }
 
 // Rollback is a separate, explicit command. tool update only moves forward.
@@ -207,9 +207,9 @@ func TestUpdateNeverMovesAToolToALowerVersion(t *testing.T) {
 	assert.Equal(t, changeNone, pmg.Action)
 	assert.Equal(t, "0.38.0", pmg.To)
 	assert.Contains(t, pmg.Note, "0.37.0")
-	target, err := os.Readlink(filepath.Join(inst.layout.Links, "pmg"))
+	target, err := os.Readlink(filepath.Join(inst.Layout.Links, "pmg"))
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(inst.layout.Tools, "pmg", "0.38.0", "pmg"), target)
+	assert.Equal(t, filepath.Join(inst.Layout.Tools, "pmg", "0.38.0", "pmg"), target)
 }
 
 // Without the floor record a host can replay an old signed manifest. Its
@@ -223,9 +223,9 @@ func TestUpdateRefusesAManifestOlderThanTheBaseSuite(t *testing.T) {
 	publishSuite(h, 5, "26.12.2", "0.38.0", "0.37.0")
 	_, err = inst.update(context.Background(), false)
 	require.NoError(t, err)
-	require.NoError(t, os.Remove(filepath.Join(filepath.Dir(inst.layout.Tools), "manifest", "stable.json")))
+	require.NoError(t, os.Remove(filepath.Join(filepath.Dir(inst.Layout.Tools), "manifest", "stable.json")))
 	publishSuite(h, 4, "26.12.1", "0.37.0")
-	before := snapshot(t, inst.layout.Tools, inst.layout.Links)
+	before := snapshot(t, inst.Layout.Tools, inst.Layout.Links)
 
 	_, err = inst.update(context.Background(), false)
 
@@ -233,7 +233,7 @@ func TestUpdateRefusesAManifestOlderThanTheBaseSuite(t *testing.T) {
 	require.ErrorAs(t, err, &rollback)
 	assert.Equal(t, CodeSuiteRollback, rollback.Code())
 	assert.Equal(t, toolowner.ExitCodeRefused, exitCodeOf(t, err))
-	assert.Equal(t, before, snapshot(t, inst.layout.Tools, inst.layout.Links))
+	assert.Equal(t, before, snapshot(t, inst.Layout.Tools, inst.Layout.Links))
 }
 
 // --check is how a person or an agent sees the change before it happens.
@@ -257,9 +257,9 @@ func TestCheckPrintsThePlanAndChangesNoToolFile(t *testing.T) {
 			_, err := inst.install(context.Background(), installInput{Tool: "pmg"})
 			require.NoError(t, err)
 			publishSuite(h, 5, "26.12.2", "0.38.0", "0.37.0")
-			zshrc, err := os.ReadFile(filepath.Join(inst.layout.Home, ".zshrc"))
+			zshrc, err := os.ReadFile(filepath.Join(inst.Layout.Home, ".zshrc"))
 			require.NoError(t, err)
-			before := snapshot(t, inst.layout.Tools, inst.layout.Links)
+			before := snapshot(t, inst.Layout.Tools, inst.Layout.Links)
 
 			res, err := tc.run(inst)
 
@@ -267,8 +267,8 @@ func TestCheckPrintsThePlanAndChangesNoToolFile(t *testing.T) {
 			assert.True(t, res.Check)
 			assert.Equal(t, "26.12.2", res.Suite)
 			assert.Contains(t, res.Tools, toolPlan{Name: "pmg", Owner: "safedep", From: "0.37.0", To: "0.38.0", Action: changeUpdate})
-			assert.Equal(t, before, snapshot(t, inst.layout.Tools, inst.layout.Links))
-			after, err := os.ReadFile(filepath.Join(inst.layout.Home, ".zshrc"))
+			assert.Equal(t, before, snapshot(t, inst.Layout.Tools, inst.Layout.Links))
+			after, err := os.ReadFile(filepath.Join(inst.Layout.Home, ".zshrc"))
 			require.NoError(t, err)
 			assert.Equal(t, string(zshrc), string(after))
 		})
@@ -311,7 +311,7 @@ func TestLifecycleCommandsRefuseOnAManagedEndpoint(t *testing.T) {
 				_, err := inst.install(context.Background(), installInput{Tool: "pmg"})
 				require.NoError(t, err)
 				if receipt != "a valid receipt" {
-					root, err := os.OpenRoot(inst.layout.Tools)
+					root, err := os.OpenRoot(inst.Layout.Tools)
 					require.NoError(t, err)
 					data, err := root.ReadFile("pmg/receipt.json")
 					require.NoError(t, err)
@@ -322,8 +322,8 @@ func TestLifecycleCommandsRefuseOnAManagedEndpoint(t *testing.T) {
 				}
 				publishSuite(h, 5, "26.12.2", "0.38.0", "0.37.0")
 				requests := len(h.Requests())
-				before := snapshot(t, inst.layout.Tools, inst.layout.Links)
-				inst.userScope = func() error {
+				before := snapshot(t, inst.Layout.Tools, inst.Layout.Links)
+				inst.UserScope = func() error {
 					return &cloudmode.ManagedEndpointError{Source: "/etc/safedep/cloud.yml"}
 				}
 
@@ -334,7 +334,7 @@ func TestLifecycleCommandsRefuseOnAManagedEndpoint(t *testing.T) {
 				assert.Equal(t, cloudmode.CodeManagedEndpoint, managed.Code())
 				assert.Equal(t, toolowner.ExitCodeRefused, exitCodeOf(t, err))
 				assert.Len(t, h.Requests(), requests, "a refusal fetches nothing")
-				assert.Equal(t, before, snapshot(t, inst.layout.Tools, inst.layout.Links))
+				assert.Equal(t, before, snapshot(t, inst.Layout.Tools, inst.Layout.Links))
 			})
 		}
 	}
@@ -359,7 +359,7 @@ func holdLock(t *testing.T, inst *installer, start func(), change func(store *to
 	stderr := &stderrRecorder{wrote: make(chan struct{}, 1)}
 	output.SetWriters(io.Discard, stderr)
 	t.Cleanup(func() { output.SetWriters(os.Stdout, os.Stderr) })
-	store, unlock, err := toolcache.New(inst.layout).Lock(t.Context(), nil)
+	store, unlock, err := toolcache.New(inst.Layout).Lock(t.Context(), nil)
 	require.NoError(t, err)
 	defer unlock()
 	go start()
@@ -402,7 +402,7 @@ func TestUpdateSkipsAToolThatAnotherRunChanged(t *testing.T) {
 	r := <-done
 	require.NoError(t, r.err)
 	assert.Equal(t, changeSkipped, r.res.Tools[0].Action)
-	receipt, err := inst.store.Receipt("pmg")
+	receipt, err := inst.Store.Receipt("pmg")
 	require.NoError(t, err)
 	assert.Equal(t, "0.39.0", receipt.Version)
 }
@@ -428,5 +428,5 @@ func TestUninstallReadsTheReceiptUnderTheLock(t *testing.T) {
 	r := <-done
 	require.NoError(t, r.err)
 	assert.Equal(t, "0.39.0", r.res.Version)
-	assert.Contains(t, r.res.Removed, filepath.Join(inst.layout.Tools, "pmg", "0.39.0", "pmg"))
+	assert.Contains(t, r.res.Removed, filepath.Join(inst.Layout.Tools, "pmg", "0.39.0", "pmg"))
 }

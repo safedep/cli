@@ -303,6 +303,10 @@ func (s *Store) RecordSuite(tool, version, suite string) error {
 type UninstallResult struct {
 	Removed []string
 	Kept    []string
+	// Leftover lists each copy of the running CLI that moved aside on
+	// Windows and that the CLI could not delete. A person deletes it after
+	// the CLI exits.
+	Leftover []string
 }
 
 // Uninstall undoes the receipt of tool in reverse order. It hands each setup
@@ -354,9 +358,13 @@ func (s *Store) undoAll(tool string, actions []Action, setup func(Action) error)
 			err = setup(a)
 		default:
 			var removed bool
-			removed, err = s.undo(tool, a)
+			var leftover string
+			removed, leftover, err = s.undo(tool, a)
 			if removed {
 				res.Removed = append(res.Removed, a.Path)
+			}
+			if leftover != "" {
+				res.Leftover = append(res.Leftover, leftover)
 			} else if err == nil && exists(a.Path) {
 				kept = append(kept, a)
 			}
@@ -383,47 +391,52 @@ func (r UninstallResult) withKept(kept []Action) UninstallResult {
 // undo removes the path of one action. It checks the path again, because a
 // receipt is a file in the home folder that anything running as the user
 // can edit. It returns false for a path that it leaves.
-func (s *Store) undo(tool string, a Action) (bool, error) {
+func (s *Store) undo(tool string, a Action) (bool, string, error) {
 	toolDir := s.layout.toolDir(tool)
 	switch a.Kind {
 	case ActionFile:
 		if !safefile.Within(toolDir, a.Path) || a.Path == toolDir {
-			return false, fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, toolDir)
+			return false, "", fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, toolDir)
 		}
 		owns, err := s.ownsFile(tool, a)
 		if err != nil || !owns {
-			return false, err
+			return false, "", err
 		}
-		return removeIn(toolDir, a.Path)
+		removed, err := removeIn(toolDir, a.Path)
+		return removed, "", err
 	case ActionDir:
 		if !safefile.Within(toolDir, a.Path) || a.Path == toolDir {
-			return false, fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, toolDir)
+			return false, "", fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, toolDir)
 		}
 		if !s.resolvesInToolDir(tool, a.Path) {
-			return false, nil
+			return false, "", nil
 		}
 		// A person can put a file where the CLI made a folder. The file is
 		// not the CLI's, so it stays.
 		if info, err := os.Lstat(a.Path); err == nil && !info.IsDir() {
-			return false, nil
+			return false, "", nil
 		}
 		removed, err := removeIn(toolDir, a.Path)
 		if err != nil && hasEntries(a.Path) {
 			// A folder with files that the CLI did not place stays.
-			return false, nil
+			return false, "", nil
 		}
-		return removed, err
+		return removed, "", err
 	case ActionLink, ActionCopy:
 		if filepath.Dir(a.Path) != s.layout.Links {
-			return false, fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, s.layout.Links)
+			return false, "", fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, s.layout.Links)
 		}
 		owns, err := s.ownsRecordedLink(tool, a)
 		if err != nil || !owns {
-			return false, err
+			return false, "", err
 		}
-		return removeIn(s.layout.Links, a.Path)
+		if a.Kind == ActionCopy && s.layout.windows() && s.runs(a.Path) {
+			return removeRunningCopy(a.Path)
+		}
+		removed, err := removeIn(s.layout.Links, a.Path)
+		return removed, "", err
 	default:
-		return false, fmt.Errorf("%w: a tool receipt names a %s action", ErrInvalidReceipt, a.Kind)
+		return false, "", fmt.Errorf("%w: a tool receipt names a %s action", ErrInvalidReceipt, a.Kind)
 	}
 }
 

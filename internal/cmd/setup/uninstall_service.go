@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,11 +15,12 @@ import (
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/safefile"
-	"github.com/safedep/dry/tui"
-	"github.com/safedep/dry/usefulerror"
 
+	"github.com/safedep/cli/internal/account"
 	"github.com/safedep/cli/internal/agent"
+	"github.com/safedep/cli/internal/setuprecord"
 	"github.com/safedep/cli/internal/toolcache"
+	"github.com/safedep/cli/internal/toolinstall"
 	"github.com/safedep/cli/internal/toolowner"
 	"github.com/safedep/cli/internal/toolrelease"
 	"github.com/safedep/cli/internal/toolsetup"
@@ -29,27 +32,6 @@ type uninstallInput struct {
 	Yes   bool
 }
 
-// setupRecord is the local record that setup install writes.
-type setupRecord interface {
-	// read returns a record with no path when there is none.
-	read() (recordInfo, error)
-	// remove is not an error when there is no record.
-	remove() error
-}
-
-type recordInfo struct {
-	path string
-	// mcpAgents names each agent, by agent.Agent.Name, whose MCP entry
-	// setup install wrote.
-	mcpAgents []string
-}
-
-type noRecord struct{}
-
-func (noRecord) read() (recordInfo, error) { return recordInfo{}, nil }
-
-func (noRecord) remove() error { return nil }
-
 type uninstaller struct {
 	userScope func() error
 	store     *toolcache.Store
@@ -57,7 +39,7 @@ type uninstaller struct {
 	env       toolowner.Env
 	// newSetup gets the store that holds the lock of the tool cache.
 	newSetup      func(store *toolcache.Store) *toolsetup.Service
-	record        setupRecord
+	recordPath    string
 	agents        []agent.Agent
 	credentials   func() (cloud.CredentialStore, error)
 	userCloudFile func() (string, error)
@@ -89,10 +71,13 @@ type step struct {
 	Undo [][]string `json:"undo,omitempty"`
 	// Paths are the paths that the step removes or edits. After the step
 	// they are the paths that it changed.
-	Paths  []string `json:"paths"`
-	Kept   []string `json:"kept,omitempty"`
-	Agents []string `json:"agents,omitempty"`
-	Error  string   `json:"error,omitempty"`
+	Paths []string `json:"paths"`
+	Kept  []string `json:"kept,omitempty"`
+	// Leftover lists each copy of the running CLI that stays under another
+	// name, because Windows does not delete a running program.
+	Leftover []string `json:"leftover,omitempty"`
+	Agents   []string `json:"agents,omitempty"`
+	Error    string   `json:"error,omitempty"`
 }
 
 type uninstallResult struct {
@@ -111,15 +96,14 @@ func (u *uninstaller) run(ctx context.Context, in uninstallInput) (*uninstallRes
 	}
 	if !in.Yes {
 		if u.confirm == nil {
-			return res, &confirmationRequiredError{}
+			return res, confirmationRequired()
 		}
 		ok, err := u.confirm(res.RenderTable() + "\nRun these steps now?")
 		if err != nil {
 			return nil, err
 		}
 		if !ok {
-			tui.Info("safedep changed nothing.")
-			return nil, nil
+			return nil, planDeclined()
 		}
 	}
 	return u.apply(ctx, in.Purge, res.OtherOwners)
@@ -151,15 +135,23 @@ func (u *uninstaller) plan(store *toolcache.Store, purge bool) (*uninstallResult
 	if _, err := os.Stat(u.layout.Tools); err == nil {
 		res.Steps = append(res.Steps, step{Name: "remove the PATH block", Kind: stepPath, Paths: []string{u.layout.Links}})
 	}
-	rec, err := u.record.read()
-	if err != nil {
+	rec, err := setuprecord.Read(u.recordPath)
+	switch {
+	case errors.Is(err, setuprecord.ErrNewerFormat):
+		return nil, &account.Refusal{Issue: issueNewerSetupRecord, Message: fmt.Sprintf("A newer safedep CLI wrote the setup record at %s, so nothing changed", u.recordPath),
+			Fix: "Run setup uninstall with the safedep CLI that wrote the record"}
+	case err == nil:
+		if len(rec.MCPEntries) > 0 {
+			agents := slices.Sorted(maps.Keys(rec.MCPEntries))
+			paths := make([]string, 0, len(agents))
+			for _, name := range agents {
+				paths = append(paths, rec.MCPEntries[name])
+			}
+			res.Steps = append(res.Steps, step{Name: "remove the MCP entries", Kind: stepMCP, Agents: agents, Paths: paths})
+		}
+		res.Steps = append(res.Steps, step{Name: "remove the setup record", Kind: stepRecord, Paths: []string{u.recordPath}})
+	case !errors.Is(err, setuprecord.ErrNoRecord):
 		return nil, err
-	}
-	if len(rec.mcpAgents) > 0 {
-		res.Steps = append(res.Steps, step{Name: "remove the MCP entries", Kind: stepMCP, Agents: rec.mcpAgents, Paths: []string{}})
-	}
-	if rec.path != "" {
-		res.Steps = append(res.Steps, step{Name: "remove the setup record", Kind: stepRecord, Paths: []string{rec.path}})
 	}
 	if purge {
 		file, err := u.userCloudFile()
@@ -174,7 +166,7 @@ func (u *uninstaller) plan(store *toolcache.Store, purge bool) (*uninstallResult
 	for i := range res.Steps {
 		res.Steps[i].State = statePlanned
 	}
-	copies, err := toolowner.LinkFolderFinder(u.env, u.layout, store).Find(toolrelease.Tools()...)
+	copies, err := toolinstall.LinkFolderFinder(u.env, u.layout, store).Find(toolrelease.Tools()...)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +199,7 @@ func uninstallOrder(tools []string) []string {
 func (u *uninstaller) apply(ctx context.Context, purge bool, others []toolowner.Copy) (*uninstallResult, error) {
 	store := u.store
 	if _, err := os.Stat(u.layout.Tools); err == nil {
-		locked, unlock, err := u.store.Lock(ctx, func() { tui.Info("safedep waits for another safedep run to finish") })
+		locked, unlock, err := u.store.Lock(ctx, toolinstall.WaitNotice)
 		if err != nil {
 			return nil, err
 		}
@@ -242,7 +234,7 @@ func (u *uninstaller) applyStep(ctx context.Context, store *toolcache.Store, svc
 	switch st.Kind {
 	case stepTool:
 		_, out, err := svc.Uninstall(ctx, st.Tool, nil)
-		st.Paths, st.Kept = nonNil(out.Removed), out.Kept
+		st.Paths, st.Kept, st.Leftover = nonNil(out.Removed), out.Kept, out.Leftover
 		return err
 	case stepPath:
 		out, err := store.RemovePath()
@@ -251,7 +243,8 @@ func (u *uninstaller) applyStep(ctx context.Context, store *toolcache.Store, svc
 	case stepMCP:
 		return u.removeMCP(st.Agents)
 	case stepRecord:
-		return u.record.remove()
+		_, err := safefile.RemoveIn(filepath.Dir(u.recordPath), u.recordPath)
+		return err
 	case stepCredential:
 		creds, err := u.credentials()
 		if err != nil {
@@ -289,33 +282,9 @@ func nonNil(s []string) []string {
 	return s
 }
 
-// CodeConfirmationRequired is the issue code of a command that changes the
-// machine and got no --yes with no terminal or in agent mode.
-const CodeConfirmationRequired = "CONFIRMATION_REQUIRED"
-
-type confirmationRequiredError struct{}
-
-var _ usefulerror.UsefulError = (*confirmationRequiredError)(nil)
-
-func (e *confirmationRequiredError) Error() string { return e.HumanError() }
-
-func (e *confirmationRequiredError) HumanError() string {
-	return "setup uninstall needs --yes with no terminal or in agent mode. safedep changed nothing"
-}
-
-func (e *confirmationRequiredError) Help() string {
-	return "Read the plan, then run: safedep setup uninstall --yes"
-}
-
-func (e *confirmationRequiredError) AdditionalHelp() string { return "" }
-
-func (e *confirmationRequiredError) ReferenceURL() string { return "" }
-
-func (e *confirmationRequiredError) Code() string { return CodeConfirmationRequired }
-
-func (e *confirmationRequiredError) ExitCode() int { return toolowner.ExitCodeRefused }
-
-func (e *confirmationRequiredError) Refusal() {}
+// issueNewerSetupRecord is the refusal of an uninstall when a newer CLI
+// wrote the setup record, which can name a change that this CLI cannot undo.
+const issueNewerSetupRecord = "NEWER_SETUP_RECORD"
 
 func (r *uninstallResult) RenderJSON() ([]byte, error) {
 	return json.MarshalIndent(r, "", "  ")
@@ -344,6 +313,9 @@ func (r *uninstallResult) RenderTable() string {
 		}
 		if len(st.Kept) > 0 {
 			fmt.Fprintf(&b, "\n         kept, because safedep did not place what they hold now: %s", strings.Join(st.Kept, ", "))
+		}
+		if len(st.Leftover) > 0 {
+			fmt.Fprintf(&b, "\n         delete after safedep exits: %s", strings.Join(st.Leftover, ", "))
 		}
 		if st.Error != "" {
 			fmt.Fprintf(&b, "\n         error: %s", st.Error)

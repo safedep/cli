@@ -101,18 +101,6 @@ type Finder struct {
 	Receipts receipts
 }
 
-// LinkFolderFinder returns a Finder over env whose PATH also names the user
-// link folder of layout. A copy of another owner in that folder stops an
-// install even when PATH lacks the folder.
-func LinkFolderFinder(env Env, layout toolcache.Layout, store *toolcache.Store) Finder {
-	sep := ":"
-	if env.GOOS == "windows" {
-		sep = ";"
-	}
-	env.PATH = strings.Join([]string{env.PATH, layout.Links}, sep)
-	return Finder{Env: env, Receipts: store}
-}
-
 // Find returns each copy of each tool that a PATH folder holds, in PATH
 // order. Two PATH folders that resolve to one folder give one copy, such as
 // ~/.local/bin when it is a link to ~/bin. Two links in other folders give

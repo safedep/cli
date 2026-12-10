@@ -47,6 +47,11 @@ func PMG(version string) Source {
 	return Source{"safedep/pmg", "951643407", ".github/workflows/goreleaser.yml", "refs/tags/v" + version}
 }
 
+// Vet returns the source of a stable vet release: release.yml at its tag.
+func Vet(version string) Source {
+	return Source{"safedep/vet", "583528771", ".github/workflows/release.yml", "refs/tags/v" + version}
+}
+
 // Host is one fake pkg.safedep.io.
 type Host struct {
 	t        testing.TB
@@ -220,9 +225,11 @@ func (h *Host) Publish(m schema.Manifest) []byte {
 	return data
 }
 
-// PublishBytes serves manifest bytes and a bundle as they are.
+// PublishBytes serves manifest bytes and a bundle as they are. The history
+// of the channel keeps them under the serial, as the real host does.
 func (h *Host) PublishBytes(serial uint64, data, bundle []byte) {
 	h.Serve("/manifest/stable/manifest.json", data)
+	h.Serve(fmt.Sprintf("/manifest/stable/history/%d.json", serial), data)
 	h.Serve(fmt.Sprintf("/manifest/stable/history/%d.json.sigstore.json", serial), bundle)
 }
 

@@ -4,17 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/safedep/dry/release/schema"
 	"github.com/safedep/dry/usefulerror"
 
-	"github.com/safedep/cli/internal/config"
 	"github.com/safedep/cli/internal/toolcache"
 	"github.com/safedep/cli/internal/toolowner"
 	"github.com/safedep/cli/internal/toolrelease"
+	"github.com/safedep/cli/internal/toolupdate"
 )
 
 const (
@@ -39,19 +38,11 @@ func newInspector() (*inspector, error) {
 	if err != nil {
 		return nil, err
 	}
-	dirs, err := manifestDirs(layout)
+	dirs, err := toolrelease.UserDirs(layout)
 	if err != nil {
 		return nil, err
 	}
 	return &inspector{store: toolcache.New(layout), layout: layout, env: env, dirs: dirs}, nil
-}
-
-func manifestDirs(layout toolcache.Layout) (toolrelease.Dirs, error) {
-	cacheDir, err := config.CacheDir()
-	if err != nil {
-		return toolrelease.Dirs{}, err
-	}
-	return toolrelease.Dirs{Cache: cacheDir, State: filepath.Dir(layout.Tools)}, nil
 }
 
 func (i *inspector) manifest(ctx context.Context) (*schema.Manifest, error) {
@@ -89,14 +80,15 @@ func newManifestInfo(m *schema.Manifest) *manifestInfo {
 }
 
 type toolState struct {
-	Name      string        `json:"name"`
-	Owner     string        `json:"owner"`
-	Version   string        `json:"version"`
-	Path      string        `json:"path"`
-	Integrity string        `json:"integrity"`
-	Manifest  *toolManifest `json:"manifest"`
-	Outdated  bool          `json:"outdated"`
-	Copies    []copyState   `json:"copies"`
+	Name      string             `json:"name"`
+	Owner     string             `json:"owner"`
+	Version   string             `json:"version"`
+	Path      string             `json:"path"`
+	Integrity string             `json:"integrity"`
+	Manifest  *toolManifest      `json:"manifest"`
+	Outdated  bool               `json:"outdated"`
+	Update    *toolupdate.Update `json:"update,omitempty"`
+	Copies    []copyState        `json:"copies"`
 
 	receipt *toolcache.Receipt
 }

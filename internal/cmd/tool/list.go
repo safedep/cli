@@ -14,6 +14,7 @@ import (
 	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/cli/internal/cloudpolicy"
 	"github.com/safedep/cli/internal/toolrelease"
+	"github.com/safedep/cli/internal/toolupdate"
 	clitui "github.com/safedep/cli/internal/tui"
 )
 
@@ -41,8 +42,9 @@ func listCmd(a *app.App) *cobra.Command {
 }
 
 type listResult struct {
-	Manifest *manifestInfo `json:"manifest"`
-	Tools    []toolState   `json:"tools"`
+	Manifest  *manifestInfo      `json:"manifest"`
+	CLIUpdate *toolupdate.Update `json:"cli_update,omitempty"`
+	Tools     []toolState        `json:"tools"`
 }
 
 func (i *inspector) list(ctx context.Context, outdated bool) (*listResult, error) {
@@ -58,6 +60,16 @@ func (i *inspector) list(ctx context.Context, outdated bool) (*listResult, error
 		return nil, err
 	}
 	res := &listResult{Manifest: newManifestInfo(m), Tools: []toolState{}}
+	if m != nil {
+		updates, err := toolupdate.Find(*m, i.store)
+		if err != nil {
+			return nil, err
+		}
+		res.CLIUpdate = updates.CLI
+		for n := range tools {
+			tools[n].Update = updates.Tools[tools[n].Name]
+		}
+	}
 	for _, t := range tools {
 		if !outdated || t.Outdated {
 			res.Tools = append(res.Tools, t)

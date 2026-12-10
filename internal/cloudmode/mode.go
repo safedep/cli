@@ -1,11 +1,11 @@
 // Package cloudmode holds the setup of SafeDep Cloud that the CLI owns on
 // this machine: the refusal of a user-scope command on a managed endpoint
-// and the writer of the user cloud file.
+// and the record of the tenant in the user cloud file.
 //
-// The mode of the machine, the managed sources and the reader of the user
-// cloud file are in github.com/safedep/dry/cloud/managed and
-// github.com/safedep/dry/cloud, so that every SafeDep tool reads the same
-// files with the same rules. CheckUserScope is the one check for a
+// The mode of the machine, the managed sources, and the reader and the
+// writer of the user cloud file are in github.com/safedep/dry/cloud/managed
+// and github.com/safedep/dry/cloud, so that every SafeDep tool reads and
+// writes the same files with the same rules. CheckUserScope is the one check for a
 // user-scope command.
 package cloudmode
 

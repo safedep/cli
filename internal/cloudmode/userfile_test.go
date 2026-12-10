@@ -29,6 +29,11 @@ func TestWriteUserCloudFile(t *testing.T) {
 		wantContent string
 		wantCode    string
 		wantInvalid bool
+		wantErrText string
+		// marker is text of the file that the error must not show. A
+		// person can paste an API key into the file, and the error goes to
+		// stderr and to logs.
+		marker string
 	}{
 		{
 			name:    "a new file names the tenant and the keychain",
@@ -98,6 +103,18 @@ func TestWriteUserCloudFile(t *testing.T) {
 			wantInvalid: true,
 		},
 		{
+			// The edit drops the anchor, so the decoder of dry fails on the
+			// alias of the new content. Its message quotes the lines around
+			// the alias.
+			name:        "a file whose alias the edit breaks stays and the error quotes no line of it",
+			existing:    "cloud:\n  tenant: &t old.safedep.io\napi_key: sk-pasted-key-1234\nnote: *t\n",
+			storage:     cloud.KeyStorageFile,
+			wantCode:    CodeInvalidUserCloudFile,
+			wantInvalid: true,
+			wantErrText: "line 5, column 8",
+			marker:      "sk-pasted-key-1234",
+		},
+		{
 			name:     "a managed endpoint gets no file",
 			managed:  true,
 			storage:  cloud.KeyStorageKeychain,
@@ -119,6 +136,12 @@ func TestWriteUserCloudFile(t *testing.T) {
 			err := WriteUserCloudFile("acme.safedep.io", tc.storage)
 
 			if tc.wantCode != "" {
+				if tc.marker != "" {
+					assert.NotContains(t, err.Error(), tc.marker)
+				}
+				if tc.wantErrText != "" {
+					assert.ErrorContains(t, err, tc.wantErrText)
+				}
 				uerr, ok := usefulerror.AsUsefulError(err)
 				require.True(t, ok, "error %v", err)
 				assert.Equal(t, tc.wantCode, uerr.Code())
@@ -209,6 +232,7 @@ func FuzzWriteUserCloudFile(f *testing.F) {
 	f.Add("cloud: {tenant: &t old.safedep.io, key_storage: file}\nother: *t\n")
 	f.Add("00: x\ncloud:\n  tenant: old.safedep.io\n")
 	f.Add("cloud:\n  tenant: old.safedep.io\n---\nnotes: keep\n")
+	f.Add("cloud:\n  tenant: &t old.safedep.io\napi_key: sk-pasted-key-1234\nnote: *t\n")
 	f.Fuzz(func(t *testing.T, existing string) {
 		path := useUserConfigDir(t)
 		useMode(t, managed.Status{Mode: managed.ModeUnconfigured}, nil)
@@ -218,6 +242,12 @@ func FuzzWriteUserCloudFile(f *testing.F) {
 
 		if err != nil {
 			require.ErrorIs(t, err, cloud.ErrInvalidUserCloudFile)
+			// A long word of the file in the error is a quote of the file.
+			for _, word := range strings.Fields(existing) {
+				if len(word) >= 16 && !strings.Contains(path, word) {
+					assert.NotContains(t, err.Error(), word, "the error quotes the file")
+				}
+			}
 			data, rerr := os.ReadFile(path)
 			require.NoError(t, rerr)
 			assert.Equal(t, existing, string(data), "the refusal changed the file")
@@ -228,4 +258,45 @@ func FuzzWriteUserCloudFile(f *testing.F) {
 		assert.Equal(t, "acme.safedep.io", got.Tenant)
 		assert.Equal(t, cloud.KeyStorageFile, got.KeyStorage)
 	})
+}
+
+// The YAML library of the edit can name an anchor or a tag of the file in
+// its message, and a person can paste an API key into the file. dry reads
+// the file first and refuses most such files, but the edit must not rely
+// on that order. Its error gives a line or a fixed text only.
+func TestSetTenantErrorQuotesNoContent(t *testing.T) {
+	tests := []struct {
+		name     string
+		existing string
+		marker   string
+		wantText string
+	}{
+		{
+			name:     "an unknown anchor",
+			existing: "cloud:\n  tenant: *sk-pasted-key-1234\n",
+			marker:   "sk-pasted-key-1234",
+			wantText: "the edit cannot parse the file",
+		},
+		{
+			name:     "an unknown anchor in a second document",
+			existing: "cloud:\n  tenant: old.safedep.io\n---\nnote: *sk-pasted-key-1234\n",
+			marker:   "sk-pasted-key-1234",
+			wantText: "the edit cannot parse the file",
+		},
+		{
+			name:     "a syntax error",
+			existing: "cloud:\n  tenant: old.safedep.io\nsk-pasted-key-1234\n",
+			marker:   "sk-pasted-key-1234",
+			wantText: "line 3",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := setTenant([]byte(tc.existing), "acme.safedep.io", cloud.KeyStorageKeychain)
+
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), tc.marker)
+			assert.ErrorContains(t, err, tc.wantText)
+		})
+	}
 }

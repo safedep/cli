@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 
 	goccy "github.com/goccy/go-yaml"
 	"github.com/safedep/dry/cloud"
@@ -139,13 +140,42 @@ func checkToolsRead(data []byte, tenant string, storage cloud.KeyStorage) error 
 	}
 	var f toolKeys
 	if err := goccy.Unmarshal(data, &f); err != nil {
-		return fmt.Errorf("the SafeDep tools cannot read the new file: %w", err)
+		return toolsReadFault(err)
 	}
 	if f.Cloud.Tenant != tenant || f.Cloud.KeyStorage != string(storage) {
-		return fmt.Errorf("the SafeDep tools read tenant %q and key_storage %q from the new file, want %q and %q",
-			f.Cloud.Tenant, f.Cloud.KeyStorage, tenant, storage)
+		return errors.New("the SafeDep tools do not read the new tenant and key_storage from the new file")
 	}
 	return nil
+}
+
+// toolsReadFault returns the error of new content that the decoder of dry
+// refuses. It gives the line and the column of the fault, as dry does, and
+// drops the text of the decoder. That text quotes lines of the file, and a
+// person can paste an API key into the file.
+func toolsReadFault(err error) error {
+	var yerr goccy.Error
+	if errors.As(err, &yerr) {
+		if tok := yerr.GetToken(); tok != nil && tok.Position != nil {
+			return fmt.Errorf("the SafeDep tools cannot read the new file at line %d, column %d",
+				tok.Position.Line, tok.Position.Column)
+		}
+	}
+	return errors.New("the SafeDep tools cannot read the new file")
+}
+
+// yamlLine matches the line that the YAML library of the edit puts at the
+// start of a syntax error.
+var yamlLine = regexp.MustCompile(`^yaml: line (\d+):`)
+
+// editFault returns the error of a file that the edit cannot parse. It
+// gives the line when the YAML library names one, and drops the rest of
+// its text. That text can name an anchor or a tag of the file, and a person
+// can paste an API key into the file.
+func editFault(err error) error {
+	if m := yamlLine.FindStringSubmatch(err.Error()); m != nil {
+		return fmt.Errorf("the edit cannot parse the file at line %s", m[1])
+	}
+	return errors.New("the edit cannot parse the file")
 }
 
 // setTenant returns the YAML document with cloud.tenant and
@@ -156,11 +186,14 @@ func setTenant(existing []byte, tenant string, storage cloud.KeyStorage) ([]byte
 	var doc yaml.Node
 	dec := yaml.NewDecoder(bytes.NewReader(existing))
 	if err := dec.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
+		return nil, editFault(err)
 	}
 	var next yaml.Node
 	if err := dec.Decode(&next); !errors.Is(err, io.EOF) {
-		return nil, errors.Join(errors.New("the file has more than one YAML document"), err)
+		if err != nil {
+			return nil, editFault(err)
+		}
+		return nil, errors.New("the file has more than one YAML document")
 	}
 	if doc.Kind == 0 {
 		doc = yaml.Node{
@@ -190,8 +223,10 @@ func setTenant(existing []byte, tenant string, storage cloud.KeyStorage) ([]byte
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
+	// The tree holds the content of the file, so the error of the encoder
+	// can quote it. The fixed text keeps that content out of the error.
 	if err := errors.Join(enc.Encode(&doc), enc.Close()); err != nil {
-		return nil, err
+		return nil, errors.New("the edit cannot encode the file")
 	}
 	return buf.Bytes(), nil
 }

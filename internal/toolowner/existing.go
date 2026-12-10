@@ -66,6 +66,9 @@ func (e *ExistingInstallError) Code() string { return CodeExistingInstall }
 // ExitCode is the exit code that the command returns for this refusal.
 func (e *ExistingInstallError) ExitCode() int { return ExitCodeRefused }
 
+// Refusal marks the error as a refusal of the CLI that changed nothing.
+func (e *ExistingInstallError) Refusal() {}
+
 func channelName(c Channel) string {
 	switch c {
 	case ChannelHomebrew:
@@ -122,3 +125,64 @@ func (f Finder) Check(confirm func(question string) (bool, error), tools ...stri
 		}
 	}
 }
+
+// The issue codes of a refusal because another owner owns the tool.
+const (
+	CodeOwnedByExternal = "OWNED_BY_EXTERNAL"
+	CodeOwnedByPackage  = "OWNED_BY_PACKAGE"
+)
+
+// OwnedByOtherError is the refusal of a change to a tool that safedep does
+// not own. It names each copy and the commands of its owner.
+type OwnedByOtherError struct {
+	Tool   string
+	Copies []Copy
+}
+
+var _ usefulerror.UsefulError = (*OwnedByOtherError)(nil)
+
+func (e *OwnedByOtherError) Error() string {
+	return e.HumanError()
+}
+
+func (e *OwnedByOtherError) HumanError() string {
+	parts := make([]string, 0, len(e.Copies)+1)
+	for _, c := range e.Copies {
+		parts = append(parts, fmt.Sprintf("%s at %s is installed by %s.", c.Tool, visiblePath(c.Path), channelName(c.Channel)))
+	}
+	parts = append(parts, fmt.Sprintf("safedep does not own %s and changed nothing.", e.Tool))
+	return strings.Join(parts, " ")
+}
+
+// Help lists the commands of the owners in the order to run them.
+func (e *OwnedByOtherError) Help() string {
+	var b strings.Builder
+	b.WriteString("Use the commands of the owner. To remove the tool, run these commands in order:")
+	n := 0
+	for _, c := range e.Copies {
+		for _, step := range c.Steps {
+			n++
+			fmt.Fprintf(&b, "\n  %d. %s", n, step)
+		}
+	}
+	return b.String()
+}
+
+func (e *OwnedByOtherError) AdditionalHelp() string { return "" }
+
+func (e *OwnedByOtherError) ReferenceURL() string { return "" }
+
+// Code is OWNED_BY_PACKAGE when a package database owns the first copy on
+// PATH, and OWNED_BY_EXTERNAL otherwise.
+func (e *OwnedByOtherError) Code() string {
+	if len(e.Copies) > 0 && e.Copies[0].Owner == OwnerPackage {
+		return CodeOwnedByPackage
+	}
+	return CodeOwnedByExternal
+}
+
+// ExitCode is the exit code that the command returns for this refusal.
+func (e *OwnedByOtherError) ExitCode() int { return ExitCodeRefused }
+
+// Refusal marks the error as a refusal of the CLI that changed nothing.
+func (e *OwnedByOtherError) Refusal() {}

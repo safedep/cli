@@ -133,8 +133,9 @@ func TestWriteUserCloudFile(t *testing.T) {
 // A sign-in with --insecure-keychain-fallback on a machine with no OS
 // keychain saves the key in the plaintext file. pmg and vet set no fallback,
 // so the user cloud file must say file, or they look in a keychain that is
-// not there.
-func TestKeyStorageInUse(t *testing.T) {
+// not there. With no keychain and no fallback, the sign-in has nowhere to
+// keep the key, so the command stops and names the flag.
+func TestCheckKeyStorage(t *testing.T) {
 	tests := []struct {
 		name       string
 		userFile   string
@@ -143,11 +144,12 @@ func TestKeyStorageInUse(t *testing.T) {
 
 		want        cloud.KeyStorage
 		wantInvalid bool
+		wantRefusal bool
 	}{
 		{name: "the OS keychain", osKeychain: true, want: cloud.KeyStorageKeychain},
 		{name: "the fallback with an OS keychain keeps the keychain", fallback: true, osKeychain: true, want: cloud.KeyStorageKeychain},
 		{name: "the fallback with no OS keychain is the file", fallback: true, want: cloud.KeyStorageFile},
-		{name: "no fallback and no OS keychain stays keychain", want: cloud.KeyStorageKeychain},
+		{name: "no fallback and no OS keychain refuses and names the flag", wantRefusal: true},
 		{name: "a file key storage in the user cloud file", userFile: "cloud:\n  key_storage: file\n", osKeychain: true, want: cloud.KeyStorageFile},
 		{name: "an invalid user cloud file", userFile: "cloud:\n  key_storage: vault\n", wantInvalid: true},
 	}
@@ -161,10 +163,18 @@ func TestKeyStorageInUse(t *testing.T) {
 			osKeychainAvailable = func() bool { return tc.osKeychain }
 			t.Cleanup(func() { osKeychainAvailable = old })
 
-			got, err := KeyStorageInUse(tc.fallback)
+			got, err := CheckKeyStorage(tc.fallback)
 
 			if tc.wantInvalid {
 				require.ErrorIs(t, err, cloud.ErrInvalidUserCloudFile)
+				return
+			}
+			if tc.wantRefusal {
+				var refusal *NoKeychainError
+				require.ErrorAs(t, err, &refusal)
+				assert.Equal(t, CodeNoKeychain, refusal.Code())
+				assert.Equal(t, 3, refusal.ExitCode())
+				assert.Contains(t, refusal.Help(), "--insecure-keychain-fallback")
 				return
 			}
 			require.NoError(t, err)

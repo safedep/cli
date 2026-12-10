@@ -3,44 +3,43 @@ package tool
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 
-	"github.com/safedep/dry/log"
-	"github.com/safedep/dry/tui"
-	"github.com/safedep/dry/tui/prompt"
 	"github.com/spf13/cobra"
 
 	"github.com/safedep/cli/internal/app"
+	"github.com/safedep/cli/internal/cloudmode"
 	"github.com/safedep/cli/internal/toolcache"
-	"github.com/safedep/cli/internal/toolowner"
+	"github.com/safedep/cli/internal/toolinstall"
 	"github.com/safedep/cli/internal/toolrelease"
+	"github.com/safedep/cli/internal/toolstate"
 	clitui "github.com/safedep/cli/internal/tui"
 )
 
 func installCmd(a *app.App) *cobra.Command {
-	return &cobra.Command{
+	var check bool
+	cmd := &cobra.Command{
 		Use:   "install <tool> [version]",
 		Short: "Install a SafeDep tool for the current user",
 		Long: "Install a verified release of a SafeDep tool and put it on PATH. A copy of the tool " +
-			"that another owner installed stops the install with exit code 3.",
+			"that another owner installed, or a managed endpoint, stops the install with exit code 3.",
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			inst, err := userInstaller()
+			if err != nil {
+				return err
+			}
 			in := installInput{Tool: args[0]}
 			if len(args) == 2 {
 				in.Version = args[1]
 			}
-			layout, err := toolcache.UserLayout()
-			if err != nil {
-				return err
-			}
-			inst, err := newInstaller(layout)
-			if err != nil {
-				return err
+			if check {
+				plan, err := inst.checkInstall(cmd.Context(), in)
+				if err != nil {
+					return err
+				}
+				return a.Output.Print(plan)
 			}
 			res, err := inst.install(cmd.Context(), in)
 			if err != nil {
@@ -49,6 +48,8 @@ func installCmd(a *app.App) *cobra.Command {
 			return a.Output.Print(res)
 		},
 	}
+	cmd.Flags().BoolVar(&check, "check", false, "print the plan and change no tool file, link or PATH")
+	return cmd
 }
 
 type installInput struct {
@@ -57,118 +58,72 @@ type installInput struct {
 }
 
 type installer struct {
-	// Called after the offline checks, so a refusal fetches and writes nothing.
-	newClient func(ctx context.Context) (*toolrelease.Client, error)
-	store     *toolcache.Store
-	layout    toolcache.Layout
-	env       toolowner.Env
-	confirm   func(question string) (bool, error)
-	platform  string
-	tempDir   string
+	*toolinstall.Installer
 }
 
-func newInstaller(layout toolcache.Layout) (*installer, error) {
-	env, err := toolowner.CurrentEnv()
+var userScope = cloudmode.CheckUserScope
+
+func userInstaller() (*installer, error) {
+	// A managed endpoint refuses before a home folder or a scheduler error can hide the refusal.
+	if err := userScope(); err != nil {
+		return nil, err
+	}
+	layout, err := toolcache.UserLayout()
 	if err != nil {
 		return nil, err
 	}
-	platform, err := toolrelease.Platform(runtime.GOOS, runtime.GOARCH)
+	inst, err := toolinstall.New(layout)
 	if err != nil {
 		return nil, err
 	}
-	inst := &installer{
-		newClient: func(ctx context.Context) (*toolrelease.Client, error) { return newClient(ctx, layout) },
-		store:     toolcache.New(layout),
-		layout:    layout,
-		env:       env,
-		platform:  platform,
-	}
-	if clitui.IsInteractive() {
-		inst.confirm = func(question string) (bool, error) { return prompt.Confirm(question, false) }
-	}
-	return inst, nil
+	return &installer{inst}, nil
 }
 
-type installResult struct {
-	Tool        string   `json:"tool"`
-	Version     string   `json:"version"`
-	Link        string   `json:"link"`
-	Changed     bool     `json:"changed"`
-	PathChanged []string `json:"path_changed"`
+func (i *installer) inspector() *toolstate.Inspector {
+	return &toolstate.Inspector{Store: i.Store, Layout: i.Layout, Env: i.Env}
 }
+
+type installResult toolinstall.Placed
 
 func (i *installer) install(ctx context.Context, in installInput) (*installResult, error) {
-	if err := toolrelease.CheckTool(in.Tool); err != nil {
+	if err := i.UserScope(); err != nil {
 		return nil, err
 	}
-	// A copy in the link folder from another owner stops the install even when PATH lacks the folder.
-	owners := toolowner.Finder{Env: i.env, Receipts: i.store}
-	owners.Env.PATH = strings.Join([]string{i.env.PATH, i.layout.Links}, pathListSeparator(i.env.GOOS))
-	if err := owners.Check(i.confirm, in.Tool); err != nil {
-		return nil, err
-	}
-
-	client, err := i.newClient(ctx)
+	client, m, err := i.Prepare(ctx, in.Tool)
 	if err != nil {
 		return nil, err
 	}
-	m, err := client.SyncManifest(ctx)
+	res, _, err := i.Place(ctx, client, m, in.Tool, in.Version, "", nil)
 	if err != nil {
 		return nil, err
 	}
-	dest, err := os.MkdirTemp(i.tempDir, "safedep-tool-")
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if err := os.RemoveAll(dest); err != nil {
-			log.Warnf("tool install: remove %s: %v", dest, err)
-		}
-	}()
-	rel, err := client.Download(ctx, m, in.Tool, in.Version, i.platform, dest)
-	if err != nil {
-		return nil, err
-	}
-	// Another run can change the same receipts, links and startup files.
-	store, unlock, err := i.store.Lock(ctx, func() {
-		tui.Info("safedep waits for another safedep run to finish")
-	})
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
-	changed, err := store.Install(rel)
-	if err != nil {
-		return nil, fmt.Errorf("install %s %s: %w", rel.Tool, rel.Version, err)
-	}
-	res := &installResult{Tool: rel.Tool, Version: rel.Version, Changed: changed, PathChanged: []string{}}
-	for _, f := range rel.Files {
-		if f.Link {
-			res.Link = filepath.Join(i.layout.Links, f.Name)
-		}
-	}
-
-	path, err := store.EnsurePath()
-	if errors.Is(err, toolcache.ErrNoStartupFile) {
-		line, lerr := store.PathLine()
-		if lerr != nil {
-			return nil, lerr
-		}
-		tui.Warning("No shell startup file puts %s on PATH. Add this line to the startup file of your shell: %s", i.layout.Links, line)
-		return res, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("put %s on PATH: %w", i.layout.Links, err)
-	}
-	res.PathChanged = append(res.PathChanged, path.Changed...)
-	return res, nil
+	return (*installResult)(res), nil
 }
 
-func pathListSeparator(goos string) string {
-	if goos == "windows" {
-		return ";"
+func (i *installer) checkInstall(ctx context.Context, in installInput) (*planResult, error) {
+	if err := i.UserScope(); err != nil {
+		return nil, err
 	}
-	return ":"
+	_, m, err := i.Prepare(ctx, in.Tool)
+	if err != nil {
+		return nil, err
+	}
+	to, err := toolrelease.Resolve(m, in.Tool, in.Version)
+	if err != nil {
+		return nil, err
+	}
+	t, err := i.inspector().Tool(nil, in.Tool)
+	if err != nil {
+		return nil, err
+	}
+	p := newPlan(t)
+	p.To = to
+	p.Action = toolinstall.PlanChange(p.Owner, p.From, p.To)
+	res := &planResult{Check: true, Tools: []toolPlan{p}, PathChanged: []string{}}
+	if m.Tools[in.Tool].Version == to {
+		res.Suite = m.Suite
+	}
+	return res, nil
 }
 
 func (r *installResult) RenderJSON() ([]byte, error) {

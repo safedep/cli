@@ -87,8 +87,6 @@ func CurrentEnv() (Env, error) {
 	}, nil
 }
 
-// receipts is the part of the user tool cache that tells a copy of safedep
-// from a copy of another owner.
 type receipts interface {
 	Owns(tool, path string) bool
 }
@@ -236,8 +234,6 @@ func (f Finder) classify(tool, candidate, resolved string) (Copy, error) {
 	return c, nil
 }
 
-// homebrewName returns the formula or cask folder name in a Cellar or a
-// Caskroom path, such as "pmg" or "pmg@edge", or "".
 func homebrewName(slash, root, tool string) string {
 	_, rest, ok := strings.Cut(slash, root)
 	if !ok {
@@ -276,8 +272,6 @@ func (f Finder) npmReference(tool, candidate, slash string) string {
 	return ""
 }
 
-// refersTo matches the package folder of tool or of one of its platform
-// packages, such as @safedep/pmg-linux-x64.
 func refersTo(text, pkg string) bool {
 	return strings.Contains(text, pkg+"/") || strings.Contains(text, pkg+"-")
 }
@@ -391,8 +385,6 @@ func visible(r rune) rune {
 	return r
 }
 
-// slashPath cleans a path with forward slashes, so one rule matches the
-// paths of every OS.
 func slashPath(p string) string {
 	return path.Clean(strings.ReplaceAll(p, `\`, "/"))
 }

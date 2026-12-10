@@ -16,8 +16,8 @@ import (
 
 // ReceiptFormat is the receipt format that this CLI writes. A CLI reads every
 // format up to its own and refuses a newer one, because a newer receipt can
-// name an action that this CLI cannot undo.
-const ReceiptFormat = 1
+// name an action that this CLI cannot undo. Format 2 adds the suite.
+const ReceiptFormat = 2
 
 // OwnerSafedep is the owner of every tool that a user receipt names.
 const OwnerSafedep = "safedep"
@@ -57,9 +57,12 @@ type Action struct {
 
 // Receipt records what the CLI wrote for one tool.
 type Receipt struct {
-	Format  int      `json:"format"`
-	Tool    string   `json:"tool"`
-	Version string   `json:"version"`
+	Format  int    `json:"format"`
+	Tool    string `json:"tool"`
+	Version string `json:"version"`
+	// Suite is the suite of the tool manifest that names Version as the
+	// version of the tool. It is empty for any other version.
+	Suite   string   `json:"suite,omitempty"`
 	Owner   string   `json:"owner"`
 	Actions []Action `json:"actions"`
 }
@@ -75,6 +78,9 @@ var (
 	ErrReceiptTooNew = errors.New("toolcache: receipt format is newer than this CLI")
 	// ErrNoReceipt is returned when the CLI has no receipt for a tool.
 	ErrNoReceipt = errors.New("toolcache: no receipt")
+	// ErrReceiptChanged is returned when the receipt no longer names the
+	// version that the caller read before, because another run changed it.
+	ErrReceiptChanged = errors.New("toolcache: another run changed the receipt")
 	// ErrNotOwned is returned when a path that the CLI would write holds a
 	// file that another owner placed. The CLI never follows or replaces such
 	// a path.
@@ -109,6 +115,13 @@ func checkName(kind, name string, pattern *regexp.Regexp) error {
 	return nil
 }
 
+func checkSuite(suite string) error {
+	if suite == "" {
+		return nil
+	}
+	return checkName("suite", suite, versionPattern)
+}
+
 func checkTool(tool string) error {
 	return checkName("tool", tool, toolPattern)
 }
@@ -141,6 +154,9 @@ func parseReceipt(data []byte) (Receipt, error) {
 		if r.Owner != OwnerSafedep {
 			return Receipt{}, fmt.Errorf("%w: owner %q", ErrInvalidReceipt, r.Owner)
 		}
+	}
+	if err := checkSuite(r.Suite); err != nil {
+		return Receipt{}, fmt.Errorf("%w: %w", ErrInvalidReceipt, err)
 	}
 	for _, a := range r.Actions {
 		if err := checkAction(a); err != nil {
@@ -181,7 +197,6 @@ func encodeReceipt(r Receipt) ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
-// readReceipt returns ErrNoReceipt when the file does not exist.
 func readReceipt(path string) (Receipt, error) {
 	data, err := safefile.ReadRegular(path)
 	if errors.Is(err, fs.ErrNotExist) {

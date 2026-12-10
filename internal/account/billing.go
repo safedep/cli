@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/huh"
+	"github.com/spf13/pflag"
 )
 
 // BillingDetails are the fields of the billing profile of a tenant. A trial
@@ -20,6 +21,20 @@ type BillingDetails struct {
 	Line1   string
 	Line2   string
 	TaxID   string
+}
+
+// AddBillingFlags adds the billing flags that fill d. MissingBillingFlags
+// names the same flags.
+func AddBillingFlags(fl *pflag.FlagSet, d *BillingDetails) {
+	fl.StringVar(&d.Name, "company", "", "company or customer name")
+	fl.StringVar(&d.Phone, "phone", "", "contact phone number")
+	fl.StringVar(&d.Country, "country", "", "billing country (ISO 3166-1 alpha-2, e.g. US)")
+	fl.StringVar(&d.State, "state", "", "billing state/region (ISO 3166-2, e.g. CA), empty if the country has no states")
+	fl.StringVar(&d.City, "city", "", "billing city")
+	fl.StringVar(&d.Postal, "postal", "", "billing postal code")
+	fl.StringVar(&d.Line1, "line1", "", "billing address line 1")
+	fl.StringVar(&d.Line2, "line2", "", "billing address line 2 (optional)")
+	fl.StringVar(&d.TaxID, "tax-id", "", "tax ID (optional)")
 }
 
 // MissingBillingFlags returns the flag of each required field that is empty.

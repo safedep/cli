@@ -103,8 +103,6 @@ func (s *Store) ownsRecordedLink(tool string, a Action) (bool, error) {
 	return err == nil && target == a.Target, nil
 }
 
-// linkTarget returns the clean, absolute path that the symbolic link at path
-// points at.
 func linkTarget(path string) (string, error) {
 	target, err := os.Readlink(path)
 	if err != nil {
@@ -251,7 +249,6 @@ func oldCopyPrefix(path string) string {
 	return filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".old-")
 }
 
-// randomText matches the output of rand.Text.
 var randomText = regexp.MustCompile(`^[A-Z2-7]{26}$`)
 
 // removeOldCopies deletes the copies that an earlier update moved aside. A

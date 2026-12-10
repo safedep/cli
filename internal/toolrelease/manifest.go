@@ -17,6 +17,7 @@ import (
 	"github.com/safedep/dry/release/verifier"
 	"github.com/safedep/dry/safefile"
 
+	"github.com/safedep/cli/internal/config"
 	"github.com/safedep/cli/internal/toolcache"
 )
 
@@ -34,6 +35,16 @@ type Dirs struct {
 	Cache string
 	// State keeps the floor record, so a purge of the cache keeps the floor.
 	State string
+}
+
+// UserDirs returns the folders of the user of layout: the cache folder of the
+// CLI, and the folder that holds the user tool cache.
+func UserDirs(layout toolcache.Layout) (Dirs, error) {
+	cacheDir, err := config.CacheDir()
+	if err != nil {
+		return Dirs{}, err
+	}
+	return Dirs{Cache: cacheDir, State: filepath.Dir(layout.Tools)}, nil
 }
 
 // Client reads the tool manifest and the tool releases of one host.
@@ -86,12 +97,20 @@ type floorRecord struct {
 
 var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+func (d Dirs) cachePath() string {
+	return filepath.Join(d.Cache, "manifest", channel+".json")
+}
+
+func (d Dirs) floorPath() string {
+	return filepath.Join(d.State, "manifest", channel+".json")
+}
+
 func (c *Client) cachePath() string {
-	return filepath.Join(c.dirs.Cache, "manifest", channel+".json")
+	return c.dirs.cachePath()
 }
 
 func (c *Client) floorPath() string {
-	return filepath.Join(c.dirs.State, "manifest", channel+".json")
+	return c.dirs.floorPath()
 }
 
 // SyncManifest fetches, verifies and stores the manifest of the channel. A
@@ -169,9 +188,13 @@ func (c *Client) lockFloor(ctx context.Context) (func(), error) {
 	return unlock, nil
 }
 
-// A nil record means that the CLI has not verified a manifest of the channel yet.
 func (c *Client) floor() (*verifier.Stored, error) {
-	data, err := safefile.ReadRegular(c.floorPath())
+	return readFloor(c.floorPath())
+}
+
+// A nil record means that the CLI has not verified a manifest of the channel yet.
+func readFloor(path string) (*verifier.Stored, error) {
+	data, err := safefile.ReadRegular(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -179,18 +202,27 @@ func (c *Client) floor() (*verifier.Stored, error) {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidFloor, err)
 	}
 	var r floorRecord
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&r); err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrInvalidFloor, c.floorPath(), err)
-	}
-	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("%w: %s: data after the record", ErrInvalidFloor, c.floorPath())
+	if err := decodeStrict(data, &r); err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrInvalidFloor, path, err)
 	}
 	if r.Channel != channel || r.Serial == 0 || !digestPattern.MatchString(r.Digest) {
-		return nil, fmt.Errorf("%w: %s", ErrInvalidFloor, c.floorPath())
+		return nil, fmt.Errorf("%w: %s", ErrInvalidFloor, path)
 	}
 	return &verifier.Stored{Serial: r.Serial, Digest: r.Digest}, nil
+}
+
+// The CLI writes the floor record and the cache, so a field it does not
+// know or data after the value means that someone else changed the file.
+func decodeStrict(data []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return errors.New("data after the value")
+	}
+	return nil
 }
 
 func writePrivate(name string, data []byte) error {

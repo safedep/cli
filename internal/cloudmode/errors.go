@@ -41,6 +41,9 @@ func (e *ManagedEndpointError) Code() string { return CodeManagedEndpoint }
 // ExitCode is the exit code that the command returns for this refusal.
 func (e *ManagedEndpointError) ExitCode() int { return toolowner.ExitCodeRefused }
 
+// Refusal marks the error as a refusal of the CLI that changed nothing.
+func (e *ManagedEndpointError) Refusal() {}
+
 // CodeUntrustedManagedSource is the issue code of a user-scope command that
 // refused because an account other than the system account can change a
 // managed source.
@@ -77,3 +80,39 @@ func (e *UntrustedManagedSourceError) Code() string { return CodeUntrustedManage
 
 // ExitCode is the exit code that the command returns for this refusal.
 func (e *UntrustedManagedSourceError) ExitCode() int { return toolowner.ExitCodeRefused }
+
+// Refusal marks the error as a refusal of the CLI that changed nothing.
+func (e *UntrustedManagedSourceError) Refusal() {}
+
+// CodeNoKeychain is the issue code of a sign-in on a machine with no OS
+// keychain, where the person did not allow the plaintext file.
+const CodeNoKeychain = "NO_KEYCHAIN"
+
+// NoKeychainError is the refusal of a sign-in on a machine with no OS
+// keychain, such as a headless Linux host with no Secret Service. The
+// command changed nothing.
+type NoKeychainError struct{}
+
+var _ usefulerror.UsefulError = (*NoKeychainError)(nil)
+
+func (e *NoKeychainError) Error() string { return e.HumanError() }
+
+func (e *NoKeychainError) HumanError() string {
+	return "This machine has no OS keychain to keep the SafeDep credential. safedep changed nothing"
+}
+
+func (e *NoKeychainError) Help() string {
+	return "Run the command again with --insecure-keychain-fallback to keep the credential in a file that only your user can read"
+}
+
+func (e *NoKeychainError) AdditionalHelp() string { return "" }
+
+func (e *NoKeychainError) ReferenceURL() string { return "" }
+
+func (e *NoKeychainError) Code() string { return CodeNoKeychain }
+
+// ExitCode is the exit code that the command returns for this refusal.
+func (e *NoKeychainError) ExitCode() int { return toolowner.ExitCodeRefused }
+
+// Refusal marks the error as a refusal of the CLI that changed nothing.
+func (e *NoKeychainError) Refusal() {}

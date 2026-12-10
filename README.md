@@ -53,6 +53,11 @@ Download prebuilt binaries for Linux, macOS, and Windows from the
 
 </details>
 
+At a terminal, the CLI shows at most one notice a day when the cached tool manifest names a newer CLI.
+The notice names the update command of the tool that installed your copy. Agent mode, `-o json`, a
+stderr that is not a terminal, and a managed endpoint show no notice. An agent reads the same facts
+from [`safedep tool list -o json`](./docs/cmd/tool-list.md).
+
 ## Get started
 
 ```bash
@@ -205,8 +210,16 @@ Push SafeDep malware findings to external security tools. JFrog XRay is supporte
 | [`safedep integration jfrog cursor set`](./docs/cmd/integration-jfrog-cursor-set.md) | Set the JFrog feed cursor to a timestamp for the active profile |
 | [`safedep integration jfrog cursor remove`](./docs/cmd/integration-jfrog-cursor-remove.md) | Remove the saved JFrog feed cursor for the active profile |
 | [`safedep tool install`](./docs/cmd/tool-install.md) | Install safedep, pmg or vet for the current user |
+| [`safedep tool update`](./docs/cmd/tool-update.md) | Move the installed SafeDep tools to the newest suite |
+| [`safedep tool uninstall`](./docs/cmd/tool-uninstall.md) | Remove a SafeDep tool that safedep installed |
 | [`safedep tool manifest sync`](./docs/cmd/tool-manifest-sync.md) | Fetch and verify the signed tool manifest |
+| [`safedep tool list`](./docs/cmd/tool-list.md) | List the SafeDep tools and their install state |
+| [`safedep tool show`](./docs/cmd/tool-show.md) | Show the install state of one SafeDep tool |
+| [`safedep tool suite show`](./docs/cmd/tool-suite-show.md) | Show the tool versions of the suite |
+| [`safedep setup install`](./docs/cmd/setup-install.md) | Sign in, install the tools of a suite and set up each use case |
+| [`safedep setup status`](./docs/cmd/setup-status.md) | Show the SafeDep setup and its compliance for the current user |
 | [`safedep setup mcp install`](./docs/cmd/setup-mcp-install.md) | Guided onboarding: authenticate and configure AI agents |
+| [`safedep setup uninstall`](./docs/cmd/setup-uninstall.md) | Remove the SafeDep setup of the current user |
 | [`safedep version`](./docs/cmd/version.md) | Print CLI version |
 
 </details>

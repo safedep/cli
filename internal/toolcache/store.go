@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/safedep/dry/safefile"
 )
@@ -32,7 +33,9 @@ func New(layout Layout) *Store {
 type Release struct {
 	Tool    string
 	Version string
-	Files   []File
+	// Suite goes to the receipt. See Receipt.Suite.
+	Suite string
+	Files []File
 }
 
 // File is one file of a release.
@@ -51,6 +54,9 @@ func (r Release) check() error {
 		return err
 	}
 	if err := checkName("version", r.Version, versionPattern); err != nil {
+		return err
+	}
+	if err := checkSuite(r.Suite); err != nil {
 		return err
 	}
 	if len(r.Files) == 0 {
@@ -84,6 +90,26 @@ func (s *Store) Receipt(tool string) (Receipt, error) {
 		return Receipt{}, fmt.Errorf("%w: receipt of %s names %q", ErrInvalidReceipt, tool, r.Tool)
 	}
 	return r, nil
+}
+
+// Tools returns the name of each tool that has a receipt, sorted. A tool
+// cache that does not exist has none.
+func (s *Store) Tools() ([]string, error) {
+	entries, err := os.ReadDir(s.layout.Tools)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var tools []string
+	for _, e := range entries {
+		if !e.IsDir() || checkTool(e.Name()) != nil || !exists(s.layout.receiptPath(e.Name())) {
+			continue
+		}
+		tools = append(tools, e.Name())
+	}
+	return tools, nil
 }
 
 // Install puts rel in its version folder, writes the receipt, and points the
@@ -155,7 +181,7 @@ func (s *Store) Install(rel Release) (bool, error) {
 	}
 	stale := staleActions(old.Actions, actions)
 	replaced := replacedLinks(old.Actions, actions)
-	r := Receipt{Format: ReceiptFormat, Tool: rel.Tool, Version: rel.Version, Owner: OwnerSafedep}
+	r := Receipt{Format: ReceiptFormat, Tool: rel.Tool, Version: rel.Version, Suite: rel.Suite, Owner: OwnerSafedep}
 	// Setup actions stay last in each receipt that Install writes. Uninstall
 	// works in reverse order, so it undoes them while a link still runs the
 	// tool, also after an update that failed half way.
@@ -207,8 +233,6 @@ func replacedLinks(old, current []Action) []Action {
 	return replaced
 }
 
-// staleActions returns the paths of an earlier install that the new install
-// does not name, in their order.
 func staleActions(old, current []Action) []Action {
 	var stale []Action
 	for _, a := range old {
@@ -246,12 +270,41 @@ func (s *Store) RecordSetup(tool string, args []string) error {
 	return err
 }
 
+// RecordSuite sets the suite of the receipt of tool when the receipt names
+// version. It returns ErrReceiptChanged when another run changed the version.
+// The caller checks that the suite names that version.
+func (s *Store) RecordSuite(tool, version, suite string) error {
+	if err := checkSuite(suite); err != nil {
+		return err
+	}
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	r, err := s.Receipt(tool)
+	if err != nil {
+		return err
+	}
+	if r.Version != version {
+		return fmt.Errorf("%w: %s is at %s, not %s", ErrReceiptChanged, tool, r.Version, version)
+	}
+	r.Suite = suite
+	r.Format = ReceiptFormat
+	_, err = writeReceipt(s.layout.receiptPath(tool), r)
+	return err
+}
+
 // UninstallResult lists what Uninstall removed, and what the receipt names
 // but Uninstall left: a link or a copy that another owner changed, or a
 // folder that holds files the CLI did not place.
 type UninstallResult struct {
 	Removed []string
 	Kept    []string
+	// Leftover lists each copy of the running CLI that moved aside on
+	// Windows and that the CLI could not delete. A person deletes it after
+	// the CLI exits.
+	Leftover []string
 }
 
 // Uninstall undoes the receipt of tool in reverse order. It hands each setup
@@ -303,9 +356,13 @@ func (s *Store) undoAll(tool string, actions []Action, setup func(Action) error)
 			err = setup(a)
 		default:
 			var removed bool
-			removed, err = s.undo(tool, a)
+			var leftover string
+			removed, leftover, err = s.undo(tool, a)
 			if removed {
 				res.Removed = append(res.Removed, a.Path)
+			}
+			if leftover != "" {
+				res.Leftover = append(res.Leftover, leftover)
 			} else if err == nil && exists(a.Path) {
 				kept = append(kept, a)
 			}
@@ -332,47 +389,52 @@ func (r UninstallResult) withKept(kept []Action) UninstallResult {
 // undo removes the path of one action. It checks the path again, because a
 // receipt is a file in the home folder that anything running as the user
 // can edit. It returns false for a path that it leaves.
-func (s *Store) undo(tool string, a Action) (bool, error) {
+func (s *Store) undo(tool string, a Action) (bool, string, error) {
 	toolDir := s.layout.toolDir(tool)
 	switch a.Kind {
 	case ActionFile:
 		if !safefile.Within(toolDir, a.Path) || a.Path == toolDir {
-			return false, fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, toolDir)
+			return false, "", fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, toolDir)
 		}
 		owns, err := s.ownsFile(tool, a)
 		if err != nil || !owns {
-			return false, err
+			return false, "", err
 		}
-		return removeIn(toolDir, a.Path)
+		removed, err := removeIn(toolDir, a.Path)
+		return removed, "", err
 	case ActionDir:
 		if !safefile.Within(toolDir, a.Path) || a.Path == toolDir {
-			return false, fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, toolDir)
+			return false, "", fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, toolDir)
 		}
 		if !s.resolvesInToolDir(tool, a.Path) {
-			return false, nil
+			return false, "", nil
 		}
 		// A person can put a file where the CLI made a folder. The file is
 		// not the CLI's, so it stays.
 		if info, err := os.Lstat(a.Path); err == nil && !info.IsDir() {
-			return false, nil
+			return false, "", nil
 		}
 		removed, err := removeIn(toolDir, a.Path)
 		if err != nil && hasEntries(a.Path) {
 			// A folder with files that the CLI did not place stays.
-			return false, nil
+			return false, "", nil
 		}
-		return removed, err
+		return removed, "", err
 	case ActionLink, ActionCopy:
 		if filepath.Dir(a.Path) != s.layout.Links {
-			return false, fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, s.layout.Links)
+			return false, "", fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, s.layout.Links)
 		}
 		owns, err := s.ownsRecordedLink(tool, a)
 		if err != nil || !owns {
-			return false, err
+			return false, "", err
 		}
-		return removeIn(s.layout.Links, a.Path)
+		if a.Kind == ActionCopy && s.layout.windows() && s.runs(a.Path) {
+			return removeRunningCopy(a.Path)
+		}
+		removed, err := removeIn(s.layout.Links, a.Path)
+		return removed, "", err
 	default:
-		return false, fmt.Errorf("%w: a tool receipt names a %s action", ErrInvalidReceipt, a.Kind)
+		return false, "", fmt.Errorf("%w: a tool receipt names a %s action", ErrInvalidReceipt, a.Kind)
 	}
 }
 
@@ -402,7 +464,6 @@ func (s *Store) ownsFile(tool string, a Action) (bool, error) {
 	return digest != "" && digest == a.SHA256, nil
 }
 
-// hasEntries reports whether path is a folder that holds at least one entry.
 func hasEntries(path string) bool {
 	entries, err := os.ReadDir(path)
 	return err == nil && len(entries) > 0
@@ -467,6 +528,51 @@ func placeFile(dest, src, digest string, checkMode bool) (bool, error) {
 	return err == nil, err
 }
 
+// VerifiedFile returns the path of the file name in the version folder that
+// the receipt of tool names. It returns false when the receipt does not
+// name that file, or when the file no longer has the digest of the receipt.
+func (s *Store) VerifiedFile(tool, name string) (string, bool) {
+	r, err := s.Receipt(tool)
+	if err != nil {
+		return "", false
+	}
+	path := filepath.Join(s.layout.versionDir(tool, r.Version), name)
+	for _, a := range r.Actions {
+		if a.Kind == ActionFile && a.Path == path {
+			owns, err := s.ownsFile(tool, a)
+			if err != nil || !owns {
+				return "", false
+			}
+			return path, true
+		}
+	}
+	return "", false
+}
+
+// CheckFiles reports whether each file of the receipt of tool is in its
+// version folder, and whether each one has the digest of the receipt. On
+// Windows the link folder holds a copy, so the copy alone does not show that
+// the cached file is there.
+func (s *Store) CheckFiles(tool string) (present, intact bool) {
+	r, err := s.Receipt(tool)
+	if err != nil {
+		return false, false
+	}
+	present, intact = true, true
+	for _, a := range r.Actions {
+		if a.Kind != ActionFile {
+			continue
+		}
+		if _, err := os.Lstat(a.Path); err != nil {
+			present = false
+		}
+		if owns, err := s.ownsFile(tool, a); err != nil || !owns {
+			intact = false
+		}
+	}
+	return present, intact
+}
+
 // Owns reports whether path, an entry that PATH names, is the link or the
 // copy that the receipt of tool names, whether a link still points at the
 // file of the receipt, and whether that file still has the digest of the
@@ -502,6 +608,29 @@ func (s *Store) Owns(tool, path string) bool {
 		}
 	}
 	return false
+}
+
+// Holds reports whether path is a file of tool in the user tool cache, or the
+// link or the copy that the receipt of tool names. A running CLI that an
+// update replaced runs from a file that the update removed, and
+// os.Executable still names that file. Holds accepts it in the tool folder.
+func (s *Store) Holds(tool, path string) bool {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil && s.resolvesInToolDir(tool, resolved) {
+		return true
+	}
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) && s.namesToolDir(tool, path) {
+		return true
+	}
+	return s.Owns(tool, path)
+}
+
+func (s *Store) namesToolDir(tool, path string) bool {
+	dir := s.layout.toolDir(tool)
+	if safefile.Within(dir, filepath.Clean(path)) {
+		return true
+	}
+	root, err := filepath.EvalSymlinks(dir)
+	return err == nil && safefile.Within(root, filepath.Clean(path))
 }
 
 // samePath also accepts two paths that reach one directory entry, such as
@@ -547,3 +676,22 @@ var fileDigest = safefile.SHA256
 // removeIn removes one file or link in a folder. A test replaces it to fail
 // a removal, which Windows does when a program holds the file open.
 var removeIn = safefile.RemoveIn
+
+// InstallTime returns the time when the CLI last wrote a file in the version
+// folder of r, or the zero time when the folder does not exist.
+func (s *Store) InstallTime(r Receipt) (time.Time, error) {
+	if err := checkTool(r.Tool); err != nil {
+		return time.Time{}, err
+	}
+	if err := checkName("version", r.Version, versionPattern); err != nil {
+		return time.Time{}, err
+	}
+	info, err := os.Lstat(s.layout.versionDir(r.Tool, r.Version))
+	if errors.Is(err, fs.ErrNotExist) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	return info.ModTime(), nil
+}

@@ -5,237 +5,25 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net"
 	"os"
-	"slices"
-	"sync"
 	"testing"
 	"time"
 
-	ctv1grpc "buf.build/gen/go/safedep/api/grpc/go/safedep/services/controltower/v1/controltowerv1grpc"
 	msgv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/controltower/v1"
 	ctv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/services/controltower/v1"
 	cliauth "github.com/safedep/cli/internal/auth"
 	"github.com/safedep/cli/internal/cloudmode"
+	"github.com/safedep/cli/internal/testutil/controlplane"
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/tui/output"
 	"github.com/safedep/dry/usefulerror"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
-	"google.golang.org/grpc/test/bufconn"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-const (
-	acme      = "acme.safedep.io"
-	tenantHdr = "x-tenant-id"
-	tokenHdr  = "x-test-token"
-)
-
-// fakeTenant is what the fake control plane knows about one tenant.
-type fakeTenant struct {
-	owner          bool
-	status         msgv1.SubscriptionAccountStatus
-	trialUsed      bool
-	features       []msgv1.Feature
-	billingProfile bool
-}
-
-// fakeCloud is the state of an in-process control plane. The fake services
-// read and change it, and the tests assert on it.
-type fakeCloud struct {
-	mu      sync.Mutex
-	tenants map[string]*fakeTenant
-
-	activateErr error
-	// billingRefusal is the message of a field that the billing provider
-	// refuses. An empty value accepts the billing profile.
-	billingRefusal string
-	// lateEntitlements keeps a new trial out of the status reads, as a
-	// webhook of the billing provider that does not come.
-	lateEntitlements bool
-
-	// refusedToken is a sign-in token that the user service answers with
-	// Unauthenticated, as for an expired or revoked token.
-	refusedToken string
-
-	onboarded      []*ctv1.OnboardUserRequest
-	apiKeysCreated int
-	billingCreated []BillingDetails
-	trialsStarted  []string
-}
-
-func (f *fakeCloud) tenant(ctx context.Context) *fakeTenant {
-	md, _ := metadata.FromIncomingContext(ctx)
-	if v := md.Get(tenantHdr); len(v) > 0 {
-		return f.tenants[v[0]]
-	}
-	return nil
-}
-
-type fakeUsers struct {
-	ctv1grpc.UnimplementedUserServiceServer
-	*fakeCloud
-}
-
-func (f fakeUsers) GetUserInfo(ctx context.Context, _ *ctv1.GetUserInfoRequest) (*ctv1.GetUserInfoResponse, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	md, _ := metadata.FromIncomingContext(ctx)
-	if f.refusedToken != "" && slices.Contains(md.Get(tokenHdr), f.refusedToken) {
-		return nil, status.Error(codes.Unauthenticated, "token expired")
-	}
-	res := &ctv1.GetUserInfoResponse{}
-	for domain, t := range f.tenants {
-		level := msgv1.AccessLevel_ACCESS_LEVEL_MEMBER
-		if t.owner {
-			level = msgv1.AccessLevel_ACCESS_LEVEL_OWNER
-		}
-		res.Access = append(res.Access, &msgv1.Access{Level: level, Tenant: &msgv1.Tenant{Domain: domain}})
-	}
-	return res, nil
-}
-
-type fakeOnboarding struct {
-	ctv1grpc.UnimplementedOnboardingServiceServer
-	*fakeCloud
-}
-
-func (f fakeOnboarding) OnboardUser(_ context.Context, req *ctv1.OnboardUserRequest) (*ctv1.OnboardUserResponse, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.onboarded = append(f.onboarded, req)
-	f.tenants[req.GetOrganizationDomain()] = &fakeTenant{owner: true}
-	return &ctv1.OnboardUserResponse{Tenant: &msgv1.Tenant{Domain: req.GetOrganizationDomain()}}, nil
-}
-
-type fakeAPIKeys struct {
-	ctv1grpc.UnimplementedApiKeyServiceServer
-	*fakeCloud
-}
-
-func (f fakeAPIKeys) CreateApiKey(context.Context, *ctv1.CreateApiKeyRequest) (*ctv1.CreateApiKeyResponse, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.apiKeysCreated++
-	return &ctv1.CreateApiKeyResponse{Key: "sk-new", KeyId: "key-new",
-		ExpiresAt: timestamppb.New(time.Now().Add(90 * 24 * time.Hour))}, nil
-}
-
-type fakeSubscriptions struct {
-	ctv1grpc.UnimplementedSubscriptionServiceServer
-	*fakeCloud
-}
-
-func (f fakeSubscriptions) GetSubscriptionAccountStatus(ctx context.Context, _ *ctv1.GetSubscriptionAccountStatusRequest,
-) (*ctv1.GetSubscriptionAccountStatusResponse, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	t := f.tenant(ctx)
-	if t == nil {
-		return nil, status.Error(codes.PermissionDenied, "no tenant")
-	}
-	res := &ctv1.GetSubscriptionAccountStatusResponse{Status: t.status}
-	if t.trialUsed {
-		res.HistoricalTrialStatus = &ctv1.GetSubscriptionAccountStatusResponse_TrialStatus{DaysRemaining: 0}
-	}
-	for _, feat := range t.features {
-		res.Entitlements = append(res.Entitlements, &ctv1.GetSubscriptionAccountStatusResponse_EntitlementWithAttributes{
-			Entitlement: &msgv1.Entitlement{Feature: feat},
-		})
-	}
-	return res, nil
-}
-
-func (f fakeSubscriptions) ActivateTrialSubscription(ctx context.Context, _ *ctv1.ActivateTrialSubscriptionRequest,
-) (*ctv1.ActivateTrialSubscriptionResponse, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.activateErr != nil {
-		return nil, f.activateErr
-	}
-	md, _ := metadata.FromIncomingContext(ctx)
-	f.trialsStarted = append(f.trialsStarted, md.Get(tenantHdr)...)
-	if !f.lateEntitlements {
-		t := f.tenant(ctx)
-		t.status = msgv1.SubscriptionAccountStatus_SUBSCRIPTION_ACCOUNT_STATUS_ACTIVE_TRIAL
-		t.trialUsed = true
-		t.features = []msgv1.Feature{msgv1.Feature_FEATURE_ENDPOINT_SYNC, msgv1.Feature_FEATURE_POLICY_MANAGEMENT}
-	}
-	return &ctv1.ActivateTrialSubscriptionResponse{}, nil
-}
-
-type fakeBilling struct {
-	ctv1grpc.UnimplementedBillingServiceServer
-	*fakeCloud
-}
-
-func (f fakeBilling) GetBillingCustomer(ctx context.Context, _ *ctv1.GetBillingCustomerRequest,
-) (*ctv1.GetBillingCustomerResponse, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if !f.tenant(ctx).billingProfile {
-		return nil, status.Error(codes.NotFound, "no billing customer")
-	}
-	return &ctv1.GetBillingCustomerResponse{}, nil
-}
-
-func (f fakeBilling) CreateBillingCustomer(ctx context.Context, req *ctv1.CreateBillingCustomerRequest,
-) (*ctv1.CreateBillingCustomerResponse, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.billingRefusal != "" {
-		res := &ctv1.CreateBillingCustomerResponse{}
-		refusal := &msgv1.BillingProviderError{}
-		refusal.SetMessage(f.billingRefusal)
-		res.SetErrors([]*msgv1.BillingProviderError{refusal})
-		return res, nil
-	}
-	f.tenant(ctx).billingProfile = true
-	f.billingCreated = append(f.billingCreated, BillingDetails{
-		Name: req.GetCustomerName(), Phone: req.GetCustomerPhone(), Country: req.GetCustomerBillingAddressCountry(),
-		State: req.GetCustomerBillingAddressState(), City: req.GetCustomerBillingAddressCity(),
-		Postal: req.GetCustomerBillingAddressPostalCode(), Line1: req.GetCustomerBillingAddressLine_1(),
-		Line2: req.GetCustomerBillingAddressLine_2(), TaxID: req.GetCustomerTaxId(),
-	})
-	return &ctv1.CreateBillingCustomerResponse{}, nil
-}
-
-// serve starts the fake control plane and returns a ConnFor that sends the
-// tenant in the header, as the real connection does.
-func serve(t *testing.T, fc *fakeCloud) cliauth.ControlPlaneConnFunc {
-	t.Helper()
-	lis := bufconn.Listen(1 << 20)
-	srv := grpc.NewServer()
-	ctv1grpc.RegisterUserServiceServer(srv, fakeUsers{fakeCloud: fc})
-	ctv1grpc.RegisterOnboardingServiceServer(srv, fakeOnboarding{fakeCloud: fc})
-	ctv1grpc.RegisterApiKeyServiceServer(srv, fakeAPIKeys{fakeCloud: fc})
-	ctv1grpc.RegisterSubscriptionServiceServer(srv, fakeSubscriptions{fakeCloud: fc})
-	ctv1grpc.RegisterBillingServiceServer(srv, fakeBilling{fakeCloud: fc})
-	go func() { _ = srv.Serve(lis) }()
-	t.Cleanup(srv.Stop)
-
-	return func(token, tenant string) (*grpc.ClientConn, error) {
-		return grpc.NewClient("passthrough://bufnet",
-			grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
-			grpc.WithTransportCredentials(insecure.NewCredentials()),
-			grpc.WithUnaryInterceptor(func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn,
-				invoker grpc.UnaryInvoker, opts ...grpc.CallOption,
-			) error {
-				if tenant != "" {
-					ctx = metadata.AppendToOutgoingContext(ctx, tenantHdr, tenant)
-				}
-				ctx = metadata.AppendToOutgoingContext(ctx, tokenHdr, token)
-				return invoker(ctx, method, req, reply, cc, opts...)
-			}),
-		)
-	}
-}
+const acme = "acme.safedep.io"
 
 var fullBilling = BillingDetails{
 	Name: "Acme", Phone: "+1 555 0100", Country: "US", State: "CA", City: "San Jose", Postal: "95113", Line1: "1 Main St",
@@ -250,6 +38,7 @@ func free() msgv1.SubscriptionAccountStatus {
 // in SafeDep Cloud and in the keychain.
 func TestEnsure(t *testing.T) {
 	trialLine := []string{"Start the 30-day SafeDep trial for " + acme}
+	signInLine := []string{SignInPlanLine}
 	freeFeatures := []msgv1.Feature{msgv1.Feature_FEATURE_STANDARD_DASHBOARD, msgv1.Feature_FEATURE_TOOL_SYNC}
 	allFeatures := []msgv1.Feature{msgv1.Feature_FEATURE_ENDPOINT_SYNC, msgv1.Feature_FEATURE_POLICY_MANAGEMENT}
 	notInPlan := []string{"PLAN_FEATURE_MISSING endpoint-sync safedep subscription create",
@@ -259,12 +48,13 @@ func TestEnsure(t *testing.T) {
 		name        string
 		in          Input
 		stored      bool // a complete sign-in of acme is in the keychain
-		tenant      *fakeTenant
+		tenant      *controlplane.Tenant
 		activateErr error
 		refusal     string
 		billing     *BillingDetails // what the billing prompt returns, when not fullBilling
 		late        bool
-		decline     bool
+		declineAt   int  // the confirmation that the person does not accept, from 1
+		noCloudFile bool // the flow stops after the person accepts the plan
 		writeErr    error
 		managed     bool
 
@@ -273,10 +63,10 @@ func TestEnsure(t *testing.T) {
 		wantErr        error
 		wantCode       string
 		wantErrText    string
+		wantKept       string // the code of an error after a new sign-in that stays
 		wantResult     *Result
 		wantIssues     []string
-		wantLines      []string
-		wantConfirm    bool
+		wantConfirms   [][]string
 		wantTrials     []string
 		wantBilling    []BillingDetails
 		wantDeviceFlow int
@@ -287,29 +77,27 @@ func TestEnsure(t *testing.T) {
 			name:   "a tenant with a subscription gets no trial",
 			in:     Input{Interactive: true},
 			stored: true,
-			tenant: &fakeTenant{owner: true, status: msgv1.SubscriptionAccountStatus_SUBSCRIPTION_ACCOUNT_STATUS_ACTIVE,
-				features: allFeatures},
-			wantResult:  &Result{Tenant: acme, Owner: true, Subscription: "active", Cloud: CloudLinked},
-			wantConfirm: true,
+			tenant: &controlplane.Tenant{Owner: true, Status: msgv1.SubscriptionAccountStatus_SUBSCRIPTION_ACCOUNT_STATUS_ACTIVE,
+				Features: allFeatures},
+			wantResult:   &Result{Tenant: acme, Owner: true, Subscription: "active", Cloud: CloudLinked},
+			wantConfirms: [][]string{nil},
 		},
 		{
-			name:        "an Owner of a tenant with no subscription starts the trial in the plan",
-			in:          Input{Interactive: true},
-			stored:      true,
-			tenant:      &fakeTenant{owner: true, status: free(), features: freeFeatures},
-			wantResult:  &Result{Tenant: acme, Owner: true, Subscription: "active-trial", TrialStarted: true, Cloud: CloudLinked},
-			wantLines:   trialLine,
-			wantConfirm: true,
-			wantTrials:  []string{acme},
-			wantBilling: []BillingDetails{fullBilling},
+			name:         "an Owner of a tenant with no subscription starts the trial in the plan",
+			in:           Input{Interactive: true},
+			stored:       true,
+			tenant:       &controlplane.Tenant{Owner: true, Status: free(), Features: freeFeatures},
+			wantResult:   &Result{Tenant: acme, Owner: true, Subscription: "active-trial", TrialStarted: true, Cloud: CloudLinked},
+			wantConfirms: [][]string{trialLine},
+			wantTrials:   []string{acme},
+			wantBilling:  []BillingDetails{fullBilling},
 		},
 		{
 			name: "a new account signs up, owns the new tenant and starts the trial",
 			in:   Input{Interactive: true},
 			wantResult: &Result{Tenant: acme, Owner: true, SignedIn: true, Subscription: "active-trial",
 				TrialStarted: true, Cloud: CloudLinked},
-			wantLines:      trialLine,
-			wantConfirm:    true,
+			wantConfirms:   [][]string{signInLine, trialLine},
 			wantTrials:     []string{acme},
 			wantBilling:    []BillingDetails{fullBilling},
 			wantDeviceFlow: 1,
@@ -317,44 +105,42 @@ func TestEnsure(t *testing.T) {
 			wantNewAPIKey:  true,
 		},
 		{
-			name:        "a trial that SafeDep Cloud refuses is an issue, not an error",
-			in:          Input{Interactive: true},
-			stored:      true,
-			tenant:      &fakeTenant{owner: true, status: free(), features: freeFeatures, billingProfile: true},
-			activateErr: status.Error(codes.AlreadyExists, "trial already used"),
-			wantResult:  &Result{Tenant: acme, Owner: true, Subscription: "free", Cloud: CloudNotInPlan},
-			wantIssues:  append([]string{"TRIAL_USED  safedep subscription create"}, notInPlan...),
-			wantLines:   trialLine,
-			wantConfirm: true,
+			name:         "a trial that SafeDep Cloud refuses is an issue, not an error",
+			in:           Input{Interactive: true},
+			stored:       true,
+			tenant:       &controlplane.Tenant{Owner: true, Status: free(), Features: freeFeatures, BillingProfile: true},
+			activateErr:  status.Error(codes.AlreadyExists, "trial already used"),
+			wantResult:   &Result{Tenant: acme, Owner: true, Subscription: "free", Cloud: CloudNotInPlan},
+			wantIssues:   append([]string{"TRIAL_USED  safedep subscription create"}, notInPlan...),
+			wantConfirms: [][]string{trialLine},
 		},
 		{
-			name:        "a trial that SafeDep Cloud refuses for the role names the Owner command",
-			in:          Input{Interactive: true},
-			stored:      true,
-			tenant:      &fakeTenant{owner: true, status: free(), features: freeFeatures, billingProfile: true},
-			activateErr: status.Error(codes.PermissionDenied, "owner role required"),
-			wantResult:  &Result{Tenant: acme, Owner: true, Subscription: "free", Cloud: CloudNotInPlan},
-			wantIssues:  append([]string{"TRIAL_OWNER_REQUIRED  safedep subscription trial enable"}, notInPlan...),
-			wantLines:   trialLine,
-			wantConfirm: true,
+			name:         "a trial that SafeDep Cloud refuses for the role names the Owner command",
+			in:           Input{Interactive: true},
+			stored:       true,
+			tenant:       &controlplane.Tenant{Owner: true, Status: free(), Features: freeFeatures, BillingProfile: true},
+			activateErr:  status.Error(codes.PermissionDenied, "owner role required"),
+			wantResult:   &Result{Tenant: acme, Owner: true, Subscription: "free", Cloud: CloudNotInPlan},
+			wantIssues:   append([]string{"TRIAL_OWNER_REQUIRED  safedep subscription trial enable"}, notInPlan...),
+			wantConfirms: [][]string{trialLine},
 		},
 		{
-			name:        "a tenant whose trial ended is not in plan and gets no trial",
-			in:          Input{Interactive: true},
-			stored:      true,
-			tenant:      &fakeTenant{owner: true, status: free(), trialUsed: true, features: freeFeatures},
-			wantResult:  &Result{Tenant: acme, Owner: true, Subscription: "free", Cloud: CloudNotInPlan},
-			wantIssues:  append([]string{"TRIAL_USED  safedep subscription create"}, notInPlan...),
-			wantConfirm: true,
+			name:         "a tenant whose trial ended is not in plan and gets no trial",
+			in:           Input{Interactive: true},
+			stored:       true,
+			tenant:       &controlplane.Tenant{Owner: true, Status: free(), TrialUsed: true, Features: freeFeatures},
+			wantResult:   &Result{Tenant: acme, Owner: true, Subscription: "free", Cloud: CloudNotInPlan},
+			wantIssues:   append([]string{"TRIAL_USED  safedep subscription create"}, notInPlan...),
+			wantConfirms: [][]string{nil},
 		},
 		{
-			name:        "a person who is not an Owner gets the Owner command and no trial",
-			in:          Input{Interactive: true},
-			stored:      true,
-			tenant:      &fakeTenant{status: free(), features: freeFeatures},
-			wantResult:  &Result{Tenant: acme, Subscription: "free", Cloud: CloudNotInPlan},
-			wantIssues:  append([]string{"TRIAL_OWNER_REQUIRED  safedep subscription trial enable"}, notInPlan...),
-			wantConfirm: true,
+			name:         "a person who is not an Owner gets the Owner command and no trial",
+			in:           Input{Interactive: true},
+			stored:       true,
+			tenant:       &controlplane.Tenant{Status: free(), Features: freeFeatures},
+			wantResult:   &Result{Tenant: acme, Subscription: "free", Cloud: CloudNotInPlan},
+			wantIssues:   append([]string{"TRIAL_OWNER_REQUIRED  safedep subscription trial enable"}, notInPlan...),
+			wantConfirms: [][]string{nil},
 		},
 		{
 			name:        "with no terminal and no stored sign-in, the flow refuses and changes nothing",
@@ -362,99 +148,125 @@ func TestEnsure(t *testing.T) {
 			wantRefusal: IssueSignInRequired,
 		},
 		{
-			name:        "with no terminal, the trial does not start without --start-trial",
-			in:          Input{Yes: true},
-			stored:      true,
-			tenant:      &fakeTenant{owner: true, status: free(), features: freeFeatures},
-			wantResult:  &Result{Tenant: acme, Owner: true, Subscription: "free", Cloud: CloudNotInPlan},
-			wantIssues:  append([]string{"TRIAL_NOT_STARTED  --start-trial"}, notInPlan...),
-			wantConfirm: true,
+			name:         "with no terminal, the trial does not start without --start-trial",
+			in:           Input{Yes: true},
+			stored:       true,
+			tenant:       &controlplane.Tenant{Owner: true, Status: free(), Features: freeFeatures},
+			wantResult:   &Result{Tenant: acme, Owner: true, Subscription: "free", Cloud: CloudNotInPlan},
+			wantIssues:   append([]string{"TRIAL_NOT_STARTED  --start-trial"}, notInPlan...),
+			wantConfirms: [][]string{nil},
 		},
 		{
 			name:        "--start-trial with no terminal and a missing billing flag refuses before the plan",
 			in:          Input{Yes: true, StartTrial: true, Billing: BillingDetails{Name: "Acme"}},
 			stored:      true,
-			tenant:      &fakeTenant{owner: true, status: free(), features: freeFeatures},
+			tenant:      &controlplane.Tenant{Owner: true, Status: free(), Features: freeFeatures},
 			wantRefusal: IssueBillingDetailsMissing,
 			wantFix:     "--phone, --country, --city, --postal, --line1",
 		},
 		{
-			name:        "--start-trial with no terminal takes the billing details from the flags",
-			in:          Input{Yes: true, StartTrial: true, Billing: fullBilling},
-			stored:      true,
-			tenant:      &fakeTenant{owner: true, status: free(), features: freeFeatures},
-			wantResult:  &Result{Tenant: acme, Owner: true, Subscription: "active-trial", TrialStarted: true, Cloud: CloudLinked},
-			wantLines:   trialLine,
-			wantConfirm: true,
-			wantTrials:  []string{acme},
-			wantBilling: []BillingDetails{fullBilling},
+			name:         "--start-trial with no terminal takes the billing details from the flags",
+			in:           Input{Yes: true, StartTrial: true, Billing: fullBilling},
+			stored:       true,
+			tenant:       &controlplane.Tenant{Owner: true, Status: free(), Features: freeFeatures},
+			wantResult:   &Result{Tenant: acme, Owner: true, Subscription: "active-trial", TrialStarted: true, Cloud: CloudLinked},
+			wantConfirms: [][]string{trialLine},
+			wantTrials:   []string{acme},
+			wantBilling:  []BillingDetails{fullBilling},
 		},
 		{
 			name:           "--yes on a terminal creates no tenant",
 			in:             Input{Interactive: true, Yes: true},
 			wantRefusal:    IssueSignInRequired,
+			wantConfirms:   [][]string{signInLine},
+			noCloudFile:    true,
 			wantDeviceFlow: 1,
 		},
 		{
 			name:   "a trial whose entitlements do not come in time leaves the cloud link activating",
 			in:     Input{Interactive: true},
 			stored: true,
-			tenant: &fakeTenant{owner: true, status: free(), features: freeFeatures, billingProfile: true},
+			tenant: &controlplane.Tenant{Owner: true, Status: free(), Features: freeFeatures, BillingProfile: true},
 			late:   true,
 			wantResult: &Result{Tenant: acme, Owner: true, Subscription: "free", TrialStarted: true,
 				Cloud: CloudActivating},
-			wantLines:   trialLine,
-			wantConfirm: true,
-			wantTrials:  []string{acme},
+			wantConfirms: [][]string{trialLine},
+			wantTrials:   []string{acme},
 		},
 		{
-			name:        "a plan that the person does not accept starts no trial",
-			in:          Input{Interactive: true},
-			stored:      true,
-			tenant:      &fakeTenant{owner: true, status: free(), features: freeFeatures},
-			decline:     true,
-			wantErr:     ErrDeclined,
-			wantLines:   trialLine,
-			wantConfirm: true,
+			name:         "a plan that the person does not accept starts no trial",
+			in:           Input{Interactive: true},
+			stored:       true,
+			tenant:       &controlplane.Tenant{Owner: true, Status: free(), Features: freeFeatures},
+			declineAt:    1,
+			wantErr:      ErrDeclined,
+			wantConfirms: [][]string{trialLine},
 		},
 		{
-			name:        "a user cloud file that cannot be written stops the flow before the trial",
-			in:          Input{Interactive: true},
-			stored:      true,
-			tenant:      &fakeTenant{owner: true, status: free(), features: freeFeatures},
-			writeErr:    errors.New("cloudmode: write cloud.yml: no space left on device"),
-			wantErrText: "cloudmode: write cloud.yml: no space left on device",
-			wantLines:   trialLine,
-			wantConfirm: true,
+			// Nothing changed, so the refusal of the plan is true.
+			name:         "with no stored sign-in, a plan that the person does not accept signs in nowhere",
+			in:           Input{Interactive: true},
+			declineAt:    1,
+			wantErr:      ErrDeclined,
+			wantConfirms: [][]string{signInLine},
+		},
+		{
+			// The sign-up created a tenant and stored a key, so the error
+			// must not say that nothing changed.
+			name:           "a trial that the person does not accept after a new sign-up keeps the sign-in",
+			in:             Input{Interactive: true},
+			declineAt:      2,
+			wantKept:       IssueSignInKept,
+			wantConfirms:   [][]string{signInLine, trialLine},
+			wantDeviceFlow: 1,
+			wantOnboarded:  1,
+			wantNewAPIKey:  true,
+		},
+		{
+			name:           "a missing billing flag after a new sign-in on a terminal with --yes keeps the sign-in",
+			in:             Input{Interactive: true, Yes: true, StartTrial: true, Billing: BillingDetails{Name: "Acme"}},
+			tenant:         &controlplane.Tenant{Owner: true, Status: free(), Features: freeFeatures},
+			wantKept:       IssueBillingDetailsMissing,
+			wantConfirms:   [][]string{signInLine},
+			noCloudFile:    true,
+			wantDeviceFlow: 1,
+			wantNewAPIKey:  true,
+		},
+		{
+			name:         "a user cloud file that cannot be written stops the flow before the trial",
+			in:           Input{Interactive: true},
+			stored:       true,
+			tenant:       &controlplane.Tenant{Owner: true, Status: free(), Features: freeFeatures},
+			writeErr:     errors.New("cloudmode: write cloud.yml: no space left on device"),
+			wantErrText:  "cloudmode: write cloud.yml: no space left on device",
+			wantConfirms: [][]string{trialLine},
 		},
 		{
 			// No per-user credential may exist where IT controls the
 			// credential, so the refusal comes before the sign-in.
 			name:     "a managed endpoint refuses before the sign-in",
 			in:       Input{Interactive: true},
-			tenant:   &fakeTenant{owner: true, status: free(), features: freeFeatures},
+			tenant:   &controlplane.Tenant{Owner: true, Status: free(), Features: freeFeatures},
 			managed:  true,
 			wantCode: cloudmode.CodeManagedEndpoint,
 		},
 		{
-			name:        "a billing prompt that leaves a required field empty starts no trial",
-			in:          Input{Interactive: true},
-			stored:      true,
-			tenant:      &fakeTenant{owner: true, status: free(), features: freeFeatures},
-			billing:     &BillingDetails{Name: "Acme"},
-			wantErrText: "account: missing billing details: --phone, --country, --city, --postal, --line1",
-			wantLines:   trialLine,
-			wantConfirm: true,
+			name:         "a billing prompt that leaves a required field empty starts no trial",
+			in:           Input{Interactive: true},
+			stored:       true,
+			tenant:       &controlplane.Tenant{Owner: true, Status: free(), Features: freeFeatures},
+			billing:      &BillingDetails{Name: "Acme"},
+			wantErrText:  "account: missing billing details: --phone, --country, --city, --postal, --line1",
+			wantConfirms: [][]string{trialLine},
 		},
 		{
-			name:        "a billing profile that the billing provider refuses starts no trial",
-			in:          Input{Interactive: true},
-			stored:      true,
-			tenant:      &fakeTenant{owner: true, status: free(), features: freeFeatures},
-			refusal:     "invalid postal code",
-			wantErrText: "account: the billing provider refused the billing profile: invalid postal code",
-			wantLines:   trialLine,
-			wantConfirm: true,
+			name:         "a billing profile that the billing provider refuses starts no trial",
+			in:           Input{Interactive: true},
+			stored:       true,
+			tenant:       &controlplane.Tenant{Owner: true, Status: free(), Features: freeFeatures},
+			refusal:      "invalid postal code",
+			wantErrText:  "account: the billing provider refused the billing profile: invalid postal code",
+			wantConfirms: [][]string{trialLine},
 		},
 	}
 
@@ -463,10 +275,10 @@ func TestEnsure(t *testing.T) {
 			output.SetWriters(io.Discard, &bytes.Buffer{})
 			t.Cleanup(func() { output.SetWriters(os.Stdout, os.Stderr) })
 
-			fc := &fakeCloud{tenants: map[string]*fakeTenant{}, activateErr: tc.activateErr, lateEntitlements: tc.late,
-				billingRefusal: tc.refusal}
+			fc := &controlplane.Cloud{Tenants: map[string]*controlplane.Tenant{}, ActivateErr: tc.activateErr, LateEntitlements: tc.late,
+				BillingRefusal: tc.refusal}
 			if tc.tenant != nil {
-				fc.tenants[acme] = tc.tenant
+				fc.Tenants[acme] = tc.tenant
 			}
 
 			opts := []cloud.KeychainOption{
@@ -487,10 +299,9 @@ func TestEnsure(t *testing.T) {
 			}
 
 			var (
-				deviceFlows   int
-				confirmCalled bool
-				confirmLines  []string
-				cloudFile     []string
+				deviceFlows int
+				confirms    [][]string
+				cloudFile   []string
 			)
 			deps := Deps{
 				Store:        store,
@@ -501,7 +312,7 @@ func TestEnsure(t *testing.T) {
 					deviceFlows++
 					return &cliauth.DeviceFlowResult{AccessToken: "access-new", RefreshToken: "refresh-new"}, nil
 				},
-				ConnFor: serve(t, fc),
+				ConnFor: controlplane.Serve(t, fc),
 				CheckUserScope: func() error {
 					if tc.managed {
 						return &cloudmode.ManagedEndpointError{Source: "/etc/safedep/cloud.yml"}
@@ -525,8 +336,8 @@ func TestEnsure(t *testing.T) {
 						return fullBilling, nil
 					},
 					Confirm: func(lines []string) (bool, error) {
-						confirmCalled, confirmLines = true, lines
-						return !tc.decline, nil
+						confirms = append(confirms, lines)
+						return len(confirms) != tc.declineAt, nil
 					},
 				},
 				TrialWait: 200 * time.Millisecond,
@@ -543,6 +354,14 @@ func TestEnsure(t *testing.T) {
 				assert.Contains(t, refusal.Fix, tc.wantFix)
 			case tc.wantErr != nil:
 				require.ErrorIs(t, err, tc.wantErr)
+			case tc.wantKept != "":
+				require.Error(t, err)
+				assert.NotErrorAs(t, err, new(*Refusal), "a refusal says that nothing changed")
+				assert.NotErrorIs(t, err, ErrDeclined, "a declined plan says that nothing changed")
+				assert.ErrorContains(t, err, "The sign-in to "+acme+" stays stored")
+				uerr, ok := usefulerror.AsUsefulError(err)
+				require.True(t, ok, "error %v", err)
+				assert.Equal(t, tc.wantKept, uerr.Code())
 			case tc.wantCode != "":
 				uerr, ok := usefulerror.AsUsefulError(err)
 				require.True(t, ok, "error %v", err)
@@ -557,16 +376,15 @@ func TestEnsure(t *testing.T) {
 				assert.Equal(t, tc.wantIssues, issueKeys(issues))
 			}
 
-			assert.Equal(t, tc.wantConfirm, confirmCalled, "plan confirmation")
-			assert.Equal(t, tc.wantLines, confirmLines, "account lines of the plan")
-			assert.Equal(t, tc.wantTrials, fc.trialsStarted, "trials started")
-			assert.Equal(t, tc.wantBilling, fc.billingCreated, "billing profiles created")
+			assert.Equal(t, tc.wantConfirms, confirms, "account lines of each plan confirmation")
+			assert.Equal(t, tc.wantTrials, fc.TrialsStarted, "trials started")
+			assert.Equal(t, tc.wantBilling, billingOf(fc.BillingCreated), "billing profiles created")
 			assert.Equal(t, tc.wantDeviceFlow, deviceFlows, "device code sign-ins")
-			assert.Len(t, fc.onboarded, tc.wantOnboarded, "tenants created")
+			assert.Len(t, fc.Onboarded, tc.wantOnboarded, "tenants created")
 			// The tenant goes to the user cloud file once the person
 			// accepts the plan, and never without that.
 			var wantCloudFile []string
-			if tc.wantConfirm && !tc.decline {
+			if len(tc.wantConfirms) > 0 && tc.declineAt == 0 && !tc.noCloudFile {
 				wantCloudFile = []string{acme}
 			}
 			assert.Equal(t, wantCloudFile, cloudFile, "tenants written to the user cloud file")
@@ -574,13 +392,13 @@ func TestEnsure(t *testing.T) {
 			key, err := cliauth.StoredAPIKey(opts)
 			require.NoError(t, err)
 			if !tc.wantNewAPIKey {
-				assert.Equal(t, 0, fc.apiKeysCreated, "API keys created")
+				assert.Equal(t, 0, fc.APIKeysCreated, "API keys created")
 				if !tc.stored {
 					assert.Nil(t, key, "the flow saved an API key")
 				}
 				return
 			}
-			assert.Equal(t, 1, fc.apiKeysCreated, "API keys created")
+			assert.Equal(t, 1, fc.APIKeysCreated, "API keys created")
 			require.NotNil(t, key)
 			value, err := key.GetAPIKey()
 			require.NoError(t, err)
@@ -588,7 +406,9 @@ func TestEnsure(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "sk-new", value)
 			assert.Equal(t, acme, keyTenant)
-			assert.Equal(t, "priya@acme.dev", fc.onboarded[0].GetEmail())
+			if tc.wantOnboarded > 0 {
+				assert.Equal(t, "priya@acme.dev", fc.Onboarded[0].GetEmail())
+			}
 		})
 	}
 }
@@ -630,12 +450,12 @@ func TestEnsureSignsInAgainWhenTheStoredKeyIsNotUsable(t *testing.T) {
 			output.SetWriters(io.Discard, &bytes.Buffer{})
 			t.Cleanup(func() { output.SetWriters(os.Stdout, os.Stderr) })
 
-			fc := &fakeCloud{tenants: map[string]*fakeTenant{
-				acme:               {owner: true, status: msgv1.SubscriptionAccountStatus_SUBSCRIPTION_ACCOUNT_STATUS_ACTIVE},
-				"other.safedep.io": {owner: true},
+			fc := &controlplane.Cloud{Tenants: map[string]*controlplane.Tenant{
+				acme:               {Owner: true, Status: msgv1.SubscriptionAccountStatus_SUBSCRIPTION_ACCOUNT_STATUS_ACTIVE},
+				"other.safedep.io": {Owner: true},
 			}}
 			if tt.refuseToken {
-				fc.refusedToken = "access-old"
+				fc.RefusedToken = "access-old"
 			}
 			opts := []cloud.KeychainOption{
 				cloud.WithAppName("safedep-cli-test-" + t.Name()),
@@ -663,7 +483,7 @@ func TestEnsureSignsInAgainWhenTheStoredKeyIsNotUsable(t *testing.T) {
 					deviceFlows++
 					return &cliauth.DeviceFlowResult{AccessToken: "access-new", RefreshToken: "refresh-new"}, nil
 				},
-				ConnFor:            serve(t, fc),
+				ConnFor:            controlplane.Serve(t, fc),
 				CheckUserScope:     func() error { return nil },
 				WriteUserCloudFile: func(string) error { return nil },
 				Prompts: Prompts{
@@ -675,7 +495,7 @@ func TestEnsureSignsInAgainWhenTheStoredKeyIsNotUsable(t *testing.T) {
 			assert.Equal(t, acme, res.Tenant)
 			assert.Equal(t, tt.wantSignIn, res.SignedIn)
 			assert.Equal(t, tt.wantSignIn, deviceFlows == 1)
-			assert.Equal(t, tt.wantKeysCreate, fc.apiKeysCreated)
+			assert.Equal(t, tt.wantKeysCreate, fc.APIKeysCreated)
 		})
 	}
 }
@@ -684,6 +504,19 @@ func issueKeys(issues []Issue) []string {
 	var out []string
 	for _, i := range issues {
 		out = append(out, i.Code+" "+i.Feature+" "+i.Fix)
+	}
+	return out
+}
+
+func billingOf(reqs []*ctv1.CreateBillingCustomerRequest) []BillingDetails {
+	var out []BillingDetails
+	for _, req := range reqs {
+		out = append(out, BillingDetails{
+			Name: req.GetCustomerName(), Phone: req.GetCustomerPhone(), Country: req.GetCustomerBillingAddressCountry(),
+			State: req.GetCustomerBillingAddressState(), City: req.GetCustomerBillingAddressCity(),
+			Postal: req.GetCustomerBillingAddressPostalCode(), Line1: req.GetCustomerBillingAddressLine_1(),
+			Line2: req.GetCustomerBillingAddressLine_2(), TaxID: req.GetCustomerTaxId(),
+		})
 	}
 	return out
 }

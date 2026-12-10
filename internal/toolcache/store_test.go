@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -166,7 +168,7 @@ func TestInstallWritesTheReceiptAndTheLink(t *testing.T) {
 			var r Receipt
 			require.NoError(t, json.Unmarshal(data, &r))
 			assert.Equal(t, Receipt{
-				Format: 1, Tool: "pmg", Version: "1.2.0", Owner: "safedep",
+				Format: ReceiptFormat, Tool: "pmg", Version: "1.2.0", Owner: "safedep",
 				Actions: []Action{
 					{Kind: ActionDir, Path: verDir},
 					{Kind: ActionFile, Path: binary, SHA256: digest},
@@ -483,10 +485,79 @@ func TestReceiptOfANewerCLIIsRefused(t *testing.T) {
 	s, _ := testStore(t, "linux")
 	require.NoError(t, os.MkdirAll(filepath.Join(s.layout.Tools, "pmg"), 0o700))
 	require.NoError(t, os.WriteFile(s.layout.receiptPath("pmg"),
-		[]byte(`{"format":2,"tool":"pmg","version":"1.0.0","owner":"safedep","actions":[]}`), 0o600))
+		fmt.Appendf(nil, `{"format":%d,"tool":"pmg","version":"1.0.0","owner":"safedep","actions":[]}`, ReceiptFormat+1), 0o600))
 
 	_, err := s.Uninstall("pmg", nil)
 	assert.ErrorIs(t, err, ErrReceiptTooNew)
+}
+
+// A receipt of an earlier CLI has no suite. The tool must still uninstall.
+func TestReceiptOfAnEarlierFormatUninstalls(t *testing.T) {
+	s, _ := testStore(t, "linux")
+	_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+	require.NoError(t, err)
+	r, err := s.Receipt("pmg")
+	require.NoError(t, err)
+	r.Format = 1
+	_, err = writeReceipt(s.layout.receiptPath("pmg"), r)
+	require.NoError(t, err)
+
+	res, err := s.Uninstall("pmg", nil)
+
+	require.NoError(t, err)
+	assert.Contains(t, res.Removed, filepath.Join(s.layout.Links, "pmg"))
+	assert.NoFileExists(t, s.layout.receiptPath("pmg"))
+}
+
+// The commands print the suite of a receipt, which anything that runs as
+// the user can edit.
+func TestReceiptWithASuiteThatIsNotAVersionIsInvalid(t *testing.T) {
+	s, _ := testStore(t, "linux")
+	_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+	require.NoError(t, err)
+	r, err := s.Receipt("pmg")
+	require.NoError(t, err)
+	r.Suite = "26.12.1\x1b[2J"
+	_, err = writeReceipt(s.layout.receiptPath("pmg"), r)
+	require.NoError(t, err)
+
+	_, err = s.Receipt("pmg")
+
+	assert.ErrorIs(t, err, ErrInvalidReceipt)
+}
+
+// tool update moves a tool whose version stays to the new suite.
+func TestRecordSuiteSetsTheSuiteOfTheReceipt(t *testing.T) {
+	s, _ := testStore(t, "linux")
+	rel := pmgRelease(t, "1.2.0", "pmg-1.2.0")
+	rel.Suite = "26.12.1"
+	_, err := s.Install(rel)
+	require.NoError(t, err)
+
+	require.NoError(t, s.RecordSuite("pmg", "1.2.0", "26.12.2"))
+
+	r, err := s.Receipt("pmg")
+	require.NoError(t, err)
+	assert.Equal(t, "26.12.2", r.Suite)
+	assert.Equal(t, "1.2.0", r.Version)
+	assert.Len(t, r.Actions, 4)
+}
+
+// Another run can install another version between the plan of tool update
+// and its write. The suite of the plan does not name that version.
+func TestRecordSuiteKeepsAReceiptOfAnotherVersion(t *testing.T) {
+	s, _ := testStore(t, "linux")
+	rel := pmgRelease(t, "1.3.0", "pmg-1.3.0")
+	rel.Suite = "26.12.1"
+	_, err := s.Install(rel)
+	require.NoError(t, err)
+
+	err = s.RecordSuite("pmg", "1.2.0", "26.12.2")
+
+	require.ErrorIs(t, err, ErrReceiptChanged)
+	r, err := s.Receipt("pmg")
+	require.NoError(t, err)
+	assert.Equal(t, "26.12.1", r.Suite)
 }
 
 func FuzzParseReceipt(f *testing.F) {
@@ -1028,6 +1099,68 @@ func TestLockKeepsOtherRunsOutUntilItsHolderIsDone(t *testing.T) {
 				require.Fail(t, tc.name+" did not run after the lock was released")
 			}
 			assert.NotEqual(t, before, snapshot(t, s.layout.Home), "the change lands after the release")
+		})
+	}
+}
+
+// On Windows the CLI cannot delete the copy that it runs from. An uninstall
+// of the CLI must still free the path and drop the receipt, so the PATH entry
+// can go, and name a copy that stays.
+func TestUninstallMovesTheCopyOfTheRunningCLIAside(t *testing.T) {
+	tests := []struct {
+		name         string
+		deleteAside  bool
+		failRename   bool
+		wantLeftover bool
+	}{
+		{name: "the delete fails while the copy runs", wantLeftover: true},
+		{name: "the delete works", deleteAside: true},
+		{name: "the rename fails", failRename: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := testStore(t, "windows")
+			_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+			require.NoError(t, err)
+			link := filepath.Join(s.layout.Links, "pmg")
+			executable = func() (string, error) { return link, nil }
+			// Windows refuses to delete the file of a running program.
+			removeIn = func(dir, path string) (bool, error) {
+				if path == link || (!tc.deleteAside && strings.HasPrefix(path, oldCopyPrefix(link))) {
+					return false, os.ErrPermission
+				}
+				return safefile.RemoveIn(dir, path)
+			}
+			if tc.failRename {
+				renameAside = func(string, string) error { return os.ErrPermission }
+			}
+			t.Cleanup(func() { executable, removeIn, renameAside = os.Executable, safefile.RemoveIn, os.Rename })
+
+			res, err := s.Uninstall("pmg", nil)
+
+			if tc.failRename {
+				require.ErrorIs(t, err, os.ErrPermission)
+				r, rerr := s.Receipt("pmg")
+				require.NoError(t, rerr)
+				assert.True(t, slices.ContainsFunc(r.Actions, func(a Action) bool { return a.Kind == ActionCopy && a.Path == link }),
+					"the receipt keeps the copy that is still there")
+				assert.FileExists(t, link)
+				return
+			}
+			require.NoError(t, err)
+			assert.NoFileExists(t, link)
+			assert.Contains(t, res.Removed, link)
+			_, err = s.Receipt("pmg")
+			assert.ErrorIs(t, err, ErrNoReceipt)
+			aside, err := filepath.Glob(globEscape(oldCopyPrefix(link)) + "*")
+			require.NoError(t, err)
+			if !tc.wantLeftover {
+				assert.Empty(t, aside)
+				assert.Empty(t, res.Leftover)
+				return
+			}
+			require.Len(t, aside, 1)
+			assert.Equal(t, aside, res.Leftover)
 		})
 	}
 }

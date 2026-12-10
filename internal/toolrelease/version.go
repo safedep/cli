@@ -67,3 +67,63 @@ func checkVersion(m schema.Manifest, t schema.ManifestTool, tool, v string) erro
 	}
 	return nil
 }
+
+// VersionState is how a manifest treats one version of a tool.
+type VersionState string
+
+// The states of a version. StateOf checks them in the order of revoked,
+// below_min_version and not_allowed, as an install does.
+const (
+	VersionCurrent    VersionState = "current"
+	VersionAllowed    VersionState = "allowed"
+	VersionRevoked    VersionState = "revoked"
+	VersionBelowMin   VersionState = "below_min_version"
+	VersionNotAllowed VersionState = "not_allowed"
+)
+
+// StateOf returns the state of a version of tool in m. It returns false when
+// m does not name tool. A revoked version is revoked also when it is current.
+func StateOf(m schema.Manifest, tool, version string) (VersionState, bool) {
+	t, ok := m.Tools[tool]
+	if !ok {
+		return "", false
+	}
+	v := strings.TrimPrefix(version, "v")
+	switch err := checkVersion(m, t, tool, v); {
+	case errors.Is(err, ErrRevoked):
+		return VersionRevoked, true
+	case errors.Is(err, ErrBelowMinVersion):
+		return VersionBelowMin, true
+	case errors.Is(err, ErrNotAllowed):
+		return VersionNotAllowed, true
+	case v == t.Version:
+		return VersionCurrent, true
+	}
+	return VersionAllowed, true
+}
+
+// Latest returns the version of tool that an install without a version
+// takes from m. It returns false when m gives no such version.
+func Latest(m schema.Manifest, tool string) (string, bool) {
+	v, err := Resolve(m, tool, "")
+	return v, err == nil
+}
+
+// Resolve returns the version of tool that an install of requested takes
+// from m, before the check of the archives for the platform. An empty
+// requested takes the latest version. A version that m refuses gives the
+// refusal of an install.
+func Resolve(m schema.Manifest, tool, requested string) (string, error) {
+	versions, err := resolveVersions(m, tool, requested)
+	if err != nil {
+		return "", err
+	}
+	return versions[0], nil
+}
+
+// Older reports whether version a is below version b. A version that is not
+// a semantic version is never older.
+func Older(a, b string) bool {
+	a, b = "v"+strings.TrimPrefix(a, "v"), "v"+strings.TrimPrefix(b, "v")
+	return semver.IsValid(a) && semver.IsValid(b) && semver.Compare(a, b) < 0
+}

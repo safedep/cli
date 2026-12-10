@@ -2,7 +2,10 @@ package agent
 
 import (
 	"errors"
+	"fmt"
 	"maps"
+	"path/filepath"
+	"slices"
 )
 
 // AgentNameHeader carries the agent slug (e.g. "claude-code") to the MCP
@@ -78,4 +81,33 @@ func RemoveAll(agents []Agent, workspaceDir string) error {
 	}
 
 	return errors.Join(errs...)
+}
+
+// RemoveGlobalAt removes the SafeDep MCP server entry of the agent name from
+// the global config file at path, also when the agent is no longer detected.
+// It fails when no agent has that name, when the agent keeps its global
+// config in another file, or when the entry is still there after the remove.
+func RemoveGlobalAt(agents []Agent, name, path string) error {
+	i := slices.IndexFunc(agents, func(a Agent) bool { return a.Name() == name })
+	if i < 0 {
+		return fmt.Errorf("agent: no agent is named %q, so the SafeDep MCP server entry in %s stays", name, path)
+	}
+	inj, ok := agents[i].AsGlobalInjector()
+	if !ok {
+		return fmt.Errorf("agent: %s has no global config, so the SafeDep MCP server entry in %s stays", name, path)
+	}
+	if current := inj.GlobalConfigPath(); filepath.Clean(current) != filepath.Clean(path) {
+		return fmt.Errorf("agent: the global config of %s is now %s, so the SafeDep MCP server entry in %s stays", name, current, path)
+	}
+	if err := inj.RemoveGlobal(); err != nil {
+		return err
+	}
+	configured, err := inj.GlobalConfigured()
+	if err != nil {
+		return err
+	}
+	if configured {
+		return fmt.Errorf("agent: the SafeDep MCP server entry of %s is still in %s", name, path)
+	}
+	return nil
 }

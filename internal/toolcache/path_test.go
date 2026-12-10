@@ -675,3 +675,50 @@ func TestEnsurePathStopsWhenTheStartupFileBecomesALinkDuringTheEdit(t *testing.T
 	require.NoError(t, err)
 	assert.Equal(t, dotfile, target)
 }
+
+// The user PATH on Windows is a list that the person and other installers
+// edit. Setup adds the link folder once, and uninstall takes out only that
+// entry, so every other entry stays in its place.
+func FuzzUserPathKeepsTheOtherEntries(f *testing.F) {
+	for _, seed := range []string{
+		"",
+		";",
+		`C:\Go\bin`,
+		`C:\Go\bin;`,
+		`C:\Go\bin;;C:\Tools`,
+		"{links}",
+		`C:\Go\bin;{links}\`,
+		`{links};C:\Go\bin;{links}`,
+		"  ;\t;" + `C:\Go\bin`,
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, list string) {
+		s, env := testStore(t, "windows")
+		original := strings.ReplaceAll(list, "{links}", s.layout.Links)
+		env.path = original
+
+		_, err := s.EnsurePath()
+
+		require.NoError(t, err)
+		require.True(t, strings.HasPrefix(env.path, original))
+		if added := strings.TrimPrefix(env.path, original); added != "" {
+			assert.Contains(t, []string{s.layout.Links, ";" + s.layout.Links}, added)
+		}
+
+		_, err = s.RemovePath()
+
+		require.NoError(t, err)
+		assert.Equal(t, pathEntries(original), pathEntries(env.path))
+	})
+}
+
+func pathEntries(list string) []string {
+	var out []string
+	for _, e := range strings.Split(list, ";") {
+		if e != "" {
+			out = append(out, e)
+		}
+	}
+	return out
+}

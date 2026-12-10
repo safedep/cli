@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/safedep/dry/cloud"
+	"github.com/safedep/dry/cloud/managed"
 	"github.com/safedep/dry/usefulerror"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -107,9 +108,9 @@ func TestWriteUserCloudFile(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			path := useUserConfigDir(t)
-			_, shared := useManagedSources(t)
+			useMode(t, managed.Status{Mode: managed.ModeUnconfigured}, nil)
 			if tc.managed {
-				writeFile(t, shared, "version: 1\n")
+				useMode(t, managed.Status{Mode: managed.ModeManaged, Source: "/etc/safedep/cloud.yml"}, nil)
 			}
 			if tc.existing != "" {
 				writeFile(t, path, tc.existing)
@@ -145,13 +146,9 @@ func TestWriteUserCloudFile(t *testing.T) {
 				assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 			}
 
-			storage, err := cloud.ReadKeyStorage()
+			got, err := cloud.ReadUserCloudFile()
 			require.NoError(t, err, "the tools read the file through dry")
-			assert.Equal(t, tc.storage, storage)
-
-			st, err := Detect()
-			require.NoError(t, err)
-			assert.Equal(t, Status{Mode: User, Source: path, Tenant: "acme.safedep.io"}, st)
+			assert.Equal(t, cloud.UserCloudFile{Path: path, Tenant: "acme.safedep.io", KeyStorage: tc.storage}, got)
 		})
 	}
 }
@@ -201,8 +198,7 @@ func TestKeyStorageInUse(t *testing.T) {
 
 // The write edits a file that a person can change. For any content it
 // either refuses and keeps the file, or writes a file from which dry, as
-// pmg and vet use it, reads the new key storage and Detect reads the new
-// tenant.
+// pmg and vet use it, reads the new tenant and key storage.
 func FuzzWriteUserCloudFile(f *testing.F) {
 	f.Add("version: 2\ncloud:\n  tenant: old.safedep.io\n  key_storage: file\n")
 	f.Add("use_cases:\n  packages: {enabled: true}\n")
@@ -215,7 +211,7 @@ func FuzzWriteUserCloudFile(f *testing.F) {
 	f.Add("cloud:\n  tenant: old.safedep.io\n---\nnotes: keep\n")
 	f.Fuzz(func(t *testing.T, existing string) {
 		path := useUserConfigDir(t)
-		useManagedSources(t)
+		useMode(t, managed.Status{Mode: managed.ModeUnconfigured}, nil)
 		writeFile(t, path, existing)
 
 		err := WriteUserCloudFile("acme.safedep.io", cloud.KeyStorageFile)
@@ -227,11 +223,9 @@ func FuzzWriteUserCloudFile(f *testing.F) {
 			assert.Equal(t, existing, string(data), "the refusal changed the file")
 			return
 		}
-		storage, err := cloud.ReadKeyStorage()
+		got, err := cloud.ReadUserCloudFile()
 		require.NoError(t, err)
-		assert.Equal(t, cloud.KeyStorageFile, storage)
-		st, err := Detect()
-		require.NoError(t, err)
-		assert.Equal(t, "acme.safedep.io", st.Tenant)
+		assert.Equal(t, "acme.safedep.io", got.Tenant)
+		assert.Equal(t, cloud.KeyStorageFile, got.KeyStorage)
 	})
 }

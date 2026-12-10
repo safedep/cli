@@ -29,10 +29,11 @@ const (
 	userCloudFileHeader = "The SafeDep CLI writes this file. Do not edit it."
 )
 
-// userCloudFile holds the keys of the user cloud file that the SafeDep
-// tools read. The CLI decodes it with the YAML decoder of dry, so that the
-// CLI reads the file as pmg and vet do.
-type userCloudFile struct {
+// toolKeys holds the keys of the user cloud file that the SafeDep tools
+// read. dry reads the file only from its path, so the writer decodes the
+// new content with the YAML decoder of dry before the write replaces the
+// file.
+type toolKeys struct {
 	Cloud struct {
 		Tenant     string `yaml:"tenant"`
 		KeyStorage string `yaml:"key_storage"`
@@ -97,12 +98,13 @@ func WriteUserCloudFile(tenant string, storage cloud.KeyStorage) error {
 		return err
 	}
 
-	path, err := cloud.UserCloudFilePath()
+	current, err := cloud.ReadUserCloudFile()
 	if err != nil {
-		return err
-	}
-	if _, err := cloud.ReadKeyStorage(); err != nil {
 		return UserCloudFileError(err)
+	}
+	path := current.Path
+	if path == "" {
+		return errors.New("cloudmode: no user config folder for the user cloud file")
 	}
 	existing, err := readLimited(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -135,7 +137,7 @@ func checkToolsRead(data []byte, tenant string, storage cloud.KeyStorage) error 
 	if len(data) > maxUserCloudFileSize {
 		return fmt.Errorf("the new file is larger than %d bytes", maxUserCloudFileSize)
 	}
-	var f userCloudFile
+	var f toolKeys
 	if err := goccy.Unmarshal(data, &f); err != nil {
 		return fmt.Errorf("the SafeDep tools cannot read the new file: %w", err)
 	}
@@ -237,39 +239,11 @@ func UserCloudFileError(err error) error {
 		Wrap(err)
 }
 
-// readUserCloudFile returns the user cloud file and its path, or a nil file
-// when it does not exist. dry checks the file first, so a file that the
-// tools refuse is an error here too.
-func readUserCloudFile() (*userCloudFile, string, error) {
-	path, err := cloud.UserCloudFilePath()
-	if err != nil {
-		// dry reads no user cloud file in this case either.
-		log.Warnf("cloudmode: no user cloud file can exist: %v", err)
-		return nil, "", nil
-	}
-	if _, err := cloud.ReadKeyStorage(); err != nil {
-		return nil, path, UserCloudFileError(err)
-	}
-
-	data, err := readLimited(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, path, nil
-	}
-	if err != nil {
-		return nil, path, invalidUserCloudFile(path, err)
-	}
-
-	var f userCloudFile
-	if err := goccy.Unmarshal(data, &f); err != nil {
-		return nil, path, invalidUserCloudFile(path, err)
-	}
-	return &f, path, nil
-}
-
-// readLimited reads a regular file of at most maxUserCloudFileSize bytes.
-// The stat before the open keeps a FIFO at the path from blocking the
-// command. The file belongs to the user, so a symlink is followed, as dry
-// does.
+// readLimited reads a regular file of at most maxUserCloudFileSize bytes,
+// for the edit of the writer. dry checks the file just before, but the path
+// can change between that check and this read. The stat before the open
+// keeps a FIFO at the path from blocking the command. The file belongs to
+// the user, so a symlink is followed, as dry does.
 func readLimited(path string) ([]byte, error) {
 	info, err := os.Stat(path)
 	if err != nil {

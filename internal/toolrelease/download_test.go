@@ -20,9 +20,7 @@ func vetSource(workflow, ref string) pkghost.Source {
 	return pkghost.Source{Repository: "safedep/vet", RepositoryID: "583528771", Workflow: workflow, Ref: ref}
 }
 
-// The catalog decides who may sign each tool. vet ships from its edge
-// workflow on the branch v2 today and from a tag later, and the CLI must
-// take both, while each archive lands with its binary linked.
+// The catalog decides who may sign each tool. A tool with two pins must take both.
 func TestDownloadVerifiesAndUnpacksTheArchiveOfTheCatalogPin(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -71,9 +69,7 @@ func TestDownloadVerifiesAndUnpacksTheArchiveOfTheCatalogPin(t *testing.T) {
 	}
 }
 
-// min_version, allowed and revoked are how the channel withdraws a bad
-// release. A refused version must stop before its archive is fetched, with
-// the exit code of a refusal.
+// The channel withdraws a bad release with min_version, allowed and revoked.
 func TestDownloadResolvesOnlyAVersionThatTheManifestAllows(t *testing.T) {
 	h := pkghost.New(t)
 	release := func(v string) map[string]schema.ManifestArtifact {
@@ -133,9 +129,7 @@ func TestDownloadResolvesOnlyAVersionThatTheManifestAllows(t *testing.T) {
 	assert.ErrorAs(t, err, &refused)
 }
 
-// SafeDep moves the suite back to an older release when a new one is bad,
-// and keeps the new one allowed for users who ask for it. The install with
-// no version must follow the suite, not take the highest allowed version.
+// SafeDep moves the suite back to an older release when a new one is bad.
 func TestDownloadTakesTheCurrentVersionOfTheManifestByDefault(t *testing.T) {
 	h := pkghost.New(t)
 	release := func(v string) map[string]schema.ManifestArtifact {
@@ -153,10 +147,7 @@ func TestDownloadTakesTheCurrentVersionOfTheManifestByDefault(t *testing.T) {
 	assert.Equal(t, "0.38.0", rel.Version)
 }
 
-// A release record may name some platforms only. With no version named,
-// the install takes the newest allowed version that has an archive for the
-// machine. A version that the user names stays exact, and a record that
-// fails its digest stops the choice.
+// A release record may name some platforms only.
 func TestDownloadByDefaultSkipsAVersionWithNoReleaseForThePlatform(t *testing.T) {
 	newHost := func(t *testing.T) (*pkghost.Host, schema.Manifest) {
 		h := pkghost.New(t)
@@ -211,9 +202,7 @@ func TestDownloadByDefaultSkipsAVersionWithNoReleaseForThePlatform(t *testing.T)
 	})
 }
 
-// Each step after the manifest check binds the archive to the release
-// workflow of the tool: the pin, the signature of checksums.txt, the
-// archive digest and the file digests. A failure leaves no file to install.
+// Each check binds the archive to the release workflow of the tool.
 func TestDownloadRefusesAnArchiveThatFailsVerification(t *testing.T) {
 	files := map[string]string{"pmg": "pmg-bin", "LICENSE": "license"}
 	tests := []struct {
@@ -307,10 +296,7 @@ func TestDownloadRefusesAnArchiveThatFailsVerification(t *testing.T) {
 	}
 }
 
-// The pin of the catalog names the workflow and the refs that may sign a
-// tool. A release from a pinned workflow at a ref that the pin does not
-// allow, or a manifest that names another commit than the signature, must
-// fail, also when the signature itself is valid.
+// A valid signature from a ref or commit that the pin does not allow must fail.
 func TestDownloadRefusesASourceThatTheCatalogPinDoesNotAllow(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -367,10 +353,7 @@ func TestDownloadRefusesASourceThatTheCatalogPinDoesNotAllow(t *testing.T) {
 	}
 }
 
-// A host can send a body of any size. Only the archive may be large. A
-// document above 4 MiB, such as checksums.txt, fails before a check reads
-// it. The release record of an older version comes from the host once, so
-// the download unpacks the artifact that the verifier checked.
+// A host can send a body of any size. Only the archive may be large.
 func TestDownloadGivesTheLargeLimitOnlyToTheArchive(t *testing.T) {
 	big := make([]byte, 5<<20)
 	_, err := rand.Read(big)
@@ -426,8 +409,7 @@ func TestDownloadRefusesAToolOutsideTheCatalog(t *testing.T) {
 	assert.Empty(t, h.Requests())
 }
 
-// The platform key decides which archive a machine gets. Windows on Arm
-// runs the x64 build, and a platform with no build fails before a download.
+// The platform key decides which archive a machine gets.
 func TestPlatformMapsTheOSToTheArchiveOfTheManifest(t *testing.T) {
 	tests := []struct {
 		goos, goarch, want string

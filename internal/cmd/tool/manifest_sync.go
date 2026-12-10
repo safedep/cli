@@ -22,11 +22,8 @@ func manifestSyncCmd(a *app.App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "sync",
 		Short: "Fetch and verify the tool manifest",
-		Long: "Fetch the tool manifest of the stable channel from pkg.safedep.io and verify it: the Sigstore " +
-			"signature of the publish workflow of safedep/packages, the channel, the serial against the " +
-			"last verified manifest, and the expiry. The CLI keeps the verified manifest in its cache, and " +
-			"refuses a later manifest with a lower serial.",
-		Args: cobra.NoArgs,
+		Long:  "Fetch the tool manifest from pkg.safedep.io, verify it and keep it in the CLI cache.",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			layout, err := toolcache.UserLayout()
 			if err != nil {

@@ -23,20 +23,16 @@ import (
 // DefaultBaseURL serves the tool manifest and the tool releases.
 const DefaultBaseURL = "https://pkg.safedep.io"
 
-// channel is the only channel that pkg.safedep.io serves today.
 const channel = schema.ChannelStable
 
-// ErrManifestRejected is returned when the tool manifest fails a check: the
-// signature, the channel, the serial or the expiry.
+// ErrManifestRejected is returned when the tool manifest fails a check.
 var ErrManifestRejected = errors.New("the tool manifest failed verification")
 
 // Dirs names the folders of a client.
 type Dirs struct {
 	// Cache keeps the last verified manifest. A user can purge it.
 	Cache string
-	// State keeps the floor record: the serial and the digest of the newest
-	// manifest that the CLI verified. It is the data folder of the tool
-	// cache, next to the receipts, so a purge of the cache keeps the floor.
+	// State keeps the floor record, so a purge of the cache keeps the floor.
 	State string
 }
 
@@ -46,7 +42,7 @@ type Client struct {
 	fetcher  *HTTPFetcher
 	verifier *verifier.Verifier
 	dirs     Dirs
-	// pauseAt is nil outside tests.
+	// Nil outside tests.
 	pauseAt func(step string)
 }
 
@@ -55,15 +51,10 @@ func NewClient(baseURL string, f *HTTPFetcher, v *verifier.Verifier, dirs Dirs) 
 	return &Client{baseURL: baseURL, fetcher: f, verifier: v, dirs: dirs}
 }
 
-// trustedRootTimeout bounds the fetch of the Sigstore trusted root. A TUF
-// server that stops in the middle of a reply must not block an install or
-// a sync forever.
+// A TUF server that stops in the middle of a reply must not block an install forever.
 const trustedRootTimeout = 3 * time.Minute
 
-// NewVerifier fetches the Sigstore trusted root through TUF over client,
-// with the TUF cache in a folder of the CLI cache. The fetch stops when ctx
-// ends or after trustedRootTimeout, and the error then wraps the error of
-// the context.
+// NewVerifier fetches the Sigstore trusted root through TUF over client.
 func NewVerifier(ctx context.Context, cacheDir string, client *http.Client) (*verifier.Verifier, error) {
 	ctx, cancel := context.WithTimeout(ctx, trustedRootTimeout)
 	defer cancel()
@@ -77,20 +68,16 @@ func NewVerifier(ctx context.Context, cacheDir string, client *http.Client) (*ve
 	return verifier.New(tr), nil
 }
 
-// cachedManifest holds the manifest and its bundle in one file, so one write
-// replaces both and a crash never leaves a bundle of another manifest.
+// One write replaces both, so a crash never leaves a bundle of another manifest.
 type cachedManifest struct {
 	Manifest []byte `json:"manifest"`
 	Bundle   []byte `json:"bundle"`
 }
 
-// ErrInvalidFloor is returned when the floor record exists but the CLI
-// cannot read it. The sync stops: a record that an attacker or a fault
-// damaged must not reset the floor to the first sync.
+// ErrInvalidFloor is returned for a floor record that the CLI cannot read.
+// A damaged record must not reset the floor to the first sync.
 var ErrInvalidFloor = errors.New("the floor record of the tool manifest is not valid")
 
-// floorRecord is the serial and the digest of the newest verified manifest
-// of a channel.
 type floorRecord struct {
 	Channel string `json:"channel"`
 	Serial  uint64 `json:"serial"`
@@ -107,17 +94,9 @@ func (c *Client) floorPath() string {
 	return filepath.Join(c.dirs.State, "manifest", channel+".json")
 }
 
-// SyncManifest fetches the manifest of the channel and its bundle, verifies
-// both, and stores them. The floor record is the floor of the serial: a
-// server that sends an older manifest, such as one that does not revoke a
-// version yet, fails the check.
-//
-// Two syncs can run at once. The fetch runs without a lock. The check
-// against the floor and the writes run under the floor lock, with the floor
-// read again, so a sync that fetched an older manifest cannot write its
-// serial over the floor that another sync stored meanwhile.
+// SyncManifest fetches, verifies and stores the manifest of the channel. A
+// manifest with a serial below the floor record fails the check.
 func (c *Client) SyncManifest(ctx context.Context) (schema.Manifest, error) {
-	// A damaged floor record stops the sync before it fetches anything.
 	if _, err := c.floor(); err != nil {
 		return schema.Manifest{}, err
 	}
@@ -135,6 +114,7 @@ func (c *Client) SyncManifest(ctx context.Context) (schema.Manifest, error) {
 		return schema.Manifest{}, err
 	}
 	c.pause("fetched")
+	// store reads the floor again, because another sync can store a newer one meanwhile.
 	unlock, err := c.lockFloor(ctx)
 	if err != nil {
 		return schema.Manifest{}, err
@@ -143,8 +123,7 @@ func (c *Client) SyncManifest(ctx context.Context) (schema.Manifest, error) {
 	return c.store(data, bundle)
 }
 
-// store checks the manifest against the floor record and writes the floor
-// record and the cache. The caller holds the floor lock.
+// The caller holds the floor lock.
 func (c *Client) store(data, bundle []byte) (schema.Manifest, error) {
 	stored, err := c.floor()
 	if err != nil {
@@ -172,17 +151,12 @@ func (c *Client) store(data, bundle []byte) (schema.Manifest, error) {
 	return m, nil
 }
 
-// pause runs the hook of a test that runs a second sync between two steps
-// of this one.
 func (c *Client) pause(step string) {
 	if c.pauseAt != nil {
 		c.pauseAt(step)
 	}
 }
 
-// lockFloor takes the OS lock in the folder of the floor record and returns
-// the function that releases it. It waits until ctx ends, and the holder
-// keeps it only for the local read, check and writes.
 func (c *Client) lockFloor(ctx context.Context) (func(), error) {
 	dir := filepath.Dir(c.floorPath())
 	if _, err := safefile.MkdirPrivate(dir); err != nil {
@@ -195,8 +169,7 @@ func (c *Client) lockFloor(ctx context.Context) (func(), error) {
 	return unlock, nil
 }
 
-// floor returns the floor record, or nil when the CLI has not verified a
-// manifest of the channel yet. Any other problem is an error.
+// A nil record means that the CLI has not verified a manifest of the channel yet.
 func (c *Client) floor() (*verifier.Stored, error) {
 	data, err := safefile.ReadRegular(c.floorPath())
 	if errors.Is(err, fs.ErrNotExist) {
@@ -211,8 +184,6 @@ func (c *Client) floor() (*verifier.Stored, error) {
 	if err := dec.Decode(&r); err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrInvalidFloor, c.floorPath(), err)
 	}
-	// Decode stops after the first value. Bytes after it mean that the
-	// record is damaged.
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("%w: %s: data after the record", ErrInvalidFloor, c.floorPath())
 	}

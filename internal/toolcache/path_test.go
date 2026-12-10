@@ -446,9 +446,7 @@ func TestEnsurePathWritesIntoALinkedConfigFolder(t *testing.T) {
 }
 
 func TestEnsurePathNamesAShellWithNoStartupFile(t *testing.T) {
-	// With no zsh, bash or fish file, nothing puts the link folder on PATH.
-	// The caller must learn that, to print the line to add. csh and tcsh
-	// have no export, so their line uses setenv.
+	// The caller must learn that nothing puts the link folder on PATH, to print the line to add.
 	tests := []struct {
 		shell string
 		want  string

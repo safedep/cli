@@ -26,14 +26,8 @@ func installCmd(a *app.App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "install <tool> [version]",
 		Short: "Install a SafeDep tool for the current user",
-		Long: "Install safedep, pmg or vet for the current user. The command verifies the tool manifest, " +
-			"picks the current version of the manifest (or the version you name), and verifies the " +
-			"archive: the Sigstore signature of its checksums.txt against the identity pin of the tool, " +
-			"then its digest. It puts the files in the user tool cache, links the binary in the user link " +
-			"folder and puts that folder on PATH. A copy of the tool on PATH that another owner installed, " +
-			"such as Homebrew or npm, stops the install with exit code 3. The command names the commands " +
-			"that remove that copy and changes nothing. A tool outside the catalog and a version that the " +
-			"manifest refuses also give exit code 3.",
+		Long: "Install a verified release of a SafeDep tool and put it on PATH. A copy of the tool " +
+			"that another owner installed stops the install with exit code 3.",
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			in := installInput{Tool: args[0]}
@@ -62,21 +56,15 @@ type installInput struct {
 	Version string
 }
 
-// installer holds the collaborators of one install. A check of the install
-// mode chooses the layout before newInstaller builds the store.
 type installer struct {
-	// newClient builds the client after the checks that need no network,
-	// because the client fetches the Sigstore trusted root and writes the
-	// CLI cache.
+	// Called after the offline checks, so a refusal fetches and writes nothing.
 	newClient func(ctx context.Context) (*toolrelease.Client, error)
 	store     *toolcache.Store
 	layout    toolcache.Layout
 	env       toolowner.Env
 	confirm   func(question string) (bool, error)
 	platform  string
-	// tempDir holds the unpacked archive until toolcache copies it. Empty
-	// is the temporary folder of the OS.
-	tempDir string
+	tempDir   string
 }
 
 func newInstaller(layout toolcache.Layout) (*installer, error) {
@@ -95,8 +83,6 @@ func newInstaller(layout toolcache.Layout) (*installer, error) {
 		env:       env,
 		platform:  platform,
 	}
-	// Without a terminal, as in CI, an agent or the install script, the
-	// owner check refuses at once and the exit code tells the caller.
 	if clitui.IsInteractive() {
 		inst.confirm = func(question string) (bool, error) { return prompt.Confirm(question, false) }
 	}
@@ -104,27 +90,18 @@ func newInstaller(layout toolcache.Layout) (*installer, error) {
 }
 
 type installResult struct {
-	Tool    string `json:"tool"`
-	Version string `json:"version"`
-	// Link is the entry in the user link folder that runs the tool.
-	Link    string `json:"link"`
-	Changed bool   `json:"changed"`
-	// PathChanged names each startup file, or the Windows user PATH, that
-	// the install edited to put the link folder on PATH.
+	Tool        string   `json:"tool"`
+	Version     string   `json:"version"`
+	Link        string   `json:"link"`
+	Changed     bool     `json:"changed"`
 	PathChanged []string `json:"path_changed"`
 }
 
-// install runs the steps in this order: the owner check, the manifest sync,
-// the download and its checks, the placement in the tool cache, and PATH.
-// The tool check and the owner check come first, so a refusal fetches and
-// writes nothing.
 func (i *installer) install(ctx context.Context, in installInput) (*installResult, error) {
 	if err := toolrelease.CheckTool(in.Tool); err != nil {
 		return nil, err
 	}
-	// The link folder joins the PATH of the check. A file there that
-	// another owner placed stops the install, also when PATH lacks the
-	// folder.
+	// A copy in the link folder from another owner stops the install even when PATH lacks the folder.
 	owners := toolowner.Finder{Env: i.env, Receipts: i.store}
 	owners.Env.PATH = strings.Join([]string{i.env.PATH, i.layout.Links}, pathListSeparator(i.env.GOOS))
 	if err := owners.Check(i.confirm, in.Tool); err != nil {
@@ -152,9 +129,7 @@ func (i *installer) install(ctx context.Context, in installInput) (*installResul
 	if err != nil {
 		return nil, err
 	}
-	// One lock spans the install and the PATH edit, because another run can
-	// change the same receipts, links and startup files. The wait has no
-	// bound, so the line tells the person why the command does not finish.
+	// Another run can change the same receipts, links and startup files.
 	store, unlock, err := i.store.Lock(ctx, func() {
 		tui.Info("safedep waits for another safedep run to finish")
 	})

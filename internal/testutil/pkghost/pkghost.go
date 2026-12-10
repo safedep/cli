@@ -1,9 +1,5 @@
-// Package pkghost is a fake pkg.safedep.io for tests. It serves a tool
-// manifest and tool releases over TLS, and signs them with a private
-// Sigstore, so a test runs the full release verifier with no network.
-//
-// Only test code may import this package. Its verifier trusts a CA whose key
-// is in the test process.
+// Package pkghost is a fake pkg.safedep.io for tests, signed by a private Sigstore.
+// Only test code may import it: its verifier trusts a CA whose key is in the test process.
 package pkghost
 
 import (
@@ -29,8 +25,7 @@ import (
 // Commit is the source commit of every release that the host signs.
 const Commit = "2551523c3d610db677ecf176688c01c9c59e0300"
 
-// PublishCert is the certificate of publish.yml on main in safedep/packages,
-// the only identity that signs the tool manifest.
+// PublishCert is the only identity that signs the tool manifest.
 var PublishCert = sigtest.Cert{
 	SAN:          "https://github.com/safedep/packages/.github/workflows/publish.yml@refs/heads/main",
 	Issuer:       verifier.GitHubActionsIssuer,
@@ -127,9 +122,7 @@ func (h *Host) Sign(blob []byte, c sigtest.Cert) []byte {
 	return b
 }
 
-// Release publishes the archive of one tool version for one platform, with
-// its checksums.txt and the bundle that src signs. A windows platform gets a
-// zip, any other a tar.gz. It returns the artifact entry of the manifest.
+// Release publishes a signed archive of one tool version for one platform.
 func (h *Host) Release(tool, version, platform string, src Source, files map[string]string) schema.ManifestArtifact {
 	h.t.Helper()
 	name := tool + "_" + strings.ReplaceAll(platform, "/", "_") + ".tar.gz"
@@ -141,9 +134,7 @@ func (h *Host) Release(tool, version, platform string, src Source, files map[str
 	return h.ReleaseArchive(tool, version, src, name, archive, files)
 }
 
-// ReleaseArchive publishes archive bytes under name, signed as a release of
-// src. files are the digests of the manifest entry. A test that needs a
-// hostile archive builds it itself.
+// ReleaseArchive publishes archive bytes under name, signed as a release of src.
 func (h *Host) ReleaseArchive(tool, version string, src Source, name string, archive []byte, files map[string]string) schema.ManifestArtifact {
 	h.t.Helper()
 	dir := "/" + tool + "/" + version + "/"
@@ -176,14 +167,12 @@ func (h *Host) ReleaseArchive(tool, version string, src Source, name string, arc
 	}
 }
 
-// Tool returns the manifest entry of a tool whose current version has the
-// artifacts. older are the allowed entries of older versions.
+// Tool returns the manifest entry of a tool.
 func Tool(version, minVersion string, artifacts map[string]schema.ManifestArtifact, older ...schema.AllowedVersion) schema.ManifestTool {
 	return schema.ManifestTool{Version: version, MinVersion: minVersion, Artifacts: artifacts, Allowed: older}
 }
 
-// Older publishes the release record of an older version and returns its
-// allowed entry.
+// Older publishes the release record of an older version.
 func (h *Host) Older(tool, version string, artifacts map[string]schema.ManifestArtifact) schema.AllowedVersion {
 	h.t.Helper()
 	record, err := schema.ReleaseRecord{Schema: 1, Tool: tool, Version: version, Artifacts: artifacts}.Marshal()
@@ -193,8 +182,7 @@ func (h *Host) Older(tool, version string, artifacts map[string]schema.ManifestA
 	return schema.AllowedVersion{Version: version, Record: h.URL() + path, RecordSHA256: verifier.SHA256Hex(record)}
 }
 
-// Manifest returns a fresh stable manifest with the tools. Each tool gets
-// the allowed entry of its current version first.
+// Manifest returns a fresh stable manifest with the tools.
 func (h *Host) Manifest(serial uint64, tools map[string]schema.ManifestTool) schema.Manifest {
 	h.t.Helper()
 	issued := time.Now().UTC().Truncate(time.Second)
@@ -223,8 +211,7 @@ func (h *Host) Manifest(serial uint64, tools map[string]schema.ManifestTool) sch
 	return m
 }
 
-// Publish signs m with PublishCert and serves it as the stable manifest,
-// with its bundle at the history key of its serial. It returns the bytes.
+// Publish signs m with PublishCert and serves it as the stable manifest.
 func (h *Host) Publish(m schema.Manifest) []byte {
 	h.t.Helper()
 	data, err := m.Marshal()
@@ -233,15 +220,13 @@ func (h *Host) Publish(m schema.Manifest) []byte {
 	return data
 }
 
-// PublishBytes serves manifest bytes and a bundle as they are, so a test can
-// serve a manifest that the bundle does not sign.
+// PublishBytes serves manifest bytes and a bundle as they are.
 func (h *Host) PublishBytes(serial uint64, data, bundle []byte) {
 	h.Serve("/manifest/stable/manifest.json", data)
 	h.Serve(fmt.Sprintf("/manifest/stable/history/%d.json.sigstore.json", serial), bundle)
 }
 
-// TarGz returns a tar.gz with one regular file for each entry, in name
-// order.
+// TarGz returns a tar.gz with one regular file for each entry.
 func TarGz(t testing.TB, files map[string]string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
@@ -257,7 +242,7 @@ func TarGz(t testing.TB, files map[string]string) []byte {
 	return buf.Bytes()
 }
 
-// Zip returns a zip with one regular file for each entry, in name order.
+// Zip returns a zip with one regular file for each entry.
 func Zip(t testing.TB, files map[string]string) []byte {
 	t.Helper()
 	var buf bytes.Buffer

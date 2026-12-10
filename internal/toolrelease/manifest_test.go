@@ -29,10 +29,7 @@ func pmgManifest(h *pkghost.Host, serial uint64) schema.Manifest {
 	})
 }
 
-// Every install trusts the tool manifest to name the archives and their
-// digests. A manifest that the publish workflow of safedep/packages did not
-// sign, or that a mirror changed after the signature, must never reach the
-// version choice.
+// Every install trusts the tool manifest to name the archives and their digests.
 func TestSyncManifestRefusesAManifestThatFailsVerification(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -102,9 +99,6 @@ func TestSyncManifestRefusesAManifestThatFailsVerification(t *testing.T) {
 }
 
 // A mirror that serves an older signed manifest could hide a revocation.
-// The floor record keeps the serial of the last verified manifest, and a
-// sync refuses any manifest below it. The record is not in the cache, so a
-// purge of the cache keeps the floor.
 func TestSyncManifestRefusesAManifestOlderThanTheFloor(t *testing.T) {
 	h := pkghost.New(t)
 	c := newTestClient(t, h)
@@ -130,15 +124,10 @@ func TestSyncManifestRefusesAManifestOlderThanTheFloor(t *testing.T) {
 	assert.Contains(t, err.Error(), "manifest serial 4 is below the stored serial 5")
 }
 
-// Two syncs can run at once, such as an install from a script while the
-// user runs another command. A sync that fetched an older manifest must not
-// write its serial over the newer floor of the other sync. The floor would
-// go down, and a later sync would accept a manifest that lacks a revocation
-// that the newer manifest holds.
+// A lower floor would let a later sync accept a manifest that lacks a revocation.
 func TestSyncManifestNeverLowersTheFloorThatAnotherSyncStored(t *testing.T) {
 	tests := []struct {
-		name string
-		// step is where the older sync stops while the newer sync runs.
+		name       string
 		step       string
 		wantSerial uint64
 		olderErr   string
@@ -200,9 +189,7 @@ func TestSyncManifestNeverLowersTheFloorThatAnotherSyncStored(t *testing.T) {
 	}
 }
 
-// A floor record that the CLI cannot read must not count as a first sync:
-// then a damaged record would let an older manifest through. The sync stops
-// before it fetches anything.
+// A damaged floor record must not count as a first sync and let an older manifest through.
 func TestSyncManifestFailsOnAFloorRecordThatIsNotValid(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	tests := []struct {

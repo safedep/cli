@@ -15,17 +15,8 @@ import (
 	"github.com/safedep/cli/internal/toolcache"
 )
 
-// Download resolves the version of tool in the verified manifest m, verifies
-// the archive of that version for platform, unpacks it into dest and checks
-// each file that the manifest names against its digest. An empty version
-// takes the current version of the manifest, or the newest allowed version
-// that passes the checks and has an archive for platform. It returns the
-// release for toolcache, with a link for the binary of the tool.
-//
-// The order of the checks: the version against revoked, min_version and
-// allowed. Then the pin of the catalog against the source of the artifact,
-// the signature of checksums.txt against the pin, and the digest of the
-// archive. The files are unpacked only after the archive passed.
+// Download resolves version in the verified manifest m, verifies the archive
+// for platform and unpacks it into dest only after the archive passes.
 func (c *Client) Download(ctx context.Context, m schema.Manifest, tool, version, platform, dest string) (toolcache.Release, error) {
 	if err := CheckTool(tool); err != nil {
 		return toolcache.Release{}, err
@@ -62,12 +53,10 @@ func (c *Client) Download(ctx context.Context, m schema.Manifest, tool, version,
 	return toolcache.Release{Tool: tool, Version: version, Files: files}, nil
 }
 
-// firstForPlatform returns the first of versions with an artifact for
-// platform. A release record that fails its check stops the choice: the
-// host serves a wrong file, and an older version must not hide it.
 func firstForPlatform(ctx context.Context, m schema.Manifest, tool string, versions []string, platform string, f verifier.Fetcher) (string, schema.ManifestArtifact, error) {
 	for _, v := range versions {
 		artifacts, err := verifier.Release(ctx, m, tool, v, f)
+		// A bad record stops the choice, so an older version cannot hide a wrong file.
 		if err != nil {
 			return "", schema.ManifestArtifact{}, err
 		}
@@ -81,10 +70,6 @@ func firstForPlatform(ctx context.Context, m schema.Manifest, tool string, versi
 	return "", schema.ManifestArtifact{}, fmt.Errorf("%s: no version that the manifest allows has a release for %s", tool, platform)
 }
 
-// checkFiles returns the files that the manifest names, in name order, after
-// a check of each digest. The digest of the archive covers these bytes
-// already. The second check keeps a file that the manifest does not describe
-// out of the cache.
 func checkFiles(want map[string]string, dir, binary string) ([]toolcache.File, error) {
 	if _, ok := want[binary]; !ok {
 		return nil, fmt.Errorf("the manifest names no file %s", binary)
@@ -96,8 +81,7 @@ func checkFiles(want map[string]string, dir, binary string) ([]toolcache.File, e
 	sort.Strings(names)
 	files := make([]toolcache.File, 0, len(names))
 	for _, name := range names {
-		// The tool cache takes fewer names than an archive entry. A name
-		// that it refuses would fail the install after the download.
+		// Refuse now a name that the tool cache would refuse after the download.
 		if !validSegment(name) || toolcache.CheckFileName(name) != nil {
 			return nil, fmt.Errorf("the manifest names the file %s", printable(name))
 		}

@@ -65,9 +65,7 @@ func zipOf(t testing.TB, entries ...zipEntry) []byte {
 	return buf.Bytes()
 }
 
-// A release archive is signed, but the unpack is the last line before files
-// land in the tool cache. An entry name or type that could write outside the
-// folder, or a file that expands without bound, fails the whole unpack.
+// The unpack is the last check before files land in the tool cache.
 func TestUnpackRefusesAnEntryThatCouldLeaveTheFolder(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -178,8 +176,7 @@ func TestUnpackRefusesAnEntryThatCouldLeaveTheFolder(t *testing.T) {
 	}
 }
 
-// The limits are inclusive: a release whose files fill them exactly must
-// install.
+// The limits are inclusive.
 func TestUnpackTakesFilesThatFillTheLimitsExactly(t *testing.T) {
 	limit(t, 64, 100, 4)
 	tests := []struct {
@@ -206,9 +203,7 @@ func TestUnpackTakesFilesThatFillTheLimitsExactly(t *testing.T) {
 	}
 }
 
-// The tar reader stops at the end of the tar, before the gzip trailer. The
-// signed digest covers the published bytes, but a damaged archive under that
-// digest must still fail, and the bytes after the tar must stay bounded.
+// The tar reader stops before the gzip trailer, but a damaged archive must still fail.
 func TestUnpackReadsTheGzipStreamToItsEnd(t *testing.T) {
 	gzipOf := func(t *testing.T, tail int) []byte {
 		var buf bytes.Buffer
@@ -295,15 +290,12 @@ func TestUnpackWritesTheFilesAndFoldersOfBothFormats(t *testing.T) {
 	assert.Error(t, unpack([]byte("x"), "pmg.tar.xz", t.TempDir()), "an unknown format")
 }
 
-// limit lowers the unpack limits for one test.
 func limit(t testing.TB, entry, total int64, entries int) {
 	oldEntry, oldTotal, oldEntries := maxEntryBytes, maxTotalBytes, maxEntries
 	maxEntryBytes, maxTotalBytes, maxEntries = entry, total, entries
 	t.Cleanup(func() { maxEntryBytes, maxTotalBytes, maxEntries = oldEntry, oldTotal, oldEntries })
 }
 
-// assertOnlyDest checks that parent holds only the folder dest, and that
-// nothing in dest is a link.
 func assertOnlyDest(t testing.TB, parent string) {
 	t.Helper()
 	top, err := os.ReadDir(parent)
@@ -319,9 +311,7 @@ func assertOnlyDest(t testing.TB, parent string) {
 	}))
 }
 
-// FuzzUnpack checks that no archive, valid or hostile, writes outside the
-// folder or leaves a link in it, and that the files on disk stay within the
-// total limit, also when the unpack fails.
+// No archive may write outside the folder, leave a link or pass the total limit.
 func FuzzUnpack(f *testing.F) {
 	seeds := []struct {
 		archive []byte

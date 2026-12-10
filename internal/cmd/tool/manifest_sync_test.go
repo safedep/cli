@@ -9,8 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Scripts and agents read the JSON of `tool manifest sync`. Each tool shows
-// the versions the CLI may install and the versions it must not install.
+// Scripts and agents read this JSON to see which versions the CLI may install.
 func TestManifestSyncResultListsTheRulesOfEachTool(t *testing.T) {
 	issued := time.Date(2026, 12, 10, 2, 48, 29, 0, time.UTC)
 	m := schema.Manifest{

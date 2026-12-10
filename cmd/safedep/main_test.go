@@ -104,10 +104,8 @@ func TestNormalizeRunError(t *testing.T) {
 	})
 }
 
-// The install script of the CLI passes the exit code of `safedep tool
-// install` on. Code 3 tells it that an install refused and changed nothing,
-// so it must survive the wrapping of the error. The exit code of an editor
-// that `policy edit` runs must not become the code of the CLI.
+// The install script reads exit code 3 as a refusal that changed nothing.
+// The exit code of an editor that `policy edit` runs must not become the code of the CLI.
 func TestExitCodeKeepsTheCodeOfARefusal(t *testing.T) {
 	managed := &cloudmode.ManagedEndpointError{Source: "/etc/safedep/cloud.yml"}
 	refusal := &toolowner.ExistingInstallError{Copies: []toolowner.Copy{{Tool: "pmg", Path: "/usr/local/bin/pmg"}}}

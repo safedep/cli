@@ -92,8 +92,7 @@ func (l Layout) receiptPath(tool string) string {
 	return filepath.Join(l.Tools, tool, receiptFile)
 }
 
-// lockPath is the lock of the tool cache. A tool name has no dot, so the
-// file never meets a tool folder.
+// A tool name has no dot, so this file never meets a tool folder.
 func (l Layout) lockPath() string {
 	return filepath.Join(l.Tools, "tools.lock")
 }

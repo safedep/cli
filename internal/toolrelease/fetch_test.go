@@ -11,9 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// pkg.safedep.io serves each file directly. A redirect could send the
-// request to another host before any check, so the fetcher stops at it.
-// A body above the limit could fill the memory before the digest check.
+// A redirect could send the request to another host. A large body could fill the memory.
 func TestFetchRefusesARedirectAnErrorAndAnOversizeBody(t *testing.T) {
 	var reachedTarget bool
 	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

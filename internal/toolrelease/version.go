@@ -13,27 +13,14 @@ import (
 var (
 	// ErrRevoked is returned for a version that the manifest revokes.
 	ErrRevoked = errors.New("the tool manifest revokes this version")
-	// ErrBelowMinVersion is returned for a version below the min_version of
-	// the tool in the manifest.
+	// ErrBelowMinVersion is returned for a version below the min_version of the tool.
 	ErrBelowMinVersion = errors.New("the version is below the minimum version of the tool manifest")
-	// ErrNotAllowed is returned for a version that the allowed list of the
-	// manifest does not name.
+	// ErrNotAllowed is returned for a version that the allowed list does not name.
 	ErrNotAllowed = errors.New("the tool manifest does not allow this version")
-	// ErrNoVersion is returned when the manifest gives no version of a tool
-	// that the CLI may install.
+	// ErrNoVersion is returned when the manifest gives no version to install.
 	ErrNoVersion = errors.New("the tool manifest gives no version to install")
 )
 
-// resolveVersions returns the versions of tool that the install may take,
-// in the order to try them. A requested version must pass the checks: not
-// revoked, at or above min_version, and in the allowed list. A leading v is
-// accepted, as in a tag. It is the only version.
-//
-// An empty requested version gives the current version of the manifest
-// first, so the CLI follows the suite also when SafeDep moves it back to an
-// older release. Each other allowed version that passes the checks follows,
-// newest first. The caller takes the first one with an archive for its
-// platform. Each refusal is a *RefusalError.
 func resolveVersions(m schema.Manifest, tool, requested string) ([]string, error) {
 	t, ok := m.Tools[tool]
 	if !ok {
@@ -56,6 +43,7 @@ func resolveVersions(m schema.Manifest, tool, requested string) ([]string, error
 		}
 	}
 	slices.SortFunc(older, func(a, b string) int { return semver.Compare("v"+b, "v"+a) })
+	// The current version comes first, so the CLI follows a move of the suite back to an older release.
 	var versions []string
 	if checkVersion(m, t, tool, t.Version) == nil {
 		versions = append(versions, t.Version)

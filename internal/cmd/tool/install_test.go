@@ -24,7 +24,6 @@ import (
 	"github.com/safedep/cli/internal/toolrelease"
 )
 
-// testInstaller installs into a temporary home folder from the fake host.
 func testInstaller(t *testing.T, h *pkghost.Host, shell string) *installer {
 	t.Helper()
 	home := t.TempDir()
@@ -62,9 +61,7 @@ func assertEmptyDir(t *testing.T, dir string) {
 	assert.Empty(t, entries, "%s keeps no unpacked file", dir)
 }
 
-// The path a user takes: the install verifies the release, links the binary
-// in the link folder and puts that folder on PATH. A second run of the
-// install script changes nothing.
+// A second run of the install script must change nothing.
 func TestInstallPutsTheVerifiedReleaseOnPath(t *testing.T) {
 	h := pkghost.New(t)
 	publishPMG(h)
@@ -96,9 +93,7 @@ func TestInstallPutsTheVerifiedReleaseOnPath(t *testing.T) {
 	assert.Equal(t, &installResult{Tool: "pmg", Version: "0.38.0", Link: link, Changed: false, PathChanged: []string{}}, res)
 }
 
-// A second copy of a tool leaves shims that name the old binary, and the
-// PATH order decides which copy runs. The install refuses before it fetches
-// or writes anything, with the exit code that the install script passes on.
+// With two copies of a tool, the PATH order decides which copy runs.
 func TestInstallRefusesACopyOfAnotherOwner(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -144,8 +139,6 @@ func TestInstallRefusesACopyOfAnotherOwner(t *testing.T) {
 	}
 }
 
-// A release that fails verification must leave no trace: no file in the
-// cache, no link, no PATH change and no unpacked file.
 func TestInstallWritesNothingWhenTheReleaseFailsVerification(t *testing.T) {
 	h := pkghost.New(t)
 	publishPMG(h)
@@ -162,8 +155,6 @@ func TestInstallWritesNothingWhenTheReleaseFailsVerification(t *testing.T) {
 	assertEmptyDir(t, inst.tempDir)
 }
 
-// stderrRecorder records the messages of the command and signals the first
-// one. The test reads it while the install runs in another goroutine.
 type stderrRecorder struct {
 	mu    sync.Mutex
 	buf   bytes.Buffer
@@ -186,11 +177,7 @@ func (r *stderrRecorder) String() string {
 	return r.buf.String()
 }
 
-// A second install waits while another run changes the tool cache. The wait
-// has no bound, so without a line on stderr the person sees a command that
-// hangs. The install takes the lock before it places a file, so the other
-// run cannot change the receipt, the links or PATH between the install and
-// the PATH edit.
+// The wait has no bound, so without a line on stderr the command seems to hang.
 func TestInstallWaitsForAnotherRunAndSaysSo(t *testing.T) {
 	h := pkghost.New(t)
 	publishPMG(h)
@@ -238,8 +225,6 @@ func TestInstallWaitsForAnotherRunAndSaysSo(t *testing.T) {
 	}
 }
 
-// With a login shell that has no startup file the CLI edits, the tool is
-// still installed. The command prints the PATH line to add by hand.
 func TestInstallSucceedsWhenNoStartupFileTakesThePathBlock(t *testing.T) {
 	h := pkghost.New(t)
 	publishPMG(h)
@@ -253,11 +238,7 @@ func TestInstallSucceedsWhenNoStartupFileTakesThePathBlock(t *testing.T) {
 	assert.FileExists(t, res.Link)
 }
 
-// The install script runs the command on a new machine. A refusal of the
-// tool or of a copy on PATH must change nothing there: the command checks
-// the tool and the owners of the copies on PATH before it fetches the
-// Sigstore trusted root, which writes the CLI cache. The exit code 3 tells
-// the script that the command refused.
+// The install script reads exit code 3 as a refusal that changed nothing.
 func TestInstallCommandRefusesBeforeItFetchesOrWrites(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -281,7 +262,6 @@ func TestInstallCommandRefusesBeforeItFetchesOrWrites(t *testing.T) {
 			t.Setenv("SHELL", "/bin/zsh")
 			t.Setenv("PATH", bin)
 			if tc.foreign {
-				// Windows finds a tool on PATH only by its extension.
 				name := "pmg"
 				if runtime.GOOS == "windows" {
 					name = "pmg.exe"
@@ -290,9 +270,7 @@ func TestInstallCommandRefusesBeforeItFetchesOrWrites(t *testing.T) {
 				require.NoError(t, os.WriteFile(foreign, []byte("#!/bin/sh\n"), 0o600))
 				require.NoError(t, os.Chmod(foreign, 0o700)) //nolint:gosec // a tool on PATH must be executable
 			}
-			// The command builds the real client. A fixture that the
-			// refusal does not see would fetch real releases and edit the
-			// real user PATH, so the test stops first.
+			// The command uses the real client, so a missed refusal would edit the real user PATH.
 			requireRefusalWithoutNetwork(t, tc.tool)
 			prev := output.CurrentMode()
 			output.SetMode(output.Agent)
@@ -315,9 +293,6 @@ func TestInstallCommandRefusesBeforeItFetchesOrWrites(t *testing.T) {
 	}
 }
 
-// requireRefusalWithoutNetwork checks that tool fails a check that needs no
-// network on this OS: the catalog check, or the owner check of the copies on
-// the PATH of the process.
 func requireRefusalWithoutNetwork(t *testing.T, tool string) {
 	t.Helper()
 	if toolrelease.CheckTool(tool) != nil {

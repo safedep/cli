@@ -1,7 +1,5 @@
-// Package toolrelease fetches and verifies the SafeDep tool releases that
-// pkg.safedep.io serves: the signed tool manifest, and the archive of one
-// tool version for one platform. It trusts only the identity pins that the
-// catalog compiles into the CLI, so a manifest cannot name a new signer.
+// Package toolrelease fetches and verifies SafeDep tool releases. It trusts
+// only the identity pins of the catalog, so a manifest cannot name a new signer.
 package toolrelease
 
 import (
@@ -17,17 +15,12 @@ import (
 // ErrUnknownTool is returned for a tool that the catalog does not name.
 var ErrUnknownTool = errors.New("toolrelease: unknown tool")
 
-// The catalog holds the identity pin of each tool. products.yaml in
-// safedep/packages names the pin that signs the current releases of each
-// tool, and the catalog must hold that pin too. A change of a pin there
-// needs a CLI release, or the CLI refuses the new releases of that tool.
+// The catalog must hold each pin of products.yaml in safedep/packages. A
+// change of a pin there needs a CLI release.
 var catalog = map[string][]verifier.Pin{
 	"safedep": {mustPin("safedep/cli", "1156040193", ".github/workflows/goreleaser.yml", "refs/tags/v*")},
 	"pmg":     {mustPin("safedep/pmg", "951643407", ".github/workflows/goreleaser.yml", "refs/tags/v*")},
-	// vet v2 ships from release-edge.yml on the protected branch v2, the pin
-	// of products.yaml. The second pin is for a stable release workflow
-	// release.yml that safedep/vet does not have yet. It accepts only v2
-	// tags, so a tag of vet v1 never matches it.
+	// release.yml accepts only v2 tags, so a tag of vet v1 never matches it.
 	"vet": {
 		mustPin("safedep/vet", "583528771", ".github/workflows/release.yml", "refs/tags/v2.*"),
 		mustPin("safedep/vet", "583528771", ".github/workflows/release-edge.yml", "refs/heads/v2"),
@@ -60,9 +53,7 @@ func CheckTool(tool string) error {
 	return nil
 }
 
-// pinFor returns the catalog pin of tool that names the workflow and the
-// repository of the artifact. VerifyArtifact then checks the ref and the
-// certificate against it. The manifest only selects among trusted pins.
+// The manifest only selects among trusted pins.
 func pinFor(tool string, a schema.ManifestArtifact) (verifier.Pin, error) {
 	pins, ok := catalog[tool]
 	if !ok {
@@ -78,9 +69,8 @@ func pinFor(tool string, a schema.ManifestArtifact) (verifier.Pin, error) {
 	return pins[i], nil
 }
 
-// Platform returns the manifest platform of an OS and an architecture. macOS
-// has one universal archive. Windows on Arm runs the x64 build, as the
-// install script of the CLI does.
+// Platform returns the manifest platform of an OS and an architecture.
+// Windows on Arm runs the x64 build.
 func Platform(goos, goarch string) (string, error) {
 	switch {
 	case goos == "darwin":
@@ -93,7 +83,6 @@ func Platform(goos, goarch string) (string, error) {
 	return "", fmt.Errorf("toolrelease: no SafeDep tool release for %s/%s", goos, goarch)
 }
 
-// binaryName is the file of the tool that the link folder gets.
 func binaryName(tool, platform string) string {
 	if platform == "windows/amd64" {
 		return tool + ".exe"

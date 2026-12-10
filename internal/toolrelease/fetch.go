@@ -13,26 +13,21 @@ import (
 	"github.com/safedep/dry/release/verifier"
 )
 
-// The limits bound one download, so a server that sends more cannot fill
-// the memory. The manifest, a release record, checksums.txt and a Sigstore
-// bundle are small documents. Only an archive gets the large limit. The
-// largest archive of the suite is far below it.
+// The limits stop a server that sends too much from filling the memory.
 const (
 	maxDocumentBytes int64 = 4 << 20
 	maxArchiveBytes  int64 = 512 << 20
 )
 
-// HTTPFetcher gets files over https. It follows no redirect: pkg.safedep.io
-// serves each file directly, so a redirect means that something is wrong,
-// and it could send a request to another host.
+// HTTPFetcher gets files over https. It follows no redirect, because a
+// redirect could send a request to another host.
 type HTTPFetcher struct {
 	client *http.Client
 }
 
 var _ verifier.Fetcher = (*HTTPFetcher)(nil)
 
-// NewHTTPFetcher returns a fetcher over client. A nil client gets a client
-// with a timeout for one archive download.
+// NewHTTPFetcher returns a fetcher over client, or over a default client when client is nil.
 func NewHTTPFetcher(client *http.Client) *HTTPFetcher {
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Minute}
@@ -42,8 +37,7 @@ func NewHTTPFetcher(client *http.Client) *HTTPFetcher {
 	return &HTTPFetcher{client: &c}
 }
 
-// Fetch returns the body of an https URL that answers 200, up to the limit
-// of a document.
+// Fetch returns the body of an https URL that answers 200.
 func (f *HTTPFetcher) Fetch(ctx context.Context, raw string) ([]byte, error) {
 	return f.fetch(ctx, raw, maxDocumentBytes)
 }
@@ -84,11 +78,8 @@ func (f *HTTPFetcher) fetch(ctx context.Context, raw string, limit int64) ([]byt
 
 var errTooLarge = errors.New("the response is larger than the limit")
 
-// releaseFetcher serves the fetches of one download. It gives the large
-// limit only to the archive. It keeps each document that it fetched, so the
-// release record of an older version comes from the host once, and the
-// artifact that the download unpacks is the artifact that the verifier
-// checked.
+// releaseFetcher fetches each document once, so the verifier checks the same
+// release record that chose the artifact.
 type releaseFetcher struct {
 	f       *HTTPFetcher
 	archive string

@@ -929,10 +929,8 @@ func TestInstallPutsBackACopyThatAnotherOwnerWroteDuringTheInstall(t *testing.T)
 }
 
 func TestConcurrentInstallsLeaveAReceiptThatNamesTheLinkedVersion(t *testing.T) {
-	// Two installs of one tool can run at the same time, from two terminals
-	// or a script. When the receipt names one version and the link runs the
-	// other, every later install refuses the link as another owner's, and a
-	// person must remove it by hand.
+	// When the receipt names one version and the link runs the other, every
+	// later install refuses the link as another owner's.
 	for _, goos := range []string{"linux", "windows"} {
 		t.Run(goos, func(t *testing.T) {
 			for range 20 {
@@ -959,10 +957,7 @@ func TestConcurrentInstallsLeaveAReceiptThatNamesTheLinkedVersion(t *testing.T) 
 
 func TestLockKeepsOtherRunsOutUntilItsHolderIsDone(t *testing.T) {
 	// Two runs that change one receipt, link or startup file at once can
-	// leave a receipt that misses a change. Uninstall then leaves that change
-	// behind, or a later install refuses a link as another owner's. Each
-	// call that changes the tool cache waits while another Store holds the
-	// lock, and the holder's own calls do not wait for its lock.
+	// leave a receipt that misses a change.
 	s, _ := testStore(t, "linux")
 	other := &Store{layout: s.layout, env: s.env}
 	busy := 0
@@ -976,12 +971,9 @@ func TestLockKeepsOtherRunsOutUntilItsHolderIsDone(t *testing.T) {
 	assert.Equal(t, 1, busy, "a held lock calls busy once before the wait")
 	unlock()
 
-	// The change runs in another goroutine, which must not stop the test,
-	// so the release files are written here.
 	next := pmgRelease(t, "1.3.0", "pmg-1.3.0")
 	tests := []struct {
-		name string
-		// pathFirst puts the PATH block in place before the lock is taken.
+		name      string
 		pathFirst bool
 		change    func(s *Store) error
 	}{

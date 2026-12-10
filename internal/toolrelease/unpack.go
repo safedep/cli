@@ -14,36 +14,26 @@ import (
 	"strings"
 )
 
-// The limits stop an archive that expands far beyond its size. The binary
-// of each tool is below 200 MiB. Tests lower them.
+// The limits stop an archive that expands far beyond its size. Tests lower them.
 var (
 	maxEntryBytes int64 = 512 << 20
 	maxTotalBytes int64 = 1 << 30
 	maxEntries          = 1000
 )
 
-// maxTarTailBytes bounds the bytes after the end of a tar. GNU tar pads an
-// archive to a record of 10 KiB.
+// GNU tar pads an archive to a record of 10 KiB.
 const maxTarTailBytes = 1 << 20
 
-// ErrUnsafeArchive is returned for an archive entry that could write outside
-// the folder, an entry that is not a file or a folder, and an archive that
-// expands beyond the limits.
+// ErrUnsafeArchive is returned for an entry that could write outside the
+// folder, an entry that is not a file or a folder, and an archive beyond the limits.
 var ErrUnsafeArchive = errors.New("toolrelease: unsafe archive")
 
-// segmentPattern is one part of an entry name. It admits no separator, no
-// drive letter and no control character, so the name means the same path
-// on every OS.
 var segmentPattern = regexp.MustCompile(`^[A-Za-z0-9._+-]+$`)
 
-// windowsDevice matches the base of a name that Windows opens as a device,
-// such as CON or nul.txt, in any case.
 var windowsDevice = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])$`)
 
-// validSegment reports whether name is one part of a path that means the
-// same file on every OS. Windows removes a trailing dot or space, so
-// "pmg." and "pmg" are one file there. It opens a device name, with any
-// extension, as the device.
+// Windows drops a trailing dot, so "a." and "a" are one file there. It opens
+// a device name such as nul.txt as the device.
 func validSegment(name string) bool {
 	if name == "." || name == ".." || !segmentPattern.MatchString(name) {
 		return false
@@ -55,10 +45,7 @@ func validSegment(name string) bool {
 	return !windowsDevice.MatchString(base)
 }
 
-// unpack writes the files and folders of an archive into dest, an empty
-// folder that only the CLI writes. name is the file name of the archive and
-// selects the format. A link of any kind is refused: a release archive
-// holds none, and toolcache places regular files only.
+// A link of any kind is refused: a release archive holds none.
 func unpack(archive []byte, name, dest string) error {
 	u := &unpacker{dest: dest, seen: map[string]bool{}}
 	switch {
@@ -105,9 +92,8 @@ func (u *unpacker) tarGz(archive []byte) error {
 	}
 }
 
-// readTail reads the gzip stream to its end after the end of the tar. The
-// gzip reader checks the CRC and the size of the trailer only at the end,
-// so a damaged archive would pass without this read.
+// gzip checks the CRC of the trailer only at the end of the stream, so a
+// damaged archive would pass without this read.
 func readTail(gz io.Reader) error {
 	n, err := io.Copy(io.Discard, io.LimitReader(gz, maxTarTailBytes+1))
 	if err != nil {
@@ -147,14 +133,10 @@ func (u *unpacker) zipFile(f *zip.File) error {
 		return fmt.Errorf("toolrelease: read %s: %w", printable(f.Name), err)
 	}
 	defer func() { _ = r.Close() }()
-	// The size in a zip header can be false, so file counts the bytes that
-	// it reads.
+	// The size in a zip header can be false, so file counts the bytes that it reads.
 	return u.file(f.Name, 0, r)
 }
 
-// entry checks the name and the count of one entry and returns its path in
-// dest. Two names that differ only in case are one entry, because the file
-// systems of macOS and Windows fold case.
 func (u *unpacker) entry(name string) (string, error) {
 	u.entries++
 	if u.entries > maxEntries {
@@ -166,6 +148,7 @@ func (u *unpacker) entry(name string) (string, error) {
 			return "", fmt.Errorf("%w: entry name %s", ErrUnsafeArchive, printable(name))
 		}
 	}
+	// The file systems of macOS and Windows fold case.
 	key := strings.ToLower(strings.Join(parts, "/"))
 	if u.seen[key] {
 		return "", fmt.Errorf("%w: %s appears twice", ErrUnsafeArchive, printable(name))
@@ -186,11 +169,8 @@ func (u *unpacker) dir(name string) error {
 	return os.MkdirAll(path, 0o700)
 }
 
-// file writes one regular file. O_EXCL fails on any existing path, and the
-// archive makes no link, so no write leaves dest. size is the size of a tar
-// header, checked before the write. The copy counts the bytes in any case,
-// and it writes no byte beyond the limit of the entry or the bytes that are
-// left of the total limit.
+// O_EXCL fails on any existing path, and the archive makes no link, so no
+// write leaves dest.
 func (u *unpacker) file(name string, size int64, r io.Reader) error {
 	path, err := u.entry(name)
 	if err != nil {
@@ -232,8 +212,7 @@ func (u *unpacker) file(name string, size int64, r io.Reader) error {
 	return nil
 }
 
-// printable quotes an entry name, so a control character in it cannot
-// change the terminal.
+// A control character in an entry name must not change the terminal.
 func printable(name string) string {
 	return fmt.Sprintf("%q", name)
 }

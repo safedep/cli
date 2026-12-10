@@ -253,3 +253,16 @@ func pathListSeparator(goos string) string {
 	}
 	return ":"
 }
+
+// Locked returns a copy of i whose Store and Setup hold the lock of the tool
+// cache until the release, so no other run comes between Place and Setup.
+func (i *Installer) Locked(ctx context.Context) (*Installer, func(), error) {
+	store, unlock, err := i.Store.Lock(ctx, WaitNotice)
+	if err != nil {
+		return nil, nil, err
+	}
+	locked := *i
+	locked.Store = store
+	locked.Setup = i.Setup.WithStore(store)
+	return &locked, unlock, nil
+}

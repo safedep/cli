@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,10 +45,15 @@ const acme = "acme.safedep.io"
 type fakeRunner struct {
 	calls        [][]string
 	cloudEnabled bool
+	onRun        func(call []string)
 }
 
 func (f *fakeRunner) Run(_ context.Context, c orchestrator.Command) (orchestrator.Result, error) {
-	f.calls = append(f.calls, append([]string{filepath.Base(c.Path)}, c.Args...))
+	call := append([]string{filepath.Base(c.Path)}, c.Args...)
+	f.calls = append(f.calls, call)
+	if f.onRun != nil {
+		f.onRun(call)
+	}
 	switch {
 	case slices.Equal(c.Args, []string{"config", "get", "cloud.enabled"}):
 		if f.cloudEnabled {
@@ -231,6 +237,7 @@ func TestSetupInstallSetsUpEachUseCaseAndASecondRunChangesNothing(t *testing.T) 
 	assert.Equal(t, setuprecord.Record{
 		Format:          1,
 		UseCases:        []string{"packages", "inventory", "mcp"},
+		FailedUseCases:  []string{},
 		MCPEntries:      map[string]string{"claude-code": claudeJSON},
 		Cloud:           account.CloudLinked,
 		MissingFeatures: []string{},
@@ -335,6 +342,20 @@ func TestSetupInstallRefusesAndChangesNothing(t *testing.T) {
 			in:       installInput{Yes: true},
 			wantCode: toolowner.CodeExistingInstall,
 		},
+		{
+			// --yes and --check promise a run with no prompt, also at a
+			// terminal.
+			name:     "a pmg of another owner on PATH, with --yes at a terminal",
+			prepare:  foreignPMGAtATerminal,
+			in:       installInput{Yes: true},
+			wantCode: toolowner.CodeExistingInstall,
+		},
+		{
+			name:     "a pmg of another owner on PATH, with --check at a terminal",
+			prepare:  foreignPMGAtATerminal,
+			in:       installInput{Check: true},
+			wantCode: toolowner.CodeExistingInstall,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -376,6 +397,18 @@ func TestSetupInstallRefusesAndChangesNothing(t *testing.T) {
 			assert.NoFileExists(t, h.svc.recordPath)
 			assert.Empty(t, h.cloudFile(t))
 		})
+	}
+}
+
+func foreignPMGAtATerminal(t *testing.T, h *harness) {
+	dir := filepath.Join(h.home, "brew", "bin")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "pmg"), []byte("brew pmg"), 0o700)) //nolint:gosec // a tool on PATH must be executable
+	h.svc.inst.Env.PATH = dir
+	h.svc.interactive = true
+	h.svc.inst.Confirm = func(string) (bool, error) {
+		t.Error("the run asked a question")
+		return false, nil
 	}
 }
 
@@ -466,4 +499,76 @@ func TestSetupInstallStartsATrialWithoutATerminalOnlyWithStartTrial(t *testing.T
 			assert.Equal(t, tc.wantCloud, rec.Cloud)
 		})
 	}
+}
+
+// A use case that fails must not show as off in setup status, which would
+// call the machine compliant. A later run that sets it up clears the failure.
+func TestSetupInstallRecordsAUseCaseThatFailedUntilARunSetsItUp(t *testing.T) {
+	jobs := mocks.NewJobSchedulerMock(t)
+	jobs.EXPECT().Install(mock.Anything, mock.Anything).Return(schedule.State{}, errors.New("crontab: permission denied")).Once()
+	h := newHarness(t, jobs)
+
+	rep, err := h.svc.run(context.Background(), installInput{Yes: true})
+
+	require.ErrorContains(t, err, "use cases failed: inventory")
+	assert.Equal(t, outcomeFailed, rep.UseCases[1].Outcome)
+	rec, err := setuprecord.Read(h.svc.recordPath)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"packages", "inventory", "mcp"}, rec.UseCases)
+	assert.Equal(t, []string{"inventory"}, rec.FailedUseCases)
+
+	jobs.EXPECT().Install(mock.Anything, mock.Anything).Return(schedule.State{}, nil).Once()
+	_, err = h.svc.run(context.Background(), installInput{Yes: true})
+
+	require.NoError(t, err)
+	rec, err = setuprecord.Read(h.svc.recordPath)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"packages", "inventory", "mcp"}, rec.UseCases)
+	assert.Empty(t, rec.FailedUseCases)
+}
+
+// setup uninstall removes each MCP entry that the record names. An entry
+// that a person or setup mcp install wrote is not one that setup install
+// may remove.
+func TestSetupInstallRecordsOnlyTheMCPEntriesThatItWrote(t *testing.T) {
+	h := newHarness(t, expectDailyJob(t))
+	claudeJSON := filepath.Join(h.home, ".claude.json")
+	own := `{"mcpServers":{"safedep":{"url":"https://mcp.example.test/v1"}}}`
+	require.NoError(t, os.WriteFile(claudeJSON, []byte(own), 0o600))
+
+	_, err := h.svc.run(context.Background(), installInput{Yes: true, Without: []string{"mcp"}})
+
+	require.NoError(t, err)
+	rec, err := setuprecord.Read(h.svc.recordPath)
+	require.NoError(t, err)
+	assert.Empty(t, rec.MCPEntries)
+	assert.Equal(t, own, readFile(t, claudeJSON))
+}
+
+// A setup uninstall that runs in parallel must not remove the receipt of a
+// tool between its install and its setup, or the setup changes would have
+// no receipt that names them.
+func TestSetupInstallHoldsTheToolCacheLockWhileItSetsUpATool(t *testing.T) {
+	h := newHarness(t, expectDailyJob(t))
+	var busy []string
+	h.run.onRun = func(call []string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		_, unlock, err := toolcache.New(h.svc.inst.Layout).Lock(ctx, nil)
+		if err != nil {
+			busy = append(busy, strings.Join(call, " "))
+			return
+		}
+		unlock()
+	}
+
+	_, err := h.svc.run(context.Background(), installInput{Yes: true})
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"pmg config get cloud.enabled",
+		"pmg config set cloud.enabled true",
+		"pmg setup install",
+		"vet endpoint audit",
+	}, busy)
 }

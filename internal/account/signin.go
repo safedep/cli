@@ -21,21 +21,7 @@ type session struct {
 	fresh bool
 }
 
-// signIn uses the stored sign-in when it is complete. Otherwise it runs the
-// device code sign-in, creates a tenant when the account has none, and saves
-// the tokens and an API key. pmg and vet read that key from the keychain.
-func signIn(ctx context.Context, in Input, deps Deps) (*session, error) {
-	sess, hint, err := storedSession(ctx, deps)
-	if err != nil {
-		return nil, err
-	}
-	if sess != nil {
-		return sess, nil
-	}
-	if !in.Interactive {
-		return nil, signInRefusal("No complete SafeDep sign-in is stored for this profile, and the device code sign-in needs a terminal")
-	}
-
+func signIn(ctx context.Context, in Input, deps Deps, hint string) (*session, error) {
 	tokens, err := deps.DeviceFlow(ctx)
 	if err != nil {
 		return nil, err

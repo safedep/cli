@@ -26,9 +26,8 @@ func statusCmd(a *app.App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
 		Short: "Show the SafeDep setup and its compliance for the current user",
-		Long: "Show the mode, each use case, each tool and the cloud link from local files only, with no network call and no prompt. " +
-			"The exit code follows the compliance value: 0 compliant, 10 degraded, 1 noncompliant or not configured.",
-		Args: cobra.NoArgs,
+		Long:  "Show the setup of the current user from local files only. The exit code follows the compliance value.",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			insp, err := toolstate.NewInspector()
 			if err != nil {

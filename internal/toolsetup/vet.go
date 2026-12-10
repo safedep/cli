@@ -50,8 +50,7 @@ func (s *Service) inventoryJob() schedule.Job {
 	}
 }
 
-// vetStatus checks only the daily job. setup status makes no network call,
-// and vet doctor calls GitHub and SafeDep.
+// setup status makes no network call, and vet doctor calls GitHub and SafeDep.
 func vetStatus(ctx context.Context, s *Service) Status {
 	st := Status{State: StateReady}
 	job, err := s.jobs.Check(ctx, s.inventoryJob())

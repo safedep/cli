@@ -35,10 +35,16 @@ Then it runs these steps in order:
 1. It uninstalls each tool that has a receipt, in the reverse order of `setup install`. A tool with
    no setup, such as the CLI itself, goes last. Each tool goes through the same path as
    `safedep tool uninstall`: the undo of each setup action first, such as the shims, the cloud
-   setting and the daily audit job, then the links or copies, the files and the receipt.
+   setting and the daily audit job, then the links or copies, the files and the receipt. When cron
+   holds the daily audit job, because the user has no systemd manager, a crontab that the command
+   cannot read or change fails the step. The receipt then keeps the job.
 2. It removes the PATH block from the shell startup files, or the entry from the Windows user PATH.
    This step runs only after every tool is uninstalled.
-3. It removes the MCP entries that the setup record names from the config files of AI agents.
+3. It removes the MCP entries that the setup record names from the config files of AI agents. It
+   removes each entry from the config file that the record names, also when the agent is no longer
+   on the machine. The step fails, and the record stays, when this CLI does not know the agent, when
+   the agent keeps its config in another file now, or when the entry is still there after the
+   remove.
 4. It removes the setup record.
 5. With `--purge`, it clears the stored credential of the active profile, then removes the user cloud
    file. The user cloud file says where the credential is, so the credential goes first.

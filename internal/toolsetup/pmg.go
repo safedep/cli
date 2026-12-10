@@ -26,6 +26,9 @@ var pmgAdapter = adapter{
 		{
 			plan:   "pmg setup install",
 			record: []string{"setup", "install"},
+			// pmg setup install can fail after it wrote some shims, and
+			// pmg setup remove is safe when no shim is there.
+			recordFirst: true,
 			run: func(ctx context.Context, s *Service) (bool, string, error) {
 				return true, "", s.runSetup(ctx, "pmg", "setup", "install")
 			},
@@ -37,8 +40,7 @@ var pmgAdapter = adapter{
 	status: pmgStatus,
 }
 
-// pmgEnableCloud changes nothing when the cloud connection is on, so an
-// uninstall never turns off a connection that the user turned on.
+// An uninstall must never turn off a cloud connection that the user turned on.
 func pmgEnableCloud(ctx context.Context, s *Service) (bool, string, error) {
 	res, err := s.run.Run(ctx, s.setupCommand("pmg", "config", "get", "cloud.enabled"))
 	if err != nil {
@@ -69,8 +71,7 @@ type pmgReport struct {
 
 var pmgHealth = map[string]State{"protected": StateReady, "degraded": StateDegraded, "unprotected": StateBroken}
 
-// pmgStatus reads "pmg setup info --json" with the PATH of the CLI, so it
-// shows whether the pmg shims cover the current shell.
+// The PATH of the current shell shows whether the pmg shims cover it.
 func pmgStatus(ctx context.Context, s *Service) Status {
 	st := Status{State: StateReady}
 	res, err := s.run.Run(ctx, orchestrator.Command{Path: s.binary("pmg"), Args: []string{"setup", "info", "--json"}})

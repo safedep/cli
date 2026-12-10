@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/cloud/endpointsync"
-	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/release/schema"
 	"github.com/safedep/dry/usefulerror"
 
@@ -39,8 +39,6 @@ const (
 	issuePlanDeclined         = "PLAN_DECLINED"
 )
 
-// confirmationRequired is the refusal of a setup command that would change
-// the machine with no person to accept the plan and no --yes.
 func confirmationRequired() error {
 	return &account.Refusal{
 		Issue:   issueConfirmationRequired,
@@ -70,17 +68,12 @@ type installService struct {
 	agents      []agent.Agent
 	resolver    endpointsync.EndpointIdentityResolver
 	mcpURL      string
-	// interactive is true when a person can answer a prompt on a terminal.
 	interactive bool
-	// confirm shows the plan to the person and returns whether the person
-	// accepts it.
-	confirm    func(*installReport) (bool, error)
-	recordPath string
-	// command is the command path of setup install, for the next steps.
-	command string
+	confirm     func(*installReport) (bool, error)
+	recordPath  string
+	command     string
 }
 
-// useCaseIDs returns the ids of the use cases in setup order.
 func useCaseIDs() []string {
 	var ids []string
 	for _, uc := range toolsetup.UseCases() {
@@ -111,12 +104,13 @@ func planUseCases(without []string) ([]useCaseRow, error) {
 	return rows, nil
 }
 
-// run returns the report to print also with an error: the plan of a
-// refusal, or the result of a run in which a use case failed.
 func (s *installService) run(ctx context.Context, in installInput) (*installReport, error) {
 	rows, err := planUseCases(in.Without)
 	if err != nil {
 		return nil, err
+	}
+	if in.Yes || in.Check || !s.interactive {
+		s.inst.Confirm = nil
 	}
 	if err := s.inst.UserScope(); err != nil {
 		return nil, err
@@ -174,6 +168,7 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 	rep.Applied, rep.Account = true, acct
 
 	var failed []string
+	mcp := map[string]string{}
 	for i := range rep.UseCases {
 		row := &rep.UseCases[i]
 		if row.Action == actionSkip {
@@ -182,10 +177,11 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 		if row.Tool != "" {
 			s.applyTool(ctx, client, m, suite, row, rep)
 		} else {
-			row.Agents, row.Error = s.applyMCP(acct.Tenant, deps)
-			row.Outcome = outcomeDone
-			if row.Error != "" {
-				row.Outcome = outcomeFailed
+			var err error
+			mcp, err = s.applyMCP(acct.Tenant, deps)
+			row.Agents, row.Outcome = slices.Sorted(maps.Keys(mcp)), outcomeDone
+			if err != nil {
+				row.Outcome, row.Error = outcomeFailed, err.Error()
 			}
 		}
 		if row.Outcome == outcomeFailed {
@@ -193,7 +189,7 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 		}
 	}
 
-	if err := s.writeRecord(rep, storage); err != nil {
+	if err := s.writeRecord(rep, storage, mcp); err != nil {
 		return rep, err
 	}
 	s.nextSteps(rep)
@@ -213,8 +209,6 @@ func toolsOf(rows []useCaseRow) []string {
 	return tools
 }
 
-// planTools fills the tool rows from the suite. It returns the suite to
-// record in each receipt in place of the suite of m, or "" for the newest.
 func (s *installService) planTools(ctx context.Context, client *toolrelease.Client, m schema.Manifest, suite string, rep *installReport) (string, error) {
 	sm, err := client.SuiteManifest(ctx, m, suite)
 	if err != nil {
@@ -266,17 +260,22 @@ func (s *installService) planMCP(rep *installReport) {
 	}
 }
 
-// applyTool installs the tool, also when the version is in place, so a
-// second run repairs the links, PATH and the setup of the tool.
 func (s *installService) applyTool(ctx context.Context, client *toolrelease.Client, m schema.Manifest, suite string, row *useCaseRow, rep *installReport) {
 	row.Outcome = outcomeFailed
-	placed, _, err := s.inst.Place(ctx, client, m, row.Tool, row.Version, suite, nil)
+	// A parallel uninstall must not remove the receipt between Place and Setup.
+	inst, unlock, err := s.inst.Locked(ctx)
+	if err != nil {
+		row.Error = err.Error()
+		return
+	}
+	defer unlock()
+	placed, _, err := inst.Place(ctx, client, m, row.Tool, row.Version, suite, nil)
 	if err != nil {
 		row.Error = err.Error()
 		return
 	}
 	rep.PathChanged = appendNew(rep.PathChanged, placed.PathChanged...)
-	res, err := s.inst.Setup.Setup(ctx, row.Tool)
+	res, err := inst.Setup.Setup(ctx, row.Tool)
 	rep.Next = appendNew(rep.Next, res.Next...)
 	if err != nil {
 		row.Error = err.Error()
@@ -285,9 +284,8 @@ func (s *installService) applyTool(ctx context.Context, client *toolrelease.Clie
 	row.Outcome = outcomeDone
 }
 
-// applyMCP returns the agents whose config file holds the SafeDep MCP
-// server entry after the run, and the error of the step.
-func (s *installService) applyMCP(tenant string, deps account.Deps) ([]string, string) {
+func (s *installService) applyMCP(tenant string, deps account.Deps) (map[string]string, error) {
+	written := map[string]string{}
 	key, err := deps.StoredAPIKey()
 	if err == nil && key == nil {
 		err = errors.New("no API key is stored")
@@ -297,49 +295,28 @@ func (s *installService) applyMCP(tenant string, deps account.Deps) ([]string, s
 		apiKey, err = key.GetAPIKey()
 	}
 	if err != nil {
-		return []string{}, fmt.Sprintf("read the API key: %v", err)
+		return written, fmt.Errorf("read the API key: %w", err)
 	}
 	cfg, err := endpoint.BuildMCPConfig(s.mcpURL, apiKey, tenant, s.resolver)
 	if err != nil {
-		return []string{}, err.Error()
+		return written, err
 	}
-	detected := agent.FilterDetected(s.agents)
-	injectErr := agent.InjectAll(detected, cfg, "")
-	names := []string{}
-	for name := range mcpEntries(detected) {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	if injectErr != nil {
-		return names, injectErr.Error()
-	}
-	return names, ""
-}
-
-// mcpEntries maps each agent whose global config file holds the SafeDep MCP
-// server entry to the path of that file.
-func mcpEntries(agents []agent.Agent) map[string]string {
-	out := map[string]string{}
-	for _, a := range agents {
+	var errs []error
+	for _, a := range agent.FilterDetected(s.agents) {
 		inj, ok := a.AsGlobalInjector()
 		if !ok {
 			continue
 		}
-		configured, err := inj.GlobalConfigured()
-		if err != nil {
-			log.Warnf("setup install: read the MCP config of %s: %v", a.Name(), err)
+		if err := agent.InjectAll([]agent.Agent{a}, cfg, ""); err != nil {
+			errs = append(errs, err)
 			continue
 		}
-		if configured {
-			out[a.Name()] = inj.GlobalConfigPath()
-		}
+		written[a.Name()] = inj.GlobalConfigPath()
 	}
-	return out
+	return written, errors.Join(errs...)
 }
 
-// writeRecord adds the use cases and the MCP entries of this run to the
-// setup record. A use case that --without skips stays in the record.
-func (s *installService) writeRecord(rep *installReport, storage cloud.KeyStorage) error {
+func (s *installService) writeRecord(rep *installReport, storage cloud.KeyStorage, mcp map[string]string) error {
 	rec, err := setuprecord.Read(s.recordPath)
 	if err != nil && !errors.Is(err, setuprecord.ErrNoRecord) {
 		return err
@@ -348,17 +325,22 @@ func (s *installService) writeRecord(rep *installReport, storage cloud.KeyStorag
 		rec.MCPEntries = map[string]string{}
 	}
 	for _, row := range rep.UseCases {
-		if row.Outcome == outcomeDone {
+		switch row.Outcome {
+		case outcomeDone:
 			rec.UseCases = appendNew(rec.UseCases, row.ID)
+			rec.FailedUseCases = slices.DeleteFunc(rec.FailedUseCases, func(id string) bool { return id == row.ID })
+		case outcomeFailed:
+			rec.UseCases = appendNew(rec.UseCases, row.ID)
+			rec.FailedUseCases = appendNew(rec.FailedUseCases, row.ID)
 		}
 	}
 	order := useCaseIDs()
-	slices.SortStableFunc(rec.UseCases, func(a, b string) int {
-		return slices.Index(order, a) - slices.Index(order, b)
-	})
-	for name, path := range mcpEntries(agent.FilterDetected(s.agents)) {
-		rec.MCPEntries[name] = path
+	for _, ids := range [][]string{rec.UseCases, rec.FailedUseCases} {
+		slices.SortStableFunc(ids, func(a, b string) int {
+			return slices.Index(order, a) - slices.Index(order, b)
+		})
 	}
+	maps.Copy(rec.MCPEntries, mcp)
 	rec.Cloud = rep.Account.Cloud
 	rec.MissingFeatures = []string{}
 	for _, issue := range rep.Account.Issues {

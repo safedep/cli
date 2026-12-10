@@ -42,6 +42,11 @@ const (
 // ErrDeclined is the result of a plan that the person did not accept.
 var ErrDeclined = errors.New("account: the plan was not accepted")
 
+// SignInPlanLine is the plan line of a new sign-in. The person accepts it
+// before the sign-in, because a sign-in stores a credential and a sign-up
+// creates a tenant.
+const SignInPlanLine = "Sign in to SafeDep Cloud. A new account creates its tenant"
+
 // Input holds the choices of the person who runs the flow.
 type Input struct {
 	// Interactive is true when stdin and stderr are a terminal and dry/tui
@@ -105,10 +110,11 @@ type Prompts struct {
 	// Billing asks for the billing details that are missing.
 	Billing func(BillingDetails) (BillingDetails, error)
 	// Confirm shows the plan and returns whether the person accepts it. The
-	// flow calls it one time, with its own lines, which can be none. The
-	// caller adds the lines of its own plan, so one confirmation covers the
-	// trial and the rest of the plan. With no prompt, Confirm accepts the
-	// plan with --yes and refuses it otherwise.
+	// caller adds the lines of its own plan. With a stored sign-in, the flow
+	// calls it one time, with its own lines, which can be none. Before a new
+	// sign-in, the flow calls it with SignInPlanLine, and after the sign-in
+	// again only when the tenant adds lines, such as the trial. With no
+	// prompt, Confirm accepts the plan with --yes and refuses it otherwise.
 	Confirm func(lines []string) (bool, error)
 }
 
@@ -144,7 +150,8 @@ type Issue struct {
 // subscription or a trial when the person accepts the plan. A tenant that
 // cannot get a trial is not an error: Result.Issues says why and what to
 // run. A *Refusal means that the flow changed nothing and needs a terminal
-// or a flag.
+// or a flag. A step that fails after a new sign-in gives an error that is
+// not a *Refusal and that says the sign-in stays stored.
 //
 // Ensure refuses on a managed endpoint before it signs in, so that no
 // per-user credential exists where IT controls the credential. When the
@@ -161,11 +168,34 @@ func Ensure(ctx context.Context, in Input, deps Deps) (*Result, error) {
 		return nil, err
 	}
 
-	sess, err := signIn(ctx, in, deps)
+	sess, hint, err := storedSession(ctx, deps)
 	if err != nil {
 		return nil, err
 	}
+	if sess != nil {
+		return linkTenant(ctx, in, deps, sess)
+	}
+	if !in.Interactive {
+		return nil, signInRefusal("No complete SafeDep sign-in is stored for this profile, and the device code sign-in needs a terminal")
+	}
+	accepted, err := deps.Prompts.Confirm([]string{SignInPlanLine})
+	if err != nil {
+		return nil, err
+	}
+	if !accepted {
+		return nil, ErrDeclined
+	}
+	if sess, err = signIn(ctx, in, deps, hint); err != nil {
+		return nil, err
+	}
+	res, err := linkTenant(ctx, in, deps, sess)
+	if err != nil {
+		return nil, signInKept(sess.tenant, err)
+	}
+	return res, nil
+}
 
+func linkTenant(ctx context.Context, in Input, deps Deps, sess *session) (*Result, error) {
 	conn, err := deps.ConnFor(sess.token, sess.tenant)
 	if err != nil {
 		return nil, err
@@ -193,12 +223,14 @@ func Ensure(ctx context.Context, in Input, deps Deps) (*Result, error) {
 		}
 	}
 
-	accepted, err := deps.Prompts.Confirm(lines)
-	if err != nil {
-		return nil, err
-	}
-	if !accepted {
-		return nil, ErrDeclined
+	if !sess.fresh || len(lines) > 0 {
+		accepted, err := deps.Prompts.Confirm(lines)
+		if err != nil {
+			return nil, err
+		}
+		if !accepted {
+			return nil, ErrDeclined
+		}
 	}
 	if err := deps.WriteUserCloudFile(sess.tenant); err != nil {
 		return nil, err

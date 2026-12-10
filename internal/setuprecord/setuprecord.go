@@ -31,15 +31,16 @@ var ErrNewerFormat = errors.New("setuprecord: a newer CLI wrote the setup record
 // user tool cache, in a file that only the user can read and write. The
 // receipt of each tool records the tool files, links and setup commands, so
 // the record holds only what no receipt holds. setup install writes it after
-// each run. A run adds use cases and MCP entries and never drops one that an
-// earlier run recorded, because --without skips a use case and does not undo
-// it.
+// each run. A run adds each use case that it tried and each MCP entry that it
+// wrote. It never drops one that an earlier run recorded, because --without
+// skips a use case and does not undo it.
 //
 // The JSON form, with every field present:
 //
 //	{
 //	  "format": 1,
 //	  "use_cases": ["packages", "inventory", "mcp"],
+//	  "failed_use_cases": ["inventory"],
 //	  "mcp_entries": {"claude-code": "/home/a/.claude.json"},
 //	  "cloud": "linked",
 //	  "missing_features": [],
@@ -48,12 +49,16 @@ var ErrNewerFormat = errors.New("setuprecord: a newer CLI wrote the setup record
 type Record struct {
 	// Format is the format of the record. See Format.
 	Format int `json:"format"`
-	// UseCases holds the id of each use case that setup install set up, in
-	// setup order: packages, inventory and mcp.
+	// UseCases holds the id of each use case that setup install tried to set
+	// up, also when it failed, in setup order: packages, inventory and mcp.
 	UseCases []string `json:"use_cases"`
-	// MCPEntries maps the name of each AI agent whose config file holds the
-	// SafeDep MCP server entry, such as claude-code, to the path of that
-	// config file. An uninstall removes the entry from each file.
+	// FailedUseCases holds the id of each use case whose last setup failed.
+	// A later run that sets it up removes it.
+	FailedUseCases []string `json:"failed_use_cases"`
+	// MCPEntries maps the name of each AI agent whose config file got the
+	// SafeDep MCP server entry from setup install, such as claude-code, to
+	// the path of that config file. An uninstall removes the entry from each
+	// file.
 	MCPEntries map[string]string `json:"mcp_entries"`
 	// Cloud is the plan scope result of the tenant at the last run: linked,
 	// activating or not-in-plan.
@@ -98,6 +103,9 @@ func Write(path string, r Record) error {
 	r.Format = Format
 	if r.UseCases == nil {
 		r.UseCases = []string{}
+	}
+	if r.FailedUseCases == nil {
+		r.FailedUseCases = []string{}
 	}
 	if r.MCPEntries == nil {
 		r.MCPEntries = map[string]string{}

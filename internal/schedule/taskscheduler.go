@@ -165,9 +165,7 @@ func renderTask(job Job) string {
 `
 }
 
-// taskArguments quotes each argument with white space for CreateProcess.
-// validate refuses a quote, so a run of backslashes needs doubling only
-// before the closing quote.
+// validate refuses a quote, so backslashes need doubling only before the closing quote.
 func taskArguments(args []string) string {
 	words := make([]string, 0, len(args))
 	for _, arg := range args {
@@ -180,8 +178,7 @@ func taskArguments(args []string) string {
 	return strings.Join(words, " ")
 }
 
-// utf16File encodes the task as UTF-16 with a byte order mark, the encoding
-// that its declaration names.
+// Task Scheduler reads the file in the encoding that its declaration names.
 func utf16File(s string) []byte {
 	units := utf16.Encode([]rune(s))
 	out := make([]byte, 2, 2+2*len(units))
@@ -192,8 +189,7 @@ func utf16File(s string) []byte {
 	return out
 }
 
-// decodeOutput returns schtasks output as UTF-8. schtasks writes UTF-16 to a
-// pipe on some versions of Windows and UTF-8 on others.
+// schtasks writes UTF-16 to a pipe on some versions of Windows and UTF-8 on others.
 func decodeOutput(b []byte) []byte {
 	b = bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF})
 	if !bytes.HasPrefix(b, []byte{0xFF, 0xFE}) && (utf8.Valid(b) && bytes.IndexByte(b, 0) < 0) {

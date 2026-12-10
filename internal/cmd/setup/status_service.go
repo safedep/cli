@@ -43,6 +43,7 @@ const (
 	cloudOff = "off"
 
 	issueSetupNotRun       = "SETUP_NOT_RUN"
+	issueSetupFailed       = "SETUP_FAILED"
 	issueShadowCopy        = "SHADOW_COPY"
 	issueToolTampered      = "TOOL_TAMPERED"
 	issueToolRevoked       = "TOOL_REVOKED"
@@ -115,8 +116,7 @@ type statusReport struct {
 	Issues       []statusIssue     `json:"issues"`
 }
 
-// run reads local files only. It opens no credential store and makes no
-// network call, so it is fast and safe to run from any account.
+// No credential store and no network call, so any account can run it.
 func (s *statusService) run(ctx context.Context) (*statusReport, error) {
 	st, err := s.mode()
 	if err != nil {
@@ -187,6 +187,11 @@ func (s *statusService) useCases(ctx context.Context, rep *statusReport, rec set
 				return err
 			}
 			row.State, row.Issues = string(got.State), got.Issues
+		}
+		if slices.Contains(rec.UseCases, uc.ID) && slices.Contains(rec.FailedUseCases, uc.ID) {
+			row.State = string(toolsetup.StateBroken)
+			row.Issues = append(row.Issues, toolsetup.Issue{Code: issueSetupFailed,
+				Detail: "the last setup install of this use case failed", Fix: repairCommand})
 		}
 		rep.UseCases = append(rep.UseCases, row)
 	}
@@ -291,8 +296,7 @@ func useCaseReports(rep *statusReport, tool, code string) bool {
 	return false
 }
 
-// linkDir warns when the user link folder is not on PATH. The warning is
-// about the current shell only, so it does not change compliance.
+// The warning is about the current shell only, so it does not change compliance.
 func (s *statusService) linkDir(rep *statusReport) {
 	links := s.insp.Layout.Links
 	sep, same := ":", func(a string) bool { return filepath.Clean(a) == filepath.Clean(links) }
@@ -310,8 +314,7 @@ func (s *statusService) linkDir(rep *statusReport) {
 		Detail: links + " is not on PATH in this shell", Fix: fix})
 }
 
-// compliance takes the worst result. A broken use case fails, except when
-// its only issue is a missing tool, which a setup install puts back.
+// A missing tool alone is degraded, because a setup install puts it back.
 func compliance(rep *statusReport) string {
 	results := []string{complianceCompliant}
 	for _, uc := range rep.UseCases {

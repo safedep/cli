@@ -35,7 +35,8 @@ the setup of the current user.
   not change the compliance value.
 - **Key storage.** Where the shared credential is: `keychain` or `file`, from the user cloud file.
 - **Use cases.** Each use case with its tool and its state: `ready`, `degraded`, `broken`, or `off` for
-  a use case that setup did not turn on. Each issue has a code, a detail and a fix.
+  a use case that setup did not try. Each issue has a code, a detail and a fix. A use case whose last
+  `setup install` failed is `broken` with the issue `SETUP_FAILED`, until a run sets it up.
 - **Tools.** Each tool of the CLI catalog with its version, owner, integrity, path and the latest
   version of the cached tool manifest. A tool that the CLI did not install shows its real owner, such
   as `external` for a copy that a person installed by hand.
@@ -48,7 +49,7 @@ the setup of the current user.
 |---|---|---|
 | `compliant` | `0` | Every use case that setup turned on is ready, and every tool that the CLI installed is `verified`. |
 | `degraded` | `10` | A use case is degraded, a tool is missing, a shadow copy comes first on PATH, or the manifest revokes a tool version or puts it below its minimum version. |
-| `noncompliant` | `1` | A use case is broken for a reason other than a missing tool, or a tool is `tampered`. |
+| `noncompliant` | `1` | A use case is broken for a reason other than a missing tool, such as `SETUP_FAILED`, or a tool is `tampered`. |
 | `not_configured` | `1` | Setup has not run for this user. The issue `SETUP_NOT_RUN` names `safedep setup install`. |
 
 Other exit codes:

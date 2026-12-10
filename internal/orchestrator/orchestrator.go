@@ -119,9 +119,7 @@ func (e Exec) Run(ctx context.Context, c Command) (Result, error) {
 	return res, nil
 }
 
-// limitedBuffer keeps the first limit bytes and drops the rest, so a tool
-// that writes without end cannot fill the memory of the CLI. It has no
-// ReadFrom, so io.Copy goes through Write.
+// No ReadFrom, so io.Copy goes through Write and a tool cannot fill the memory of the CLI.
 type limitedBuffer struct {
 	buf     bytes.Buffer
 	limit   int

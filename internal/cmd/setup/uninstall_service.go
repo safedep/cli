@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/safedep/dry/cloud"
-	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/safefile"
 
 	"github.com/safedep/cli/internal/account"
@@ -109,8 +108,6 @@ func (u *uninstaller) run(ctx context.Context, in uninstallInput) (*uninstallRes
 	return u.apply(ctx, in.Purge, res.OtherOwners)
 }
 
-// plan reads the receipts, the setup record and the copies of other owners.
-// It changes nothing.
 func (u *uninstaller) plan(store *toolcache.Store, purge bool) (*uninstallResult, error) {
 	res := &uninstallResult{Plan: true, Steps: []step{}, OtherOwners: []toolowner.Copy{}}
 	tools, err := store.Tools()
@@ -178,9 +175,7 @@ func (u *uninstaller) plan(store *toolcache.Store, purge bool) (*uninstallResult
 	return res, nil
 }
 
-// uninstallOrder is the reverse of the setup order of setup install. A tool
-// with no setup, such as the CLI itself, goes last, so a run that fails
-// before the end leaves the CLI to run again.
+// The CLI itself goes last, so a run that fails before the end leaves the CLI to run again.
 func uninstallOrder(tools []string) []string {
 	useCases := toolsetup.UseCases()
 	rank := func(tool string) int {
@@ -191,11 +186,7 @@ func uninstallOrder(tools []string) []string {
 	return out
 }
 
-// apply plans again under the lock of the tool cache, so it undoes each
-// receipt that is there now, and runs the steps in order. It stops at the
-// first step that fails. A tool step keeps the receipt of what it did not
-// undo, so a second run continues, and the PATH block stays while a tool is
-// installed.
+// The plan runs again under the lock, so the steps undo each receipt that is there now.
 func (u *uninstaller) apply(ctx context.Context, purge bool, others []toolowner.Copy) (*uninstallResult, error) {
 	store := u.store
 	if _, err := os.Stat(u.layout.Tools); err == nil {
@@ -241,7 +232,7 @@ func (u *uninstaller) applyStep(ctx context.Context, store *toolcache.Store, svc
 		st.Paths, st.Kept = nonNil(out.Changed), out.Kept
 		return err
 	case stepMCP:
-		return u.removeMCP(st.Agents)
+		return u.removeMCP(st.Agents, st.Paths)
 	case stepRecord:
 		_, err := safefile.RemoveIn(filepath.Dir(u.recordPath), u.recordPath)
 		return err
@@ -262,17 +253,12 @@ func (u *uninstaller) applyStep(ctx context.Context, store *toolcache.Store, svc
 	return fmt.Errorf("setup uninstall: unknown step %q", st.Kind)
 }
 
-func (u *uninstaller) removeMCP(names []string) error {
-	var selected []agent.Agent
-	for _, name := range names {
-		i := slices.IndexFunc(u.agents, func(a agent.Agent) bool { return a.Name() == name })
-		if i < 0 {
-			log.Warnf("setup uninstall: the setup record names the unknown agent %q", name)
-			continue
-		}
-		selected = append(selected, u.agents[i])
+func (u *uninstaller) removeMCP(names, paths []string) error {
+	var errs []error
+	for i, name := range names {
+		errs = append(errs, agent.RemoveGlobalAt(u.agents, name, paths[i]))
 	}
-	return agent.RemoveAll(selected, "")
+	return errors.Join(errs...)
 }
 
 func nonNil(s []string) []string {
@@ -282,8 +268,6 @@ func nonNil(s []string) []string {
 	return s
 }
 
-// issueNewerSetupRecord is the refusal of an uninstall when a newer CLI
-// wrote the setup record, which can name a change that this CLI cannot undo.
 const issueNewerSetupRecord = "NEWER_SETUP_RECORD"
 
 func (r *uninstallResult) RenderJSON() ([]byte, error) {

@@ -117,6 +117,15 @@ func (s *systemd) remove(ctx context.Context, id string) (State, error) {
 			log.Warnf("schedule: %v", err)
 		}
 	}
+	if !manager {
+		// cron holds the job, so a crontab error keeps the job in the receipt.
+		cst, err := s.cron.remove(ctx, id)
+		if err != nil {
+			return st, err
+		}
+		st.Changed = st.Changed || cst.Changed
+		return st, nil
+	}
 	if s.removeCronJob(ctx, id) {
 		st.Changed = true
 	}
@@ -135,9 +144,7 @@ func (s *systemd) removeCronJob(ctx context.Context, id string) bool {
 
 var managerStates = []string{"running", "degraded", "starting", "initializing", "maintenance", "stopping"}
 
-// managerRuns reports whether the user has a systemd manager. WSL with
-// systemd off and a container have none. is-system-running exits with a
-// code other than 0 for a degraded manager too, so the output decides.
+// is-system-running exits non-zero also for a degraded manager, so the output decides.
 func (s *systemd) managerRuns(ctx context.Context) bool {
 	res, err := s.run.Run(ctx, orchestrator.Command{Path: systemctl, Args: []string{"--user", "is-system-running"}})
 	if err != nil && !isExitError(err) {

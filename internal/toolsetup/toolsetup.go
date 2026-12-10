@@ -64,6 +64,14 @@ func New(store *toolcache.Store, layout toolcache.Layout, run orchestrator.Runne
 	return &Service{store: store, layout: layout, run: run, jobs: jobs}
 }
 
+// WithStore returns a copy of s that uses store, such as a store that holds
+// the lock of the tool cache.
+func (s *Service) WithStore(store *toolcache.Store) *Service {
+	c := *s
+	c.store = store
+	return &c
+}
+
 // SetupResult lists what Setup did for one tool.
 type SetupResult struct {
 	Tool string `json:"tool"`
@@ -278,9 +286,7 @@ func (s *Service) binary(tool string) string {
 	return filepath.Join(s.layout.Links, tool)
 }
 
-// setupCommand runs the tool in the user link folder, with that folder first
-// on PATH. pmg looks itself up on PATH for the path that its shims name, and
-// a version folder of the tool cache goes away at the next update.
+// pmg writes the pmg that PATH finds into its shims, and a version folder goes away at the next update.
 func (s *Service) setupCommand(tool string, args ...string) orchestrator.Command {
 	return orchestrator.Command{Path: s.binary(tool), Args: args, Env: []string{"PATH=" + s.setupPath()}}
 }
@@ -307,8 +313,7 @@ func (s *Service) runSetup(ctx context.Context, tool string, args ...string) err
 	return err
 }
 
-// runUndo treats a tool that is gone as undone. A person can delete the
-// link, and an uninstall that waits for it could never finish.
+// A person can delete the link, and an uninstall that waits for it never finishes.
 func (s *Service) runUndo(ctx context.Context, tool string, args ...string) error {
 	_, err := s.run.Run(ctx, s.setupCommand(tool, args...))
 	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {

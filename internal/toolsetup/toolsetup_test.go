@@ -176,10 +176,25 @@ func TestPmgSetupDoesNotRecordACloudConnectionThatWasOn(t *testing.T) {
 	assert.Equal(t, []string{"pmg setup remove"}, f.run.commands())
 }
 
-// An uninstall reads the receipt. A record of a step that failed would
-// make it undo a change that setup never made.
+// An uninstall reads the receipt. A step whose undo is safe when nothing is
+// there goes in the receipt before it runs, because it can fail half way.
+// Any other step goes in only after it succeeds, so an uninstall never undoes
+// a change that setup never made.
 func TestAFailedStepStopsTheSetupAndRecordsOnlyWhatUndoNeeds(t *testing.T) {
-	t.Run("pmg", func(t *testing.T) {
+	t.Run("pmg config", func(t *testing.T) {
+		f := newFixture(t, "linux", "pmg")
+		f.run.replies["pmg config set cloud.enabled true"] = reply{exitCode: 1}
+
+		res, err := f.svc.Setup(context.Background(), "pmg")
+
+		require.Error(t, err)
+		assert.Empty(t, res.Done)
+		assert.Empty(t, f.setupActions(t, "pmg"))
+		assert.NotContains(t, f.run.commands(), "pmg setup install")
+	})
+	t.Run("pmg setup", func(t *testing.T) {
+		// pmg setup install can fail after it wrote some shims. The
+		// uninstall then runs pmg setup remove.
 		f := newFixture(t, "linux", "pmg")
 		f.run.replies["pmg setup install"] = reply{exitCode: 1}
 
@@ -187,7 +202,11 @@ func TestAFailedStepStopsTheSetupAndRecordsOnlyWhatUndoNeeds(t *testing.T) {
 
 		require.Error(t, err)
 		assert.Equal(t, []string{"pmg config set cloud.enabled true"}, res.Done)
-		assert.Equal(t, [][]string{{"config", "set", "cloud.enabled", "true"}}, f.setupActions(t, "pmg"))
+		assert.Equal(t, [][]string{{"config", "set", "cloud.enabled", "true"}, {"setup", "install"}}, f.setupActions(t, "pmg"))
+		f.run.calls = nil
+		_, err = f.store.Uninstall("pmg", f.svc.Undo(context.Background(), "pmg"))
+		require.NoError(t, err)
+		assert.Equal(t, []string{"pmg setup remove", "pmg config set cloud.enabled false"}, f.run.commands())
 	})
 	t.Run("vet audit", func(t *testing.T) {
 		f := newFixture(t, "linux", "vet")

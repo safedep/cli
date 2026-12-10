@@ -29,9 +29,8 @@ func installCmd(a *app.App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "install",
 		Short: "Set up SafeDep for the current user",
-		Long: "Sign in to SafeDep Cloud, install the tools of a suite for the current user and set up each use case. " +
-			"A managed endpoint, a tool of another owner or a suite that the manifest does not allow stops it with exit code 3.",
-		Args: cobra.NoArgs,
+		Long:  "Sign in to SafeDep Cloud, install the tools of a suite and set up each use case for the current user.",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			layout, err := toolcache.UserLayout()
 			if err != nil {

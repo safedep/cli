@@ -312,23 +312,73 @@ func TestSetupUninstallPurgeRemovesTheCredentialAndTheUserCloudFile(t *testing.T
 }
 
 // An MCP entry that setup wrote would keep an API key in the config of an
-// agent after the uninstall.
+// agent after the uninstall. A step that cannot remove an entry fails and
+// keeps the record, so a second run tries again.
 func TestSetupUninstallRemovesTheMCPEntriesThatTheRecordNames(t *testing.T) {
-	f := newFixture(t)
-	written := &fakeAgent{name: "claude-code"}
-	other := &fakeAgent{name: "cursor"}
-	f.u.agents = []agent.Agent{written, other}
-	require.NoError(t, setuprecord.Write(f.u.recordPath, setuprecord.Record{
-		MCPEntries: map[string]string{"claude-code": written.GlobalConfigPath()},
-	}))
+	tests := []struct {
+		name        string
+		written     *fakeAgent
+		recordAs    string
+		wantSteps   []string
+		wantRemoved bool
+	}{
+		{
+			name:        "a detected agent",
+			written:     &fakeAgent{name: "claude-code"},
+			wantSteps:   []string{"done remove the MCP entries", "done remove the setup record"},
+			wantRemoved: true,
+		},
+		{
+			// A person can remove the agent and keep its config file.
+			name:        "an agent that is no longer detected",
+			written:     &fakeAgent{name: "claude-code", undetected: true},
+			wantSteps:   []string{"done remove the MCP entries", "done remove the setup record"},
+			wantRemoved: true,
+		},
+		{
+			name:      "an agent that this CLI does not know",
+			written:   &fakeAgent{name: "claude-code"},
+			recordAs:  "windsurf",
+			wantSteps: []string{"failed remove the MCP entries", "not_run remove the setup record"},
+		},
+		{
+			name:      "an entry that stays after the remove",
+			written:   &fakeAgent{name: "claude-code", stuck: true},
+			wantSteps: []string{"failed remove the MCP entries", "not_run remove the setup record"},
+		},
+		{
+			name:      "an agent that keeps its config in another file now",
+			written:   &fakeAgent{name: "claude-code", path: "/home/me/.config/claude/claude.json"},
+			wantSteps: []string{"failed remove the MCP entries", "not_run remove the setup record"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			other := &fakeAgent{name: "cursor"}
+			f.u.agents = []agent.Agent{tc.written, other}
+			name := tc.written.name
+			if tc.recordAs != "" {
+				name = tc.recordAs
+			}
+			require.NoError(t, setuprecord.Write(f.u.recordPath, setuprecord.Record{
+				MCPEntries: map[string]string{name: "/home/me/.claude-code.json"},
+			}))
 
-	res, err := f.u.run(context.Background(), uninstallInput{Yes: true})
+			res, err := f.u.run(context.Background(), uninstallInput{Yes: true})
 
-	require.NoError(t, err)
-	assert.Equal(t, []string{"done remove the MCP entries", "done remove the setup record"}, stepNames(res))
-	assert.True(t, written.removed)
-	assert.False(t, other.removed, "setup did not write the entry of this agent")
-	assert.NoFileExists(t, f.u.recordPath)
+			assert.Equal(t, tc.wantSteps, stepNames(res))
+			assert.Equal(t, tc.wantRemoved, tc.written.removed)
+			assert.False(t, other.removed, "setup did not write the entry of this agent")
+			if tc.wantRemoved {
+				require.NoError(t, err)
+				assert.NoFileExists(t, f.u.recordPath)
+				return
+			}
+			require.Error(t, err)
+			assert.FileExists(t, f.u.recordPath)
+		})
+	}
 }
 
 // A newer CLI can record changes that this CLI does not know how to undo, so
@@ -352,18 +402,28 @@ func TestSetupUninstallRefusesASetupRecordOfANewerFormat(t *testing.T) {
 }
 
 type fakeAgent struct {
-	name    string
-	removed bool
+	name       string
+	undetected bool
+	path       string
+	stuck      bool
+	removed    bool
 }
 
-func (a *fakeAgent) Name() string                       { return a.name }
-func (a *fakeAgent) Detected() bool                     { return true }
-func (a *fakeAgent) GlobalConfigPath() string           { return "/home/me/." + a.name + ".json" }
+func (a *fakeAgent) Name() string   { return a.name }
+func (a *fakeAgent) Detected() bool { return !a.undetected }
+
+func (a *fakeAgent) GlobalConfigPath() string {
+	if a.path != "" {
+		return a.path
+	}
+	return "/home/me/." + a.name + ".json"
+}
+
 func (a *fakeAgent) InjectGlobal(agent.MCPConfig) error { return nil }
 func (a *fakeAgent) GlobalConfigured() (bool, error)    { return !a.removed, nil }
 
 func (a *fakeAgent) RemoveGlobal() error {
-	a.removed = true
+	a.removed = !a.stuck
 	return nil
 }
 

@@ -396,3 +396,21 @@ func TestSetupStatusWarnsWhenTheLinkFolderIsNotOnPath(t *testing.T) {
 		Code: "LINK_DIR_NOT_ON_PATH", Detail: h.svc.insp.Layout.Links + " is not on PATH in this shell", Fix: fix,
 	}}, rep.Issues)
 }
+
+// A use case whose setup failed must not count as set up. An MCP use case
+// with no entry would show as ready, and a script would read exit code 0.
+func TestSetupStatusReportsAUseCaseWhoseLastSetupFailedAsBroken(t *testing.T) {
+	h := newStatusHarness(t, statusJobs{installed: true}, cloud.KeyStorageKeychain)
+	rec := allUseCases()
+	rec.FailedUseCases = []string{"mcp"}
+	h.setUp(t, "0.38.0", rec)
+
+	rep, err := h.svc.run(context.Background())
+
+	require.NoError(t, err)
+	assert.Equal(t, statusUseCase{ID: "mcp", State: "broken", Issues: []toolsetup.Issue{{
+		Code: "SETUP_FAILED", Detail: "the last setup install of this use case failed", Fix: "safedep setup install",
+	}}}, rep.UseCases[2])
+	assert.Equal(t, "noncompliant", rep.Compliance)
+	assert.Equal(t, 1, exitCodeOf(t, rep.exitError()))
+}

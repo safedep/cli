@@ -319,7 +319,7 @@ func TestCrontabRemoveOfTheLastJobDeletesTheCrontab(t *testing.T) {
 	assert.Contains(t, f.lines(), "crontab -r")
 }
 
-func TestCrontabIsNotWrittenWhenItCannotBeRead(t *testing.T) {
+func TestCrontabIsNotWrittenAndTheJobIsNotRemovedWhenTheCrontabCannotBeRead(t *testing.T) {
 	cases := map[string]reply{
 		"unreadable":              {exitCode: 1, stderr: "crontab: permission denied"},
 		"broken block":            {stdout: "# >>> safedep safedep-user-inventory >>>\n0 12 * * * /bin/true\n"},
@@ -334,7 +334,14 @@ func TestCrontabIsNotWrittenWhenItCannotBeRead(t *testing.T) {
 			_, err := s.Install(context.Background(), inventoryJob("/home/dev/.local/bin/vet"))
 
 			require.Error(t, err)
+
+			// With no systemd manager, cron is the scheduler. The error keeps
+			// the job in the receipt, so a second uninstall removes it.
+			_, err = s.Remove(context.Background(), "user-inventory")
+
+			require.Error(t, err)
 			assert.NotContains(t, f.lines(), "crontab -")
+			assert.NotContains(t, f.lines(), "crontab -r")
 		})
 	}
 }

@@ -149,9 +149,7 @@ func taskName(id string) string {
 
 const jobFileMode = 0o644
 
-// writeJobFile writes data to path unless path holds it with the mode
-// jobFileMode. A scheduler refuses a job file that others can write. The
-// write replaces a link at path and never writes through it.
+// The write replaces a link at path and never writes through it.
 func writeJobFile(path string, data []byte) (bool, error) {
 	current, err := safefile.ReadRegular(path)
 	if err == nil && bytes.Equal(current, data) {
@@ -180,7 +178,7 @@ func jobFileMatches(path string, data []byte) (found, matches bool, err error) {
 	return true, bytes.Equal(current, data), nil
 }
 
-// removeJobFile removes the file or link at path and never its target.
+// It removes a link at path and never its target.
 func removeJobFile(path string) (bool, error) {
 	return safefile.RemoveIn(filepath.Dir(path), path)
 }

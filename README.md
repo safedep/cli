@@ -33,7 +33,7 @@ Windows (PowerShell):
 irm https://pkg.safedep.io/cli.ps1 | iex
 ```
 
-The script checks the SHA-256 of the download and installs the CLI for the current user. It needs no
+The script checks the SHA-256 of the download and installs the CLI for the current user. It does not require
 root or administrator rights.
 
 If you cannot run the script, use Homebrew (macOS and Linux):
@@ -81,7 +81,7 @@ Set up SafeDep on your machine with one command:
 safedep setup install
 ```
 
-The command shows a plan and asks before it changes anything. It needs no administrator rights. It:
+The command shows a plan and asks before it changes anything. It:
 
 - Signs you in to SafeDep Cloud. A new account creates its tenant on the same sign-in page.
 - Starts the free trial for a new tenant.

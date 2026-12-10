@@ -30,3 +30,19 @@ packages:
       filename: "{{.InterfaceName}}_mock.go"
     interfaces:
       WorkloadAdminServiceClient:
+  github.com/safedep/cli/internal/toolcache:
+    config:
+      dir: "internal/toolcache/mocks"
+      pkgname: "mocks"
+      structname: "UserEnvMock"
+      filename: "UserEnv_mock.go"
+    interfaces:
+      userEnv:
+  github.com/safedep/cli/internal/cmd/subscription:
+    config:
+      dir: "internal/cmd/subscription/mocks"
+      pkgname: "mocks"
+      structname: "CustomerSvcMock"
+      filename: "CustomerSvc_mock.go"
+    interfaces:
+      customerSvc:

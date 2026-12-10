@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/huh"
+	"github.com/safedep/cli/internal/account"
 	"github.com/safedep/cli/internal/app"
 	clitui "github.com/safedep/cli/internal/tui"
 	"github.com/safedep/dry/tui"
@@ -34,7 +34,7 @@ func addCustomerFlags(cmd *cobra.Command, f *customerForm) {
 	fl.StringVar(&f.Name, "company", "", "company or customer name")
 	fl.StringVar(&f.Phone, "phone", "", "contact phone number")
 	fl.StringVar(&f.Country, "country", "", "billing country (ISO 3166-1 alpha-2, e.g. US)")
-	fl.StringVar(&f.State, "state", "", "billing state/region (ISO 3166-2, e.g. CA)")
+	fl.StringVar(&f.State, "state", "", "billing state/region (ISO 3166-2, e.g. CA), empty if the country has no states")
 	fl.StringVar(&f.City, "city", "", "billing city")
 	fl.StringVar(&f.Postal, "postal", "", "billing postal code")
 	fl.StringVar(&f.Line1, "line1", "", "billing address line 1")
@@ -42,69 +42,26 @@ func addCustomerFlags(cmd *cobra.Command, f *customerForm) {
 	fl.StringVar(&f.TaxID, "tax-id", "", "tax ID (optional)")
 }
 
-// resolveCustomerInput turns the form into a CustomerInput, prompting for
-// any missing required field when interactive, or erroring with the missing
-// flags otherwise.
-func resolveCustomerInput(f customerForm) (CustomerInput, error) {
-	in := CustomerInput(f)
+// createCustomer creates the billing customer from the form. On a terminal
+// it asks for the missing fields. Without a terminal the flags must hold
+// every required field.
+func createCustomer(ctx context.Context, svc account.CustomerCreator, f customerForm) (*account.Customer, error) {
+	var prompt func(account.BillingDetails) (account.BillingDetails, error)
 	if clitui.IsInteractive() {
-		if err := promptCustomer(&in); err != nil {
-			return CustomerInput{}, err
-		}
+		prompt = account.PromptBillingDetails
 	}
-
-	var missing []string
-	for _, req := range []struct {
-		flag string
-		val  string
-	}{
-		{"--company", in.Name}, {"--phone", in.Phone}, {"--country", in.Country},
-		{"--state", in.State}, {"--city", in.City}, {"--postal", in.Postal}, {"--line1", in.Line1},
-	} {
-		if strings.TrimSpace(req.val) == "" {
-			missing = append(missing, req.flag)
-		}
+	cust, err := account.CreateBillingProfile(ctx, svc, account.BillingDetails(f), prompt)
+	var missing *account.MissingBillingError
+	var refused *account.BillingRefusedError
+	switch {
+	case errors.As(err, &missing):
+		return nil, fmt.Errorf("missing billing details: %s (or run interactively in a terminal)", strings.Join(missing.Flags, ", "))
+	case errors.As(err, &refused):
+		return nil, fmt.Errorf("billing provider rejected the customer: %s", refused.Refused.Message)
+	case err != nil:
+		return nil, err
 	}
-	if len(missing) > 0 {
-		return CustomerInput{}, fmt.Errorf("missing billing details: %s (or run interactively in a terminal)", strings.Join(missing, ", "))
-	}
-	return in, nil
-}
-
-func promptCustomer(in *CustomerInput) error {
-	fields := []struct {
-		title    string
-		desc     string
-		val      *string
-		required bool
-	}{
-		{"Company / name", "", &in.Name, true},
-		{"Phone", "", &in.Phone, true},
-		{"Country", "ISO 3166-1 alpha-2, e.g. US", &in.Country, true},
-		{"State / region", "ISO 3166-2, e.g. CA", &in.State, true},
-		{"City", "", &in.City, true},
-		{"Postal code", "", &in.Postal, true},
-		{"Address line 1", "", &in.Line1, true},
-		{"Address line 2", "optional", &in.Line2, false},
-		{"Tax ID", "optional", &in.TaxID, false},
-	}
-	for _, f := range fields {
-		if strings.TrimSpace(*f.val) != "" {
-			continue // already supplied via flag
-		}
-		input := huh.NewInput().Title(f.title).Value(f.val)
-		if f.desc != "" {
-			input = input.Description(f.desc)
-		}
-		if err := input.Run(); err != nil {
-			return fmt.Errorf("billing details prompt: %w", err)
-		}
-		*f.val = strings.TrimSpace(*f.val)
-		if f.required && *f.val == "" {
-			return fmt.Errorf("%s is required", f.title)
-		}
-	}
-	return nil
+	return cust, nil
 }
 
 // ensureCustomer guarantees a billing customer exists, creating one from the
@@ -120,16 +77,8 @@ func ensureCustomer(ctx context.Context, svc customerSvc, f customerForm) error 
 	if clitui.IsInteractive() {
 		tui.Info("No billing profile yet - let's set one up (required to continue).")
 	}
-	in, err := resolveCustomerInput(f)
-	if err != nil {
+	if _, err := createCustomer(ctx, svc, f); err != nil {
 		return err
-	}
-	_, perr, err := svc.CreateCustomer(ctx, in)
-	if err != nil {
-		return err
-	}
-	if len(perr) > 0 {
-		return fmt.Errorf("billing provider rejected the customer: %s", perr[0].Message)
 	}
 	tui.Success("Billing profile created.")
 	return nil
@@ -137,7 +86,7 @@ func ensureCustomer(ctx context.Context, svc customerSvc, f customerForm) error 
 
 type customerSvc interface {
 	CustomerGetter
-	CustomerCreator
+	account.CustomerCreator
 }
 
 func customerCmd(a *app.App) *cobra.Command {
@@ -169,16 +118,9 @@ func createCustomerCmd(a *app.App) *cobra.Command {
 			} else if exists {
 				return errors.New("a billing customer already exists for this account")
 			}
-			in, err := resolveCustomerInput(form)
+			cust, err := createCustomer(cmd.Context(), svc, form)
 			if err != nil {
 				return err
-			}
-			cust, perr, err := svc.CreateCustomer(cmd.Context(), in)
-			if err != nil {
-				return err
-			}
-			if len(perr) > 0 {
-				return fmt.Errorf("billing provider rejected the customer: %s", perr[0].Message)
 			}
 			return a.Output.Print(&customerResult{cust: cust})
 		},
@@ -210,7 +152,7 @@ func showCustomerCmd(a *app.App) *cobra.Command {
 	}
 }
 
-type customerResult struct{ cust *Customer }
+type customerResult struct{ cust *account.Customer }
 
 func (r *customerResult) RenderJSON() ([]byte, error) {
 	return json.MarshalIndent(map[string]any{
@@ -223,7 +165,7 @@ func (r *customerResult) RenderJSON() ([]byte, error) {
 func (r *customerResult) RenderPlain() string {
 	return strings.Join([]string{
 		r.cust.Name, r.cust.Email, r.cust.Phone,
-		fmt.Sprintf("%s, %s %s, %s", r.cust.City, r.cust.State, r.cust.Postal, r.cust.Country),
+		fmt.Sprintf("%s, %s, %s", r.cust.City, statePostal(r.cust), r.cust.Country),
 	}, "\t")
 }
 
@@ -232,7 +174,13 @@ func (r *customerResult) RenderTable() string {
 		Field("Name", r.cust.Name).
 		Field("Email", r.cust.Email).
 		Field("Phone", r.cust.Phone).
-		Field("Address", fmt.Sprintf("%s, %s, %s %s, %s", r.cust.Line1, r.cust.City, r.cust.State, r.cust.Postal, r.cust.Country)).
+		Field("Address", fmt.Sprintf("%s, %s, %s, %s", r.cust.Line1, r.cust.City, statePostal(r.cust), r.cust.Country)).
 		FieldIf(r.cust.TaxID != "", "Tax ID", r.cust.TaxID).
 		Render()
+}
+
+// statePostal joins the state and the postal code. A country with no states
+// has an empty state, and the address must not show an empty slot.
+func statePostal(c *account.Customer) string {
+	return strings.TrimSpace(c.State + " " + c.Postal)
 }

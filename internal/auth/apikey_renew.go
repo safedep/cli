@@ -114,10 +114,7 @@ func DecideStoredAPIKey(ctx context.Context, stored *cloud.Credentials, tenant s
 	// it cannot create a new key, and a revoked key must not be kept.
 	warning := ""
 	if err := verify(ctx, APIKeyInput{APIKey: key, Tenant: tenant}); err != nil {
-		// The gateway answers Unauthenticated for an expired key and
-		// PermissionDenied for a key that it does not know, such as a
-		// revoked one. Both mean that a new key is needed.
-		if code := status.Code(err); code == codes.Unauthenticated || code == codes.PermissionDenied {
+		if APIKeyRejected(err) {
 			return APIKeyDecision{Reason: "SafeDep Cloud rejected the stored API key"}
 		}
 		warning = fmt.Sprintf("could not verify the stored API key: %v", err)
@@ -162,4 +159,14 @@ func StoredAPIKey(opts []cloud.KeychainOption) (*cloud.Credentials, error) {
 		return nil, err
 	}
 	return creds, nil
+}
+
+// APIKeyRejected reports whether an error of an APIKeyVerifier means that
+// SafeDep Cloud refuses the key. The gateway answers Unauthenticated for an
+// expired key and PermissionDenied for a key that it does not know, such as
+// a revoked one. Both mean that a new key is needed. Any other error, such as
+// a network failure, says nothing about the key.
+func APIKeyRejected(err error) bool {
+	code := status.Code(err)
+	return code == codes.Unauthenticated || code == codes.PermissionDenied
 }

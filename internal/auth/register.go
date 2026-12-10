@@ -42,7 +42,7 @@ func RegisterTenant(ctx context.Context, in RegisterTenantInput) (string, error)
 		return "", errors.New("auth: register: email is required")
 	}
 	if in.ConnFor == nil {
-		in.ConnFor = controlPlaneConn
+		in.ConnFor = DialControlPlane
 	}
 
 	const maxAttempts = 3

@@ -63,11 +63,12 @@ type Input struct {
 	// Billing holds the billing details from flags. A prompt asks for the
 	// missing ones.
 	Billing BillingDetails
-	// APIKey holds SAFEDEP_API_KEY and SAFEDEP_TENANT_ID. Without a terminal,
-	// the flow stores this key and links its tenant instead of a sign-in. The
-	// daily audit job and the MCP server entries do not get the environment
-	// of this run. The control plane does not accept an API key, so the flow
-	// does not read the plan and starts no trial.
+	// APIKey holds SAFEDEP_API_KEY and SAFEDEP_TENANT_ID. Without a terminal
+	// and a complete stored sign-in, the flow stores this key and links its
+	// tenant instead of a sign-in. The daily audit job and the MCP server
+	// entries do not get the environment of this run. The control plane does
+	// not accept an API key, so the flow does not read the plan and starts no
+	// trial.
 	APIKey *cliauth.APIKeyInput
 }
 
@@ -81,7 +82,7 @@ type Deps struct {
 	Stored func() (*Session, error)
 	// StoredAPIKey returns the API key that the keychain holds, or nil.
 	StoredAPIKey func() (*cloud.Credentials, error)
-	// VerifyAPIKey checks a stored key before the flow keeps it.
+	// VerifyAPIKey checks a key before the flow keeps it.
 	VerifyAPIKey cliauth.APIKeyVerifier
 	// DeviceFlow runs the device code sign-in. A person with no account
 	// signs up on the same page.
@@ -176,9 +177,6 @@ func Ensure(ctx context.Context, in Input, deps Deps) (*Result, error) {
 	if err := deps.CheckUserScope(); err != nil {
 		return nil, err
 	}
-	if !in.Interactive && in.APIKey != nil {
-		return linkAPIKey(ctx, deps, *in.APIKey)
-	}
 
 	sess, hint, err := storedSession(ctx, deps)
 	if err != nil {
@@ -186,6 +184,9 @@ func Ensure(ctx context.Context, in Input, deps Deps) (*Result, error) {
 	}
 	if sess != nil {
 		return linkTenant(ctx, in, deps, sess)
+	}
+	if !in.Interactive && in.APIKey != nil {
+		return linkAPIKey(ctx, deps, *in.APIKey)
 	}
 	if !in.Interactive {
 		return nil, &Refusal{

@@ -29,10 +29,13 @@ func linkAPIKey(ctx context.Context, deps Deps, key cliauth.APIKeyInput) (*Resul
 		}
 		return nil, fmt.Errorf("account: verify the API key: %w", err)
 	}
-	if err := cliauth.SaveAPIKey(ctx, deps.Store, key); err != nil {
+	// The writer of the user cloud file refuses a tenant that it cannot
+	// write. It runs first, so that such a tenant leaves the stored key as
+	// it was.
+	if err := deps.WriteUserCloudFile(key.Tenant); err != nil {
 		return nil, err
 	}
-	if err := deps.WriteUserCloudFile(key.Tenant); err != nil {
+	if err := cliauth.SaveAPIKey(ctx, deps.Store, key); err != nil {
 		return nil, err
 	}
 	return &Result{Tenant: key.Tenant, Cloud: CloudPlanUnchecked, Issues: []Issue{}}, nil

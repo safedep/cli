@@ -98,20 +98,21 @@ safedep setup install --yes --start-trial --company Acme --phone "+1 555 0100" -
 The command signs you in when no complete sign-in is stored.
 
 Without a terminal, as in a CI job or a provisioning script, set `SAFEDEP_API_KEY` and
-`SAFEDEP_TENANT_ID` and pass `--yes`. The command then does not sign in:
+`SAFEDEP_TENANT_ID` and pass `--yes`. When no complete sign-in is stored, the command then does not
+sign in:
 
 - It checks the key with SafeDep Cloud. A key that SafeDep Cloud does not accept stops the command
   with exit code 3 and the code `API_KEY_REJECTED`, before any write.
+- It writes the tenant to the user cloud file.
 - It stores the key in the keychain of the profile, as
   [`safedep auth login --api-key`](./auth-login.md) does, so the daily audit job and the MCP server
   entries reach SafeDep Cloud without the environment. With no OS keychain, add
   `--insecure-keychain-fallback`.
-- It writes the tenant to the user cloud file.
 - It does not read the plan and starts no trial, because SafeDep Cloud does not show the plan to an
   API key. `safedep setup status` shows the cloud state `plan unchecked`.
 
-At a terminal, the command ignores these variables and signs you in. One variable alone does not
-skip the sign-in.
+A complete stored sign-in wins over these variables, because it reads the plan. At a terminal, the
+command ignores the variables and signs you in. One variable alone does not skip the sign-in.
 
 ## Exit codes
 

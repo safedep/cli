@@ -418,6 +418,13 @@ func TestSetupInstallRefusesAndChangesNothing(t *testing.T) {
 			assert.NoFileExists(t, filepath.Join(h.home, ".claude.json"))
 			assert.NoFileExists(t, h.svc.recordPath)
 			assert.Empty(t, h.cloudFile(t))
+			d, err := h.svc.accountDeps()
+			require.NoError(t, err)
+			stored, err := d.StoredAPIKey()
+			require.NoError(t, err)
+			key, err := stored.GetAPIKey()
+			require.NoError(t, err)
+			assert.Equal(t, "sk-acme", key, "the stored key")
 		})
 	}
 }
@@ -425,14 +432,20 @@ func TestSetupInstallRefusesAndChangesNothing(t *testing.T) {
 // A CI job or a provisioning script has no person to sign in. With the API
 // key and the tenant in the environment, setup links that tenant and stores
 // the key, so the daily audit job and the MCP server reach it without the
-// environment. At a terminal, the stored sign-in wins, because it can read
-// the plan and start a trial.
-func TestSetupInstallLinksTheTenantOfTheEnvironmentKeyOnlyWithoutATerminal(t *testing.T) {
+// environment. A complete stored sign-in wins, because it can read the plan
+// and start a trial, and a terminal signs the person in. A key that the run
+// cannot link leaves the stored key as it was.
+func TestSetupInstallLinksTheTenantOfTheEnvironmentKeyOnlyWithoutASignIn(t *testing.T) {
 	const ci = "ci.safedep.io"
 	envKey := &cliauth.APIKeyInput{APIKey: "sk-ci", Tenant: ci}
+	linkedAcme := &account.Result{Tenant: acme, Owner: true, Subscription: "active",
+		Cloud: account.CloudLinked, Issues: []account.Issue{}}
 	tests := []struct {
 		name         string
 		interactive  bool
+		signedIn     bool
+		envKey       *cliauth.APIKeyInput
+		wantErr      string
 		wantAccount  *account.Result
 		wantPlan     []string
 		wantVerified []cliauth.APIKeyInput
@@ -440,31 +453,55 @@ func TestSetupInstallLinksTheTenantOfTheEnvironmentKeyOnlyWithoutATerminal(t *te
 		wantCPCalls  bool
 	}{
 		{
-			name:         "without a terminal",
+			name:         "without a terminal and a sign-in",
+			envKey:       envKey,
 			wantAccount:  &account.Result{Tenant: ci, Cloud: account.CloudPlanUnchecked, Issues: []account.Issue{}},
 			wantPlan:     []string{"Store the API key of SAFEDEP_API_KEY for tenant " + ci},
 			wantVerified: []cliauth.APIKeyInput{*envKey},
 			wantKey:      "sk-ci",
 		},
 		{
-			name:        "at a terminal",
-			interactive: true,
-			wantAccount: &account.Result{Tenant: acme, Owner: true, Subscription: "active",
-				Cloud: account.CloudLinked, Issues: []account.Issue{}},
-			wantPlan:     nil,
+			name:         "without a terminal, with a complete stored sign-in",
+			signedIn:     true,
+			envKey:       envKey,
+			wantAccount:  linkedAcme,
 			wantVerified: []cliauth.APIKeyInput{{APIKey: "sk-acme", Tenant: acme}},
 			wantKey:      "sk-acme",
 			wantCPCalls:  true,
 		},
+		{
+			name:        "at a terminal, without a sign-in",
+			interactive: true,
+			envKey:      envKey,
+			wantErr:     "device code sign-in",
+			wantKey:     "sk-acme",
+		},
+		{
+			name:         "a tenant that the user cloud file refuses",
+			envKey:       &cliauth.APIKeyInput{APIKey: "sk-ci", Tenant: ci + " "},
+			wantErr:      "white space",
+			wantVerified: []cliauth.APIKeyInput{{APIKey: "sk-ci", Tenant: ci + " "}},
+			wantKey:      "sk-acme",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newHarness(t, expectDailyJob(t))
+			jobs := mocks.NewJobSchedulerMock(t)
+			if tc.wantErr == "" {
+				jobs = expectDailyJob(t)
+			}
+			h := newHarness(t, jobs)
 			h.svc.interactive = tc.interactive
 			var verified []cliauth.APIKeyInput
 			deps := h.svc.accountDeps
 			h.svc.accountDeps = func() (account.Deps, error) {
 				d, err := deps()
+				if !tc.signedIn {
+					d.Stored = func() (*account.Session, error) { return nil, nil }
+				}
+				d.DeviceFlow = func(context.Context) (*cliauth.DeviceFlowResult, error) {
+					return nil, errors.New("the device code sign-in ran")
+				}
 				d.VerifyAPIKey = func(_ context.Context, in cliauth.APIKeyInput) error {
 					verified = append(verified, in)
 					return nil
@@ -472,20 +509,26 @@ func TestSetupInstallLinksTheTenantOfTheEnvironmentKeyOnlyWithoutATerminal(t *te
 				return d, err
 			}
 
-			rep, err := h.svc.run(context.Background(), installInput{Yes: true, APIKey: envKey})
+			rep, err := h.svc.run(context.Background(), installInput{Yes: true, APIKey: tc.envKey})
 
+			assert.Equal(t, tc.wantVerified, verified)
+			d, derr := deps()
+			require.NoError(t, derr)
+			stored, serr := d.StoredAPIKey()
+			require.NoError(t, serr)
+			key, kerr := stored.GetAPIKey()
+			require.NoError(t, kerr)
+			assert.Equal(t, tc.wantKey, key)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				assert.Empty(t, h.cloudFile(t))
+				assert.NoFileExists(t, h.svc.recordPath)
+				return
+			}
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantAccount, rep.Account)
 			assert.Equal(t, tc.wantPlan, rep.AccountPlan)
-			assert.Equal(t, tc.wantVerified, verified)
 			assert.Contains(t, h.cloudFile(t), "tenant: "+tc.wantAccount.Tenant)
-			d, err := deps()
-			require.NoError(t, err)
-			stored, err := d.StoredAPIKey()
-			require.NoError(t, err)
-			key, err := stored.GetAPIKey()
-			require.NoError(t, err)
-			assert.Equal(t, tc.wantKey, key)
 			tenant, err := stored.GetTenantDomain()
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantAccount.Tenant, tenant)

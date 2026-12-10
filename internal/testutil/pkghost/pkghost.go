@@ -220,9 +220,11 @@ func (h *Host) Publish(m schema.Manifest) []byte {
 	return data
 }
 
-// PublishBytes serves manifest bytes and a bundle as they are.
+// PublishBytes serves manifest bytes and a bundle as they are. The history
+// of the channel keeps them under the serial, as the real host does.
 func (h *Host) PublishBytes(serial uint64, data, bundle []byte) {
 	h.Serve("/manifest/stable/manifest.json", data)
+	h.Serve(fmt.Sprintf("/manifest/stable/history/%d.json", serial), data)
 	h.Serve(fmt.Sprintf("/manifest/stable/history/%d.json.sigstore.json", serial), bundle)
 }
 

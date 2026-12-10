@@ -347,8 +347,9 @@ func (s *Store) undo(tool string, a Action) (bool, error) {
 		if filepath.Dir(a.Path) != s.layout.Links {
 			return false, fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, s.layout.Links)
 		}
-		if !s.ownsRecordedLink(tool, a) {
-			return false, nil
+		owns, err := s.ownsRecordedLink(tool, a)
+		if err != nil || !owns {
+			return false, err
 		}
 		return removeIn(s.layout.Links, a.Path)
 	default:
@@ -463,7 +464,12 @@ func (s *Store) Owns(tool, path string) bool {
 		}
 		// During an update the receipt names the old and the new link, so
 		// another link action can still match.
-		if !s.samePath(a.Path, path) || !s.ownsRecordedLink(tool, a) {
+		if !s.samePath(a.Path, path) {
+			continue
+		}
+		// A copy that Owns cannot read has no proven owner, so it is not
+		// reported as the copy of tool.
+		if owns, err := s.ownsRecordedLink(tool, a); err != nil || !owns {
 			continue
 		}
 		if a.Kind == ActionCopy {

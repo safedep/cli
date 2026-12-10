@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/release/verifier"
 )
 
@@ -63,7 +64,11 @@ func (f *HTTPFetcher) fetch(ctx context.Context, raw string, limit int64) ([]byt
 	if err != nil {
 		return nil, fmt.Errorf("toolrelease: fetch %s: %w", raw, err)
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			log.Warnf("toolrelease: close the response of %s: %v", raw, err)
+		}
+	}()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("toolrelease: fetch %s: HTTP %d", raw, resp.StatusCode)
 	}

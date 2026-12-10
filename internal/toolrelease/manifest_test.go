@@ -210,6 +210,8 @@ func TestSyncManifestFailsOnAFloorRecordThatIsNotValid(t *testing.T) {
 		write func(t *testing.T, path string)
 	}{
 		{name: "not JSON", write: writeFloor("{")},
+		{name: "trailing data", write: writeFloor(`{"channel":"stable","serial":5,"digest":"` + digest + `"}}`)},
+		{name: "a second record", write: writeFloor(`{"channel":"stable","serial":5,"digest":"` + digest + `"}{}`)},
 		{name: "an unknown field", write: writeFloor(`{"channel":"stable","serial":5,"digest":"` + digest + `","x":1}`)},
 		{name: "another channel", write: writeFloor(`{"channel":"edge","serial":5,"digest":"` + digest + `"}`)},
 		{name: "serial zero", write: writeFloor(`{"channel":"stable","serial":0,"digest":"` + digest + `"}`)},

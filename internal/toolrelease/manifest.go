@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -213,6 +214,11 @@ func (c *Client) floor() (*verifier.Stored, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&r); err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrInvalidFloor, c.floorPath(), err)
+	}
+	// Decode stops after the first value. Bytes after it mean that the
+	// record is damaged.
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%w: %s: data after the record", ErrInvalidFloor, c.floorPath())
 	}
 	if r.Channel != channel || r.Serial == 0 || !digestPattern.MatchString(r.Digest) {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidFloor, c.floorPath())

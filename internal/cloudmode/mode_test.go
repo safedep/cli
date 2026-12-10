@@ -157,11 +157,14 @@ func TestDefaultManagedSourcesAreThePathsOfEachOS(t *testing.T) {
 		assert.Equal(t, []string{
 			"/Library/Managed Preferences/io.safedep.cloud.plist",
 			"/Library/Application Support/safedep/cloud.yml",
+			"/etc/safedep/cloud.yml",
 		}, got)
 	case "windows":
 		require.Len(t, got, 1)
 		assert.Equal(t, filepath.Join("safedep", "cloud.yml"), filepath.Join(filepath.Base(filepath.Dir(got[0])), filepath.Base(got[0])))
-		assert.NotContains(t, got[0], os.Getenv("APPDATA"), "a machine file is not in the roaming profile")
+		if appData := os.Getenv("APPDATA"); appData != "" {
+			assert.NotContains(t, got[0], appData, "a machine file is not in the roaming profile")
+		}
 	default:
 		t.Skipf("no managed sources are defined for %s", runtime.GOOS)
 	}

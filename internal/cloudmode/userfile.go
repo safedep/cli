@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/safedep/dry/cloud"
+	"github.com/safedep/dry/keychain"
 	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/safefile"
 	"github.com/safedep/dry/usefulerror"
@@ -21,38 +22,73 @@ import (
 const CodeInvalidUserCloudFile = "INVALID_USER_CLOUD_FILE"
 
 const (
-	userCloudFileVersion = 1
-
 	// maxUserCloudFileSize is the read limit of dry for the same file.
 	maxUserCloudFileSize = 1 << 20
 
-	userCloudFileHeader = "# The SafeDep CLI writes this file. Do not edit it.\n"
+	userCloudFileHeader = "The SafeDep CLI writes this file. Do not edit it."
 )
 
-// userCloudFile is the user cloud file. dry reads cloud.key_storage. The
-// CLI reads and writes the tenant.
+// userCloudFile holds the keys of the user cloud file that the CLI reads.
+// dry reads cloud.key_storage.
 type userCloudFile struct {
-	Version int `yaml:"version"`
-	Cloud   struct {
-		Tenant     string           `yaml:"tenant,omitempty"`
-		KeyStorage cloud.KeyStorage `yaml:"key_storage,omitempty"`
+	Cloud struct {
+		Tenant string `yaml:"tenant"`
 	} `yaml:"cloud"`
 }
 
-// WriteUserCloudFile writes the tenant to the user cloud file, so that the
-// mode of the machine is user and every SafeDep tool finds the tenant. It
-// keeps cloud.key_storage of the file, because the credential stays where
-// the sign-in saved it.
+// osKeychainAvailable reports whether the OS keychain opens. It is a
+// variable so that tests can stand in for the OS keychain.
+var osKeychainAvailable = func() bool {
+	kc, err := keychain.New(keychain.Config{AppName: cloud.DefaultAppName})
+	if err != nil {
+		log.Debugf("cloudmode: the OS keychain is not available: %v", err)
+		return false
+	}
+	if err := kc.Close(); err != nil {
+		log.Warnf("cloudmode: close the OS keychain: %v", err)
+	}
+	return true
+}
+
+// KeyStorageInUse returns where a credential store of the CLI keeps the
+// shared credential now. A user cloud file with key_storage file opens only
+// the plaintext file. Otherwise the OS keychain opens, and the plaintext
+// file only when the OS keychain is not available and the person allowed
+// the insecure fallback. dry makes the same choice when it opens the store.
+//
+// The user cloud file must record this value. pmg and vet open the store
+// with no fallback of their own, so a file that says keychain while the key
+// is in the plaintext file hides the key from them.
+func KeyStorageInUse(insecureFallback bool) (cloud.KeyStorage, error) {
+	storage, err := cloud.ReadKeyStorage()
+	if err != nil {
+		return "", UserCloudFileError(err)
+	}
+	if storage == cloud.KeyStorageFile || !insecureFallback || osKeychainAvailable() {
+		return storage, nil
+	}
+	return cloud.KeyStorageFile, nil
+}
+
+// WriteUserCloudFile sets cloud.tenant and cloud.key_storage in the user
+// cloud file, so that the mode of the machine is user and every SafeDep
+// tool finds the tenant and the credential. storage is where the sign-in
+// saved the credential, from KeyStorageInUse. The write keeps every other
+// key and the version of the file, because setup records more keys there.
+// A new file gets version 1.
 //
 // It refuses with a *ManagedEndpointError on a managed endpoint, and it does
-// not replace a user cloud file that is not valid: a guess at its key
-// storage can hide the credential that the user saved.
+// not replace a user cloud file that is not valid: a guess at its content
+// can hide the credential that the user saved.
 //
 // dry reads the user cloud file and has no writer. This function is the one
 // writer of the CLI.
-func WriteUserCloudFile(tenant string) error {
+func WriteUserCloudFile(tenant string, storage cloud.KeyStorage) error {
 	if tenant == "" {
 		return errors.New("cloudmode: no tenant for the user cloud file")
+	}
+	if storage != cloud.KeyStorageKeychain && storage != cloud.KeyStorageFile {
+		return fmt.Errorf("cloudmode: unknown key storage %q", storage)
 	}
 	if err := CheckUserScope(); err != nil {
 		return err
@@ -62,29 +98,91 @@ func WriteUserCloudFile(tenant string) error {
 	if err != nil {
 		return err
 	}
-	storage, err := cloud.ReadKeyStorage()
-	if err != nil {
+	if _, err := cloud.ReadKeyStorage(); err != nil {
 		return UserCloudFileError(err)
 	}
+	existing, err := readLimited(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return invalidUserCloudFile(path, err)
+	}
 
-	f := userCloudFile{Version: userCloudFileVersion}
-	f.Cloud.Tenant = tenant
-	f.Cloud.KeyStorage = storage
-	var buf bytes.Buffer
-	buf.WriteString(userCloudFileHeader)
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := errors.Join(enc.Encode(&f), enc.Close()); err != nil {
-		return fmt.Errorf("cloudmode: encode the user cloud file: %w", err)
+	data, err := setTenant(existing, tenant, storage)
+	if err != nil {
+		return invalidUserCloudFile(path, err)
 	}
 
 	if _, err := safefile.MkdirPrivate(filepath.Dir(path)); err != nil {
 		return fmt.Errorf("cloudmode: create the folder of %s: %w", path, err)
 	}
-	if err := safefile.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+	if err := safefile.WriteFile(path, data, 0o600); err != nil {
 		return fmt.Errorf("cloudmode: write %s: %w", path, err)
 	}
 	return nil
+}
+
+// setTenant returns the YAML document with cloud.tenant and
+// cloud.key_storage set. An empty document becomes a new file with
+// version 1. Every other key and comment stays.
+func setTenant(existing []byte, tenant string, storage cloud.KeyStorage) ([]byte, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(existing, &doc); err != nil {
+		return nil, err
+	}
+	if doc.Kind == 0 {
+		doc = yaml.Node{
+			Kind:        yaml.DocumentNode,
+			HeadComment: userCloudFileHeader,
+			Content:     []*yaml.Node{{Kind: yaml.MappingNode}},
+		}
+	}
+	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, errors.New("the file is not a YAML mapping")
+	}
+	root := doc.Content[0]
+	if mappingValue(root, "version") == nil {
+		setScalar(root, "version", "!!int", "1")
+	}
+	cloudNode := mappingValue(root, "cloud")
+	if cloudNode == nil {
+		cloudNode = &yaml.Node{Kind: yaml.MappingNode}
+		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "cloud"}, cloudNode)
+	}
+	if cloudNode.Kind != yaml.MappingNode {
+		return nil, errors.New("cloud is not a YAML mapping")
+	}
+	setScalar(cloudNode, "tenant", "!!str", tenant)
+	setScalar(cloudNode, "key_storage", "!!str", string(storage))
+
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := errors.Join(enc.Encode(&doc), enc.Close()); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func mappingValue(m *yaml.Node, key string) *yaml.Node {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return m.Content[i+1]
+		}
+	}
+	return nil
+}
+
+func setScalar(m *yaml.Node, key, tag, value string) {
+	if v := mappingValue(m, key); v != nil {
+		*v = yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: value, HeadComment: v.HeadComment, LineComment: v.LineComment}
+		return
+	}
+	m.Content = append(m.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Value: key},
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: value})
+}
+
+func invalidUserCloudFile(path string, err error) error {
+	return UserCloudFileError(fmt.Errorf("%w: %s: %w", cloud.ErrInvalidUserCloudFile, path, err))
 }
 
 // UserCloudFileError returns err as an error that names the user cloud file
@@ -126,12 +224,12 @@ func readUserCloudFile() (*userCloudFile, string, error) {
 		return nil, path, nil
 	}
 	if err != nil {
-		return nil, path, UserCloudFileError(fmt.Errorf("%w: %s: %w", cloud.ErrInvalidUserCloudFile, path, err))
+		return nil, path, invalidUserCloudFile(path, err)
 	}
 
 	var f userCloudFile
 	if err := yaml.Unmarshal(data, &f); err != nil {
-		return nil, path, UserCloudFileError(fmt.Errorf("%w: %s: %w", cloud.ErrInvalidUserCloudFile, path, err))
+		return nil, path, invalidUserCloudFile(path, err)
 	}
 	return &f, path, nil
 }

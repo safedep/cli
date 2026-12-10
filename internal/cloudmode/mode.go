@@ -52,6 +52,11 @@ const (
 	// folder under Managed Preferences is not a device signal, so the
 	// detection never reads one.
 	managedProfilePath = "/Library/Managed Preferences/io.safedep.cloud.plist"
+
+	// unixSharedManagedFile is the shared managed file of Linux. pmg also
+	// treats it as managed on macOS, so the CLI does too. Otherwise pmg
+	// would follow IT while the CLI writes user setup on the same machine.
+	unixSharedManagedFile = "/etc/safedep/cloud.yml"
 )
 
 // managedSources is a variable so that tests can use temp files.
@@ -64,7 +69,7 @@ var managedSources = defaultManagedSources
 func defaultManagedSources() []string {
 	shared := filepath.Join(filepath.Dir(endpointsync.ManagedEndpointIDFilePath()), sharedManagedFileName)
 	if runtime.GOOS == "darwin" {
-		return []string{managedProfilePath, shared}
+		return []string{managedProfilePath, shared, unixSharedManagedFile}
 	}
 	return []string{shared}
 }

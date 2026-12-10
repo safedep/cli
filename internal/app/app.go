@@ -94,6 +94,14 @@ func (a *App) SetInsecureKeychainFallback(enabled bool) {
 	a.insecureKeychainFallback = enabled
 }
 
+// InsecureKeychainFallback reports whether the person allowed the plaintext
+// file fallback with --insecure-keychain-fallback.
+func (a *App) InsecureKeychainFallback() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.insecureKeychainFallback
+}
+
 // KeychainOptions returns the dry/cloud options the auth flows must use
 // when constructing stores or resolvers themselves. The profile is scoped
 // and the insecure file fallback is enabled when the user opted in via

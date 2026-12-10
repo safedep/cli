@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os/exec"
+	"runtime"
 	"testing"
 
 	errorv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/error/v1"
@@ -14,6 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/safedep/cli/internal/cloudmode"
+	"github.com/safedep/cli/internal/toolowner"
 )
 
 func TestNormalizeRunError(t *testing.T) {
@@ -101,9 +104,18 @@ func TestNormalizeRunError(t *testing.T) {
 }
 
 // An agent stops on exit 3 and does not try again with more rights. Every
-// other error keeps exit 1.
+// other error keeps exit 1, also the exit error of an editor that policy edit
+// wraps: an editor that exits 3 is not a refusal of the CLI.
 func TestExitCode(t *testing.T) {
 	managed := &cloudmode.ManagedEndpointError{Source: "/etc/safedep/cloud.yml"}
+	editor := exec.Command("sh", "-c", "exit 3")
+	if runtime.GOOS == "windows" {
+		editor = exec.Command("cmd", "/c", "exit 3")
+	}
+	editorErr := editor.Run()
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, editorErr, &exitErr)
+	require.Equal(t, 3, exitErr.ExitCode())
 	tests := []struct {
 		name string
 		err  error
@@ -111,6 +123,8 @@ func TestExitCode(t *testing.T) {
 	}{
 		{name: "a managed endpoint refusal", err: managed, want: 3},
 		{name: "a wrapped refusal", err: fmt.Errorf("setup install: %w", managed), want: 3},
+		{name: "an existing install", err: &toolowner.ExistingInstallError{}, want: 3},
+		{name: "the exit error of an editor", err: fmt.Errorf("policy edit: %w", editorErr), want: 1},
 		{name: "any other error", err: errors.New("boom"), want: 1},
 	}
 	for _, tc := range tests {

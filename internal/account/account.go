@@ -74,6 +74,9 @@ type Deps struct {
 	DeviceFlow func(context.Context) (*cliauth.DeviceFlowResult, error)
 	// ConnFor opens a connection to the control plane.
 	ConnFor cliauth.ControlPlaneConnFunc
+	// CheckUserScope refuses on a managed endpoint, before the flow creates
+	// a credential of the person there.
+	CheckUserScope func() error
 	// WriteUserCloudFile records the tenant in the user cloud file, so that
 	// the machine is in user mode and each tool finds the tenant.
 	WriteUserCloudFile func(tenant string) error
@@ -143,12 +146,16 @@ type Issue struct {
 // run. A *Refusal means that the flow changed nothing and needs a terminal
 // or a flag.
 //
-// When the person accepts the plan, Ensure writes the tenant to the user
-// cloud file. The caller runs cloudmode.CheckUserScope before Ensure, so a
-// managed endpoint gets no sign-in either.
+// Ensure refuses on a managed endpoint before it signs in, so that no
+// per-user credential exists where IT controls the credential. When the
+// person accepts the plan, Ensure writes the tenant to the user cloud file.
 func Ensure(ctx context.Context, in Input, deps Deps) (*Result, error) {
 	if deps.Prompts.Confirm == nil {
 		return nil, errors.New("account: no plan confirmation")
+	}
+
+	if err := deps.CheckUserScope(); err != nil {
+		return nil, err
 	}
 
 	sess, err := signIn(ctx, in, deps)

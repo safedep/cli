@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/safedep/dry/release/schema"
@@ -195,14 +196,24 @@ func TestInstallCommandRefusesBeforeItFetchesOrWrites(t *testing.T) {
 				t.Setenv(k, "")
 			}
 			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 			t.Setenv("SHELL", "/bin/zsh")
 			t.Setenv("PATH", bin)
 			if tc.foreign {
-				foreign := filepath.Join(bin, "pmg")
+				// Windows finds a tool on PATH only by its extension.
+				name := "pmg"
+				if runtime.GOOS == "windows" {
+					name = "pmg.exe"
+				}
+				foreign := filepath.Join(bin, name)
 				require.NoError(t, os.WriteFile(foreign, []byte("#!/bin/sh\n"), 0o600))
 				require.NoError(t, os.Chmod(foreign, 0o700)) //nolint:gosec // a tool on PATH must be executable
 			}
+			// The command builds the real client. A fixture that the
+			// refusal does not see would fetch real releases and edit the
+			// real user PATH, so the test stops first.
+			requireRefusalWithoutNetwork(t, tc.tool)
 			prev := output.CurrentMode()
 			output.SetMode(output.Agent)
 			defer output.SetMode(prev)
@@ -222,4 +233,19 @@ func TestInstallCommandRefusesBeforeItFetchesOrWrites(t *testing.T) {
 			assert.Empty(t, entries, "a refusal writes nothing in the home folder")
 		})
 	}
+}
+
+// requireRefusalWithoutNetwork checks that tool fails a check that needs no
+// network on this OS: the catalog check, or the owner check of the copies on
+// the PATH of the process.
+func requireRefusalWithoutNetwork(t *testing.T, tool string) {
+	t.Helper()
+	if toolrelease.CheckTool(tool) != nil {
+		return
+	}
+	env, err := toolowner.CurrentEnv()
+	require.NoError(t, err)
+	copies, err := toolowner.Finder{Env: env}.Find(tool)
+	require.NoError(t, err)
+	require.NotEmpty(t, copies, "the owner check must find the copy of %s on PATH", tool)
 }

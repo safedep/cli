@@ -19,6 +19,9 @@ import (
 type Store struct {
 	layout Layout
 	env    userEnv
+	// locked marks a Store from Lock, whose calls run under the lock that
+	// Lock took.
+	locked bool
 }
 
 // New returns a Store over layout. On Windows it edits the user PATH in the
@@ -97,6 +100,11 @@ func (s *Store) Install(rel Release) (bool, error) {
 	if err := rel.check(); err != nil {
 		return false, err
 	}
+	unlock, err := s.lock()
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
 	old, err := s.Receipt(rel.Tool)
 	if err != nil && !errors.Is(err, ErrNoReceipt) {
 		return false, err
@@ -222,6 +230,11 @@ func (s *Store) RecordSetup(tool string, args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("toolcache: record setup of %s: no arguments", tool)
 	}
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	r, err := s.Receipt(tool)
 	if err != nil {
 		return err
@@ -248,6 +261,11 @@ type UninstallResult struct {
 // action fails, the receipt keeps the actions not yet undone, so a second
 // run continues. It returns ErrNoReceipt when tool has no receipt.
 func (s *Store) Uninstall(tool string, undoSetup func(Action) error) (UninstallResult, error) {
+	unlock, err := s.lock()
+	if err != nil {
+		return UninstallResult{}, err
+	}
+	defer unlock()
 	r, err := s.Receipt(tool)
 	if err != nil {
 		return UninstallResult{}, err

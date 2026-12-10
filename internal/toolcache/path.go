@@ -33,6 +33,11 @@ type PathResult struct {
 // the registry on Windows. A shell that runs already keeps its PATH. It
 // edits every startup file that it can, and joins the errors of the others.
 func (s *Store) EnsurePath() (PathResult, error) {
+	unlock, err := s.lock()
+	if err != nil {
+		return PathResult{}, err
+	}
+	defer unlock()
 	r, err := s.pathReceipt()
 	if err != nil {
 		return PathResult{}, err
@@ -168,6 +173,11 @@ func (s *Store) forgetUserPath(r Receipt, recorded bool) error {
 // is kept, and the receipt goes, because a later run cannot edit it either.
 // After any other error the receipt keeps the changes not yet undone.
 func (s *Store) RemovePath() (PathResult, error) {
+	unlock, err := s.lock()
+	if err != nil {
+		return PathResult{}, err
+	}
+	defer unlock()
 	r, err := s.pathReceipt()
 	if err != nil {
 		return PathResult{}, err

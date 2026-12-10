@@ -152,7 +152,14 @@ func (i *installer) install(ctx context.Context, in installInput) (*installResul
 	if err != nil {
 		return nil, err
 	}
-	changed, err := i.store.Install(rel)
+	// One lock spans the install and the PATH edit, because another run can
+	// change the same receipts, links and startup files.
+	store, unlock, err := i.store.Lock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	changed, err := store.Install(rel)
 	if err != nil {
 		return nil, fmt.Errorf("install %s %s: %w", rel.Tool, rel.Version, err)
 	}
@@ -163,9 +170,9 @@ func (i *installer) install(ctx context.Context, in installInput) (*installResul
 		}
 	}
 
-	path, err := i.store.EnsurePath()
+	path, err := store.EnsurePath()
 	if errors.Is(err, toolcache.ErrNoStartupFile) {
-		line, lerr := i.store.PathLine()
+		line, lerr := store.PathLine()
 		if lerr != nil {
 			return nil, lerr
 		}

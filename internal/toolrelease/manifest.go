@@ -9,15 +9,15 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"os"
 	"path/filepath"
 	"regexp"
 	"time"
 
-	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/release/schema"
 	"github.com/safedep/dry/release/verifier"
 	"github.com/safedep/dry/safefile"
+
+	"github.com/safedep/cli/internal/toolcache"
 )
 
 // DefaultBaseURL serves the tool manifest and the tool releases.
@@ -181,35 +181,18 @@ func (c *Client) pause(step string) {
 }
 
 // lockFloor takes the OS lock in the folder of the floor record and returns
-// the function that releases it. The lock is shared by every process of
-// the user. It waits until ctx ends, and the holder keeps it only for the
-// local read, check and writes.
+// the function that releases it. It waits until ctx ends, and the holder
+// keeps it only for the local read, check and writes.
 func (c *Client) lockFloor(ctx context.Context) (func(), error) {
 	dir := filepath.Dir(c.floorPath())
 	if _, err := safefile.MkdirPrivate(dir); err != nil {
 		return nil, fmt.Errorf("toolrelease: floor lock: %w", err)
 	}
-	path := filepath.Join(dir, channel+".lock")
-	info, err := os.Lstat(path)
-	if err == nil && !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("toolrelease: floor lock %s: not a regular file", path)
-	}
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	unlock, err := toolcache.LockFile(ctx, filepath.Join(dir, channel+".lock"))
+	if err != nil {
 		return nil, fmt.Errorf("toolrelease: floor lock: %w", err)
 	}
-	lock := newFloorLock(path)
-	ok, err := lock.TryLockContext(ctx, 25*time.Millisecond)
-	if err != nil {
-		return nil, fmt.Errorf("toolrelease: floor lock %s: %w", path, err)
-	}
-	if !ok {
-		return nil, fmt.Errorf("toolrelease: floor lock %s: %w", path, ctx.Err())
-	}
-	return func() {
-		if err := lock.Close(); err != nil {
-			log.Warnf("toolrelease: release the floor lock %s: %v", path, err)
-		}
-	}, nil
+	return unlock, nil
 }
 
 // floor returns the floor record, or nil when the CLI has not verified a

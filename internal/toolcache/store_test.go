@@ -1,11 +1,14 @@
 package toolcache
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -398,7 +401,11 @@ func TestInstallRefusesALinkPathOfAnotherOwner(t *testing.T) {
 
 			require.ErrorIs(t, err, ErrNotOwned)
 			assert.Equal(t, before, snapshot(t, s.layout.Links))
-			assert.NoDirExists(t, s.layout.Tools)
+			// The lock file of the cache is the only file that the refusal leaves.
+			entries, err := os.ReadDir(s.layout.Tools)
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
+			assert.Equal(t, s.layout.lockPath(), filepath.Join(s.layout.Tools, entries[0].Name()))
 		})
 	}
 }
@@ -898,4 +905,71 @@ func TestInstallPutsBackACopyThatAnotherOwnerWroteDuringTheInstall(t *testing.T)
 	matches, err := filepath.Glob(filepath.Join(s.layout.Links, ".pmg*"))
 	require.NoError(t, err)
 	assert.Empty(t, matches)
+}
+
+func TestConcurrentInstallsLeaveAReceiptThatNamesTheLinkedVersion(t *testing.T) {
+	// Two installs of one tool can run at the same time, from two terminals
+	// or a script. When the receipt names one version and the link runs the
+	// other, every later install refuses the link as another owner's, and a
+	// person must remove it by hand.
+	for _, goos := range []string{"linux", "windows"} {
+		t.Run(goos, func(t *testing.T) {
+			for range 20 {
+				first, _ := testStore(t, goos)
+				second := &Store{layout: first.layout, env: first.env}
+				releases := []Release{pmgRelease(t, "1.2.0", "pmg-1.2.0"), pmgRelease(t, "1.3.0", "pmg-1.3.0")}
+				errs := make([]error, len(releases))
+				var wg sync.WaitGroup
+				for i, s := range []*Store{first, second} {
+					wg.Go(func() { _, errs[i] = s.Install(releases[i]) })
+				}
+				wg.Wait()
+				require.NoError(t, errors.Join(errs...))
+
+				r, err := first.Receipt("pmg")
+				require.NoError(t, err)
+				assert.Equal(t, "pmg-"+r.Version, readString(t, filepath.Join(first.layout.Links, "pmg")))
+				_, err = first.Install(pmgRelease(t, "1.4.0", "pmg-1.4.0"))
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestLockKeepsOtherRunsOutUntilItsHolderIsDone(t *testing.T) {
+	// The install command holds the lock across Install and EnsurePath.
+	// Another run that edits the PATH receipt in between can lose the
+	// startup file block of one of them, which then stays after uninstall.
+	s, _ := testStore(t, "linux")
+	other := &Store{layout: s.layout, env: s.env}
+	held, unlock, err := s.Lock(t.Context())
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_, _, err = other.Lock(ctx)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := other.EnsurePath()
+		done <- err
+	}()
+	_, err = held.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+	require.NoError(t, err)
+	_, err = held.EnsurePath()
+	require.NoError(t, err)
+	select {
+	case err := <-done:
+		require.Failf(t, "EnsurePath ran while another Store held the lock", "error: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	unlock()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		require.Fail(t, "EnsurePath did not run after the lock was released")
+	}
 }

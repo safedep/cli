@@ -33,7 +33,9 @@ func New(layout Layout) *Store {
 type Release struct {
 	Tool    string
 	Version string
-	Files   []File
+	// Suite goes to the receipt. See Receipt.Suite.
+	Suite string
+	Files []File
 }
 
 // File is one file of a release.
@@ -52,6 +54,9 @@ func (r Release) check() error {
 		return err
 	}
 	if err := checkName("version", r.Version, versionPattern); err != nil {
+		return err
+	}
+	if err := checkSuite(r.Suite); err != nil {
 		return err
 	}
 	if len(r.Files) == 0 {
@@ -156,7 +161,7 @@ func (s *Store) Install(rel Release) (bool, error) {
 	}
 	stale := staleActions(old.Actions, actions)
 	replaced := replacedLinks(old.Actions, actions)
-	r := Receipt{Format: ReceiptFormat, Tool: rel.Tool, Version: rel.Version, Owner: OwnerSafedep}
+	r := Receipt{Format: ReceiptFormat, Tool: rel.Tool, Version: rel.Version, Suite: rel.Suite, Owner: OwnerSafedep}
 	// Setup actions stay last in each receipt that Install writes. Uninstall
 	// works in reverse order, so it undoes them while a link still runs the
 	// tool, also after an update that failed half way.
@@ -243,6 +248,28 @@ func (s *Store) RecordSetup(tool string, args []string) error {
 		return nil
 	}
 	r.Actions = append(r.Actions, a)
+	_, err = writeReceipt(s.layout.receiptPath(tool), r)
+	return err
+}
+
+// RecordSuite sets the suite of the receipt of tool. It writes nothing when
+// the receipt has it. The caller checks that the suite names the version of
+// the receipt.
+func (s *Store) RecordSuite(tool, suite string) error {
+	if err := checkSuite(suite); err != nil {
+		return err
+	}
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	r, err := s.Receipt(tool)
+	if err != nil {
+		return err
+	}
+	r.Suite = suite
+	r.Format = ReceiptFormat
 	_, err = writeReceipt(s.layout.receiptPath(tool), r)
 	return err
 }

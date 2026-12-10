@@ -22,6 +22,8 @@ For each tool of the CLI catalog:
   first copy on PATH or in the user link folder: `external` (Homebrew, npm, a downloaded release or an
   unknown copy) or `package` (an MSI). With no copy, the table shows `not installed` and the JSON
   `owner` is empty.
+- **Suite.** For a tool that `safedep` owns, the suite of the tool manifest that the receipt records.
+  The base suite is the newest suite that a receipt names. It shows above the manifest line.
 - **Version and path.** For a tool that `safedep` owns, the version and the link of the receipt. The
   command does not run a copy of another owner, so it shows the path of that copy and no version.
 - **Integrity.** For a tool that `safedep` owns: `verified` when the link runs the file of the receipt
@@ -50,8 +52,9 @@ Run `safedep tool manifest sync` first.
 {
   "manifest": { "channel": "stable", "serial": 9, "suite": "26.12.1",
                 "issued_at": "2026-12-10T02:48:29Z", "expires_at": "2026-12-24T02:48:29Z" },
+  "base_suite": "26.11.2",
   "tools": [
-    { "name": "pmg", "owner": "safedep", "version": "0.37.0", "path": "/home/me/.local/bin/pmg",
+    { "name": "pmg", "owner": "safedep", "version": "0.37.0", "suite": "26.11.2", "path": "/home/me/.local/bin/pmg",
       "integrity": "verified", "manifest": { "latest": "0.38.0", "state": "allowed" }, "outdated": true,
       "copies": [
         { "path": "/usr/local/bin/pmg", "owner": "external", "channel": "github-release", "shadow": true,
@@ -62,7 +65,7 @@ Run `safedep tool manifest sync` first.
 }
 ```
 
-`manifest` is `null` without a cached manifest. A tool's `manifest` is `null` when the cached manifest
+`base_suite` and `suite` are empty when no receipt records a suite. `manifest` is `null` without a cached manifest. A tool's `manifest` is `null` when the cached manifest
 does not name the tool. `steps` are the commands that remove a copy of another owner, in order.
 
 ## Examples

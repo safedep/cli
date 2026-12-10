@@ -16,8 +16,8 @@ import (
 func Register(root *cobra.Command, a *app.App) {
 	parent := &cobra.Command{
 		Use:   "tool",
-		Short: "Install and inspect SafeDep tools",
-		Long:  "Install verified releases of SafeDep tools for the current user, and show what is installed.",
+		Short: "Install, update and inspect SafeDep tools",
+		Long:  "Install, update and remove verified releases of SafeDep tools for the current user, and show what is installed.",
 	}
 	manifest := &cobra.Command{
 		Use:   "manifest",
@@ -31,7 +31,7 @@ func Register(root *cobra.Command, a *app.App) {
 		Long:  "A suite names one version of each tool that SafeDep tested together.",
 	}
 	suite.AddCommand(suiteShowCmd(a))
-	parent.AddCommand(manifest, suite, installCmd(a), listCmd(a), showCmd(a))
+	parent.AddCommand(manifest, suite, installCmd(a), updateCmd(a), uninstallCmd(a), listCmd(a), showCmd(a))
 	root.AddCommand(parent)
 }
 

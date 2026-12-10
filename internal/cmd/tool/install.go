@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/safedep/dry/log"
+	"github.com/safedep/dry/release/schema"
 	"github.com/safedep/dry/tui"
 	"github.com/safedep/dry/tui/prompt"
 	"github.com/spf13/cobra"
@@ -24,7 +25,8 @@ import (
 )
 
 func installCmd(a *app.App) *cobra.Command {
-	return &cobra.Command{
+	var check bool
+	cmd := &cobra.Command{
 		Use:   "install <tool> [version]",
 		Short: "Install a SafeDep tool for the current user",
 		Long: "Install a verified release of a SafeDep tool and put it on PATH. A copy of the tool " +
@@ -43,6 +45,13 @@ func installCmd(a *app.App) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if check {
+				plan, err := inst.checkInstall(cmd.Context(), in)
+				if err != nil {
+					return err
+				}
+				return a.Output.Print(plan)
+			}
 			res, err := inst.install(cmd.Context(), in)
 			if err != nil {
 				return err
@@ -50,6 +59,8 @@ func installCmd(a *app.App) *cobra.Command {
 			return a.Output.Print(res)
 		},
 	}
+	cmd.Flags().BoolVar(&check, "check", false, "print the plan and change no tool file, link or PATH")
+	return cmd
 }
 
 type installInput struct {
@@ -65,6 +76,9 @@ type installer struct {
 	layout    toolcache.Layout
 	env       toolowner.Env
 	confirm   func(question string) (bool, error)
+	// undoSetup undoes a setup action of a receipt. It runs under the lock
+	// of the tool cache.
+	undoSetup func(toolcache.Action) error
 	platform  string
 	tempDir   string
 }
@@ -84,6 +98,7 @@ func newInstaller(layout toolcache.Layout) (*installer, error) {
 		store:     toolcache.New(layout),
 		layout:    layout,
 		env:       env,
+		undoSetup: noSetupUndo,
 		platform:  platform,
 	}
 	if clitui.IsInteractive() {
@@ -101,27 +116,73 @@ type installResult struct {
 }
 
 func (i *installer) install(ctx context.Context, in installInput) (*installResult, error) {
-	if err := i.userScope(); err != nil {
-		return nil, err
-	}
-	if err := toolrelease.CheckTool(in.Tool); err != nil {
-		return nil, err
-	}
-	// A copy in the link folder from another owner stops the install even when PATH lacks the folder.
-	owners := toolowner.Finder{Env: i.env, Receipts: i.store}
-	owners.Env.PATH = strings.Join([]string{i.env.PATH, i.layout.Links}, pathListSeparator(i.env.GOOS))
-	if err := owners.Check(i.confirm, in.Tool); err != nil {
-		return nil, err
-	}
-
-	client, err := i.newClient(ctx)
+	client, m, err := i.prepare(ctx, in.Tool)
 	if err != nil {
 		return nil, err
+	}
+	return i.place(ctx, client, m, in.Tool, in.Version)
+}
+
+func (i *installer) checkInstall(ctx context.Context, in installInput) (*planResult, error) {
+	_, m, err := i.prepare(ctx, in.Tool)
+	if err != nil {
+		return nil, err
+	}
+	to, err := toolrelease.Resolve(m, in.Tool, in.Version)
+	if err != nil {
+		return nil, err
+	}
+	p := toolPlan{Name: in.Tool, To: to}
+	r, err := i.store.Receipt(in.Tool)
+	switch {
+	case err == nil:
+		p.Owner, p.From = string(toolowner.OwnerSafedep), r.Version
+	case !errors.Is(err, toolcache.ErrNoReceipt):
+		return nil, err
+	}
+	p.Action = planChange(p.Owner, p.From, p.To)
+	return &planResult{Check: true, Suite: m.Suite, Tools: []toolPlan{p}, PathChanged: []string{}}, nil
+}
+
+// prepare runs the offline checks first, so a refusal fetches and writes nothing.
+func (i *installer) prepare(ctx context.Context, tools ...string) (*toolrelease.Client, schema.Manifest, error) {
+	if err := i.userScope(); err != nil {
+		return nil, schema.Manifest{}, err
+	}
+	for _, tool := range tools {
+		if err := toolrelease.CheckTool(tool); err != nil {
+			return nil, schema.Manifest{}, err
+		}
+	}
+	if len(tools) > 0 {
+		if err := i.owners().Check(i.confirm, tools...); err != nil {
+			return nil, schema.Manifest{}, err
+		}
+	}
+	client, err := i.newClient(ctx)
+	if err != nil {
+		return nil, schema.Manifest{}, err
 	}
 	m, err := client.SyncManifest(ctx)
 	if err != nil {
-		return nil, err
+		return nil, schema.Manifest{}, err
 	}
+	return client, m, nil
+}
+
+// A copy in the link folder from another owner stops an install even when PATH lacks the folder.
+func (i *installer) owners() toolowner.Finder {
+	return linkFolderFinder(i.env, i.layout, i.store)
+}
+
+func linkFolderFinder(env toolowner.Env, layout toolcache.Layout, store *toolcache.Store) toolowner.Finder {
+	f := toolowner.Finder{Env: env, Receipts: store}
+	f.Env.PATH = strings.Join([]string{env.PATH, layout.Links}, pathListSeparator(env.GOOS))
+	return f
+}
+
+// place downloads and verifies one release of tool from m and installs it.
+func (i *installer) place(ctx context.Context, client *toolrelease.Client, m schema.Manifest, tool, version string) (*installResult, error) {
 	dest, err := os.MkdirTemp(i.tempDir, "safedep-tool-")
 	if err != nil {
 		return nil, err
@@ -131,14 +192,12 @@ func (i *installer) install(ctx context.Context, in installInput) (*installResul
 			log.Warnf("tool install: remove %s: %v", dest, err)
 		}
 	}()
-	rel, err := client.Download(ctx, m, in.Tool, in.Version, i.platform, dest)
+	rel, err := client.Download(ctx, m, tool, version, i.platform, dest)
 	if err != nil {
 		return nil, err
 	}
 	// Another run can change the same receipts, links and startup files.
-	store, unlock, err := i.store.Lock(ctx, func() {
-		tui.Info("safedep waits for another safedep run to finish")
-	})
+	store, unlock, err := i.store.Lock(ctx, waitNotice)
 	if err != nil {
 		return nil, err
 	}
@@ -168,6 +227,16 @@ func (i *installer) install(ctx context.Context, in installInput) (*installResul
 	}
 	res.PathChanged = append(res.PathChanged, path.Changed...)
 	return res, nil
+}
+
+func waitNotice() {
+	tui.Info("safedep waits for another safedep run to finish")
+}
+
+// noSetupUndo stops an uninstall at a setup action, so the receipt keeps
+// each action that is not undone.
+func noSetupUndo(a toolcache.Action) error {
+	return fmt.Errorf("safedep cannot undo the setup action %q", strings.Join(a.Args, " "))
 }
 
 func pathListSeparator(goos string) string {

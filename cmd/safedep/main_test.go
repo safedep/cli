@@ -110,6 +110,7 @@ func TestExitCodeKeepsTheCodeOfARefusal(t *testing.T) {
 	managed := &cloudmode.ManagedEndpointError{Source: "/etc/safedep/cloud.yml"}
 	untrusted := &cloudmode.UntrustedManagedSourceError{Err: errors.New("/etc/safedep/cloud.yml: owned by uid 1000")}
 	refusal := &toolowner.ExistingInstallError{Copies: []toolowner.Copy{{Tool: "pmg", Path: "/usr/local/bin/pmg"}}}
+	ownedByOther := &toolowner.OwnedByOtherError{Tool: "pmg", Copies: []toolowner.Copy{{Tool: "pmg", Path: "/usr/local/bin/pmg"}}}
 	_, platformErr := toolrelease.Platform("plan9", "amd64")
 	require.Error(t, platformErr)
 	unknownTool := toolrelease.CheckTool("gryph")
@@ -132,6 +133,7 @@ func TestExitCodeKeepsTheCodeOfARefusal(t *testing.T) {
 		{"owner refusal", refusal, toolowner.ExitCodeRefused},
 		{"wrapped owner refusal", fmt.Errorf("tool install: %w", refusal), toolowner.ExitCodeRefused},
 		{"release refusal", unknownTool, toolowner.ExitCodeRefused},
+		{"wrapped refusal of a tool of another owner", fmt.Errorf("tool uninstall: %w", ownedByOther), toolowner.ExitCodeRefused},
 		{"editor that exits 3", fmt.Errorf("policy edit: %w", editorErr), 1},
 		{"platform failure", platformErr, 1},
 		{"other error", errors.New("boom"), 1},

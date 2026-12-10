@@ -29,7 +29,7 @@ func TestShowReportsTheReceiptAndTheManifestStateOfTheVersion(t *testing.T) {
 	assert.Equal(t, &toolManifest{Latest: "0.38.0", State: "revoked"}, res.Manifest)
 	assert.True(t, res.Outdated)
 	require.NotNil(t, res.Receipt)
-	assert.Equal(t, 1, res.Receipt.Format)
+	assert.Equal(t, toolcache.ReceiptFormat, res.Receipt.Format)
 	require.NotNil(t, res.Receipt.InstalledAt)
 	info, err := os.Stat(filepath.Dir(file))
 	require.NoError(t, err)

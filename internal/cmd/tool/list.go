@@ -41,8 +41,9 @@ func listCmd(a *app.App) *cobra.Command {
 }
 
 type listResult struct {
-	Manifest *manifestInfo `json:"manifest"`
-	Tools    []toolState   `json:"tools"`
+	Manifest  *manifestInfo `json:"manifest"`
+	BaseSuite string        `json:"base_suite"`
+	Tools     []toolState   `json:"tools"`
 }
 
 func (i *inspector) list(ctx context.Context, outdated bool) (*listResult, error) {
@@ -57,7 +58,7 @@ func (i *inspector) list(ctx context.Context, outdated bool) (*listResult, error
 	if err != nil {
 		return nil, err
 	}
-	res := &listResult{Manifest: newManifestInfo(m), Tools: []toolState{}}
+	res := &listResult{Manifest: newManifestInfo(m), BaseSuite: baseSuite(tools), Tools: []toolState{}}
 	for _, t := range tools {
 		if !outdated || t.Outdated {
 			res.Tools = append(res.Tools, t)
@@ -83,7 +84,7 @@ func (r *listResult) RenderTable() string {
 			}
 		}
 	}
-	footer := manifestFooter(r.Manifest)
+	footer := "Base suite " + baseSuiteLabel(r.BaseSuite) + ". " + manifestFooter(r.Manifest)
 	if len(others) > 0 {
 		footer = "Other copies: " + strings.Join(others, ", ") + ".\n" + footer
 	}
@@ -98,6 +99,7 @@ func (r *listResult) RenderTable() string {
 
 func (r *listResult) RenderPlain() string {
 	var b strings.Builder
+	b.WriteString(clitui.PlainRow("base_suite", r.BaseSuite) + "\n")
 	b.WriteString("tool\tversion\towner\tintegrity\tlatest\tmanifest\toutdated\tpath")
 	for _, t := range r.Tools {
 		b.WriteString("\n" + clitui.PlainRow(t.Name, t.Version, t.Owner, t.Integrity, t.latest(), t.state(), fmt.Sprint(t.Outdated), t.Path))

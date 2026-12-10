@@ -50,7 +50,11 @@ func (c *Client) Download(ctx context.Context, m schema.Manifest, tool, version,
 	if err != nil {
 		return toolcache.Release{}, fmt.Errorf("%s %s: %w", tool, version, err)
 	}
-	return toolcache.Release{Tool: tool, Version: version, Files: files}, nil
+	rel := toolcache.Release{Tool: tool, Version: version, Files: files}
+	if m.Tools[tool].Version == version {
+		rel.Suite = m.Suite
+	}
+	return rel, nil
 }
 
 func firstForPlatform(ctx context.Context, m schema.Manifest, tool string, versions []string, platform string, f verifier.Fetcher) (string, schema.ManifestArtifact, error) {

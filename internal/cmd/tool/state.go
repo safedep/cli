@@ -92,6 +92,7 @@ type toolState struct {
 	Name      string        `json:"name"`
 	Owner     string        `json:"owner"`
 	Version   string        `json:"version"`
+	Suite     string        `json:"suite"`
 	Path      string        `json:"path"`
 	Integrity string        `json:"integrity"`
 	Manifest  *toolManifest `json:"manifest"`
@@ -134,16 +135,13 @@ func (i *inspector) tool(m *schema.Manifest, name string) (toolState, error) {
 	switch {
 	case err == nil:
 		s.receipt = &r
-		s.Owner, s.Version = string(toolowner.OwnerSafedep), r.Version
+		s.Owner, s.Version, s.Suite = string(toolowner.OwnerSafedep), r.Version, r.Suite
 		s.Path = linkPath(r)
 	case !errors.Is(err, toolcache.ErrNoReceipt):
 		return toolState{}, err
 	}
 
-	// The link folder of the CLI counts also when PATH does not name it.
-	finder := toolowner.Finder{Env: i.env, Receipts: i.store}
-	finder.Env.PATH = strings.Join([]string{i.env.PATH, i.layout.Links}, pathListSeparator(i.env.GOOS))
-	copies, err := finder.Find(name)
+	copies, err := linkFolderFinder(i.env, i.layout, i.store).Find(name)
 	if err != nil {
 		return toolState{}, err
 	}
@@ -185,6 +183,25 @@ func (i *inspector) tool(m *schema.Manifest, name string) (toolState, error) {
 		s.Outdated = toolrelease.Older(s.Version, latest)
 	}
 	return s, nil
+}
+
+// baseSuite is the newest suite that a receipt names. A receipt names the
+// suite that installed its version, so the receipts can name older suites.
+func baseSuite(tools []toolState) string {
+	base := ""
+	for _, t := range tools {
+		if t.Suite != "" && (base == "" || toolrelease.Older(base, t.Suite)) {
+			base = t.Suite
+		}
+	}
+	return base
+}
+
+func baseSuiteLabel(suite string) string {
+	if suite == "" {
+		return "none"
+	}
+	return suite
 }
 
 // During an update the receipt names the new link first.

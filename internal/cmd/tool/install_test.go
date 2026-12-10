@@ -43,6 +43,7 @@ func testInstaller(t *testing.T, h *pkghost.Host, shell string) *installer {
 		store:     toolcache.New(layout),
 		layout:    layout,
 		env:       toolowner.Env{GOOS: "linux", Home: home},
+		undoSetup: noSetupUndo,
 		platform:  "linux/amd64",
 		tempDir:   t.TempDir(),
 	}
@@ -87,6 +88,7 @@ func TestInstallPutsTheVerifiedReleaseOnPath(t *testing.T) {
 	receipt, err := inst.store.Receipt("pmg")
 	require.NoError(t, err)
 	assert.Equal(t, "0.38.0", receipt.Version)
+	assert.Equal(t, "26.12.1", receipt.Suite, "the receipt records the suite that names the version")
 	assertEmptyDir(t, inst.tempDir)
 
 	res, err = inst.install(context.Background(), installInput{Tool: "pmg", Version: "0.38.0"})

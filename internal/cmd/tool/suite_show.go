@@ -14,7 +14,6 @@ import (
 
 	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/cli/internal/cloudpolicy"
-	"github.com/safedep/cli/internal/toolowner"
 	"github.com/safedep/cli/internal/toolrelease"
 	clitui "github.com/safedep/cli/internal/tui"
 )
@@ -53,6 +52,7 @@ func suiteShowCmd(a *app.App) *cobra.Command {
 
 type suiteResult struct {
 	manifestInfo
+	BaseSuite     string      `json:"base_suite"`
 	ReleaseReport string      `json:"release_report"`
 	Tools         []suiteTool `json:"tools"`
 }
@@ -80,6 +80,7 @@ func (i *inspector) suite(ctx context.Context) (*suiteResult, error) {
 	}
 	res := &suiteResult{
 		manifestInfo:  *newManifestInfo(m),
+		BaseSuite:     baseSuite(states),
 		ReleaseReport: fmt.Sprintf(releaseReportURL, m.Suite),
 		Tools:         make([]suiteTool, 0, len(states)),
 	}
@@ -96,19 +97,7 @@ func (i *inspector) suite(ctx context.Context) (*suiteResult, error) {
 }
 
 func suiteChange(t suiteTool) string {
-	switch {
-	case t.Version == "":
-		return changeNotInSuite
-	case t.Owner == "":
-		return changeInstall
-	case t.Owner != string(toolowner.OwnerSafedep):
-		return changeOtherOwner
-	case toolrelease.Older(t.Installed, t.Version):
-		return changeUpdate
-	case toolrelease.Older(t.Version, t.Installed):
-		return changeDowngrade
-	}
-	return changeNone
+	return planChange(t.Owner, t.Installed, t.Version)
 }
 
 func (r *suiteResult) RenderJSON() ([]byte, error) {
@@ -129,8 +118,8 @@ func (r *suiteResult) RenderTable() string {
 		Title(fmt.Sprintf("Suite %s, channel %s", r.Suite, r.Channel)).
 		Headers("TOOL", "SUITE VERSION", "INSTALLED", "OWNER", "CHANGE").
 		Rows(clitui.EscapeCells(rows)...).
-		Footer(clitui.EscapeText(fmt.Sprintf("Tool manifest serial %d. Issued %s. Expires %s.\nRelease report: %s",
-			r.Serial, humanize.Time(r.IssuedAt, now), humanize.Time(r.ExpiresAt, now), r.ReleaseReport))).
+		Footer(clitui.EscapeText(fmt.Sprintf("Tool manifest serial %d. Issued %s. Expires %s. Base suite %s.\nRelease report: %s",
+			r.Serial, humanize.Time(r.IssuedAt, now), humanize.Time(r.ExpiresAt, now), baseSuiteLabel(r.BaseSuite), r.ReleaseReport))).
 		Render()
 }
 
@@ -139,6 +128,7 @@ func (r *suiteResult) RenderPlain() string {
 	b.WriteString(clitui.PlainRow("channel", r.Channel) + "\n")
 	b.WriteString(clitui.PlainRow("serial", fmt.Sprint(r.Serial)) + "\n")
 	b.WriteString(clitui.PlainRow("suite", r.Suite) + "\n")
+	b.WriteString(clitui.PlainRow("base_suite", r.BaseSuite) + "\n")
 	b.WriteString(clitui.PlainRow("issued_at", r.IssuedAt.Format(time.RFC3339)) + "\n")
 	b.WriteString(clitui.PlainRow("expires_at", r.ExpiresAt.Format(time.RFC3339)) + "\n")
 	b.WriteString(clitui.PlainRow("release_report", r.ReleaseReport) + "\n")

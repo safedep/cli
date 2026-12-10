@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -166,7 +167,7 @@ func TestInstallWritesTheReceiptAndTheLink(t *testing.T) {
 			var r Receipt
 			require.NoError(t, json.Unmarshal(data, &r))
 			assert.Equal(t, Receipt{
-				Format: 1, Tool: "pmg", Version: "1.2.0", Owner: "safedep",
+				Format: ReceiptFormat, Tool: "pmg", Version: "1.2.0", Owner: "safedep",
 				Actions: []Action{
 					{Kind: ActionDir, Path: verDir},
 					{Kind: ActionFile, Path: binary, SHA256: digest},
@@ -483,10 +484,62 @@ func TestReceiptOfANewerCLIIsRefused(t *testing.T) {
 	s, _ := testStore(t, "linux")
 	require.NoError(t, os.MkdirAll(filepath.Join(s.layout.Tools, "pmg"), 0o700))
 	require.NoError(t, os.WriteFile(s.layout.receiptPath("pmg"),
-		[]byte(`{"format":2,"tool":"pmg","version":"1.0.0","owner":"safedep","actions":[]}`), 0o600))
+		fmt.Appendf(nil, `{"format":%d,"tool":"pmg","version":"1.0.0","owner":"safedep","actions":[]}`, ReceiptFormat+1), 0o600))
 
 	_, err := s.Uninstall("pmg", nil)
 	assert.ErrorIs(t, err, ErrReceiptTooNew)
+}
+
+// A receipt of an earlier CLI has no suite. The tool must still uninstall.
+func TestReceiptOfAnEarlierFormatUninstalls(t *testing.T) {
+	s, _ := testStore(t, "linux")
+	_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+	require.NoError(t, err)
+	r, err := s.Receipt("pmg")
+	require.NoError(t, err)
+	r.Format = 1
+	_, err = writeReceipt(s.layout.receiptPath("pmg"), r)
+	require.NoError(t, err)
+
+	res, err := s.Uninstall("pmg", nil)
+
+	require.NoError(t, err)
+	assert.Contains(t, res.Removed, filepath.Join(s.layout.Links, "pmg"))
+	assert.NoFileExists(t, s.layout.receiptPath("pmg"))
+}
+
+// The commands print the suite of a receipt, which anything that runs as
+// the user can edit.
+func TestReceiptWithASuiteThatIsNotAVersionIsInvalid(t *testing.T) {
+	s, _ := testStore(t, "linux")
+	_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+	require.NoError(t, err)
+	r, err := s.Receipt("pmg")
+	require.NoError(t, err)
+	r.Suite = "26.12.1\x1b[2J"
+	_, err = writeReceipt(s.layout.receiptPath("pmg"), r)
+	require.NoError(t, err)
+
+	_, err = s.Receipt("pmg")
+
+	assert.ErrorIs(t, err, ErrInvalidReceipt)
+}
+
+// tool update moves a tool whose version stays to the new suite.
+func TestRecordSuiteSetsTheSuiteOfTheReceipt(t *testing.T) {
+	s, _ := testStore(t, "linux")
+	rel := pmgRelease(t, "1.2.0", "pmg-1.2.0")
+	rel.Suite = "26.12.1"
+	_, err := s.Install(rel)
+	require.NoError(t, err)
+
+	require.NoError(t, s.RecordSuite("pmg", "26.12.2"))
+
+	r, err := s.Receipt("pmg")
+	require.NoError(t, err)
+	assert.Equal(t, "26.12.2", r.Suite)
+	assert.Equal(t, "1.2.0", r.Version)
+	assert.Len(t, r.Actions, 4)
 }
 
 func FuzzParseReceipt(f *testing.F) {

@@ -128,6 +128,7 @@ func toolByName(t *testing.T, tools []toolState, name string) toolState {
 func TestListReportsTheOwnerVersionAndManifestStateOfEachTool(t *testing.T) {
 	layout, bin := userHome(t)
 	installLocal(t, layout, "pmg", "0.37.0")
+	require.NoError(t, toolcache.New(layout).RecordSuite("pmg", "26.11.2"))
 	shadow := placeForeign(t, bin, "pmg")
 	foreignVet := placeForeign(t, bin, "vet")
 	m := cacheManifest(t, layout)
@@ -135,6 +136,7 @@ func TestListReportsTheOwnerVersionAndManifestStateOfEachTool(t *testing.T) {
 	var res listResult
 	require.NoError(t, runJSON(t, listCmd, &res))
 
+	assert.Equal(t, "26.11.2", res.BaseSuite, "the base suite comes from the receipts, not from the manifest")
 	require.NotNil(t, res.Manifest)
 	assert.Equal(t, manifestInfo{Channel: "stable", Serial: 9, Suite: m.Suite, IssuedAt: m.IssuedAt, ExpiresAt: m.ExpiresAt}, *res.Manifest)
 	require.Len(t, res.Tools, 3)
@@ -143,6 +145,7 @@ func TestListReportsTheOwnerVersionAndManifestStateOfEachTool(t *testing.T) {
 	pmg := toolByName(t, res.Tools, "pmg")
 	assert.Equal(t, "safedep", pmg.Owner)
 	assert.Equal(t, "0.37.0", pmg.Version)
+	assert.Equal(t, "26.11.2", pmg.Suite)
 	assert.Equal(t, link, pmg.Path)
 	assert.Equal(t, "verified", pmg.Integrity)
 	assert.Equal(t, &toolManifest{Latest: "0.38.0", State: "allowed"}, pmg.Manifest)

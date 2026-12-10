@@ -105,11 +105,20 @@ func StateOf(m schema.Manifest, tool, version string) (VersionState, bool) {
 // Latest returns the version of tool that an install without a version
 // takes from m. It returns false when m gives no such version.
 func Latest(m schema.Manifest, tool string) (string, bool) {
-	versions, err := resolveVersions(m, tool, "")
+	v, err := Resolve(m, tool, "")
+	return v, err == nil
+}
+
+// Resolve returns the version of tool that an install of requested takes
+// from m, before the check of the archives for the platform. An empty
+// requested takes the latest version. A version that m refuses gives the
+// refusal of an install.
+func Resolve(m schema.Manifest, tool, requested string) (string, error) {
+	versions, err := resolveVersions(m, tool, requested)
 	if err != nil {
-		return "", false
+		return "", err
 	}
-	return versions[0], true
+	return versions[0], nil
 }
 
 // Older reports whether version a is below version b. A version that is not

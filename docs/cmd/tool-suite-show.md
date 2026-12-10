@@ -14,6 +14,9 @@ Inherits the root flag `--output` (`table`, `plain`, `json`).
 ## What it shows
 
 - The channel, the serial, the suite version, the issue time and the expiry of the manifest.
+- The base suite: the newest suite that a receipt in the user tool cache names. `safedep tool install`
+  and `safedep tool update` record the suite in the receipt. JSON field `base_suite`, empty when no
+  receipt names a suite.
 - The link to the release report of the suite in `safedep/packages`. The command prints the link and
   not the report.
 - For each tool of the CLI catalog: the version in the suite, whether the manifest revokes that

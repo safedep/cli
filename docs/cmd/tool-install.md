@@ -6,8 +6,14 @@ administrator rights.
 ## Synopsis
 
 ```
-safedep tool install <tool> [version] [flags]
+safedep tool install <tool> [version] [--check] [flags]
 ```
+
+| Flag | Meaning |
+|------|---------|
+| `--check` | Run the checks of steps 1 to 4 and print the plan: the installed version, the version to install and the action. Change no tool file, link, receipt or PATH. |
+
+With `--check`, the output has the form of the plan of [`safedep tool update`](./tool-update.md).
 
 With no version, the command installs the current version of the tool manifest. When the manifest
 revokes the current version, the command installs the newest allowed version that passes each check.
@@ -41,6 +47,7 @@ exit code 3 and the code `MANAGED_ENDPOINT` or `UNTRUSTED_MANAGED_SOURCE`, with 
    letter or a digit.
 7. It puts the files in the user tool cache, writes a receipt, and links the binary in the user link
    folder: `~/.local/bin` on macOS and Linux, a copy in `%LOCALAPPDATA%\safedep\bin` on Windows.
+   When the version is the version of the suite of the manifest, the receipt records that suite.
 8. It puts the link folder on PATH: a marked block in the startup files of zsh, bash and fish, or the
    user PATH on Windows. Open a new terminal to use the tool. When no startup file fits, the command
    prints the line to add by hand: a `setenv` line for csh and tcsh, an `export` line for any other

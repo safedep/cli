@@ -153,7 +153,11 @@ func (u *unpacker) entry(name string) (string, error) {
 		return "", fmt.Errorf("%w: %s appears twice", ErrUnsafeArchive, printable(name))
 	}
 	u.seen[key] = true
-	return filepath.Join(append([]string{u.dest}, parts...)...), nil
+	rel := filepath.Join(parts...)
+	if !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("%w: entry name %s", ErrUnsafeArchive, printable(name))
+	}
+	return filepath.Join(u.dest, rel), nil
 }
 
 func (u *unpacker) dir(name string) error {

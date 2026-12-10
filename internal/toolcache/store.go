@@ -95,7 +95,9 @@ func (s *Store) Receipt(tool string) (Receipt, error) {
 // The receipt is written before the links, so a crash leaves a receipt that
 // names every path that exists. Files of an earlier version go after the
 // links switch. A link path that holds a file of another owner stops the
-// install before it writes anything, with ErrNotOwned.
+// install with ErrNotOwned before it writes a tool file, a receipt or a
+// link. The tool cache folder and its lock file tools.lock stay, because
+// the lock comes before the check.
 func (s *Store) Install(rel Release) (bool, error) {
 	if err := rel.check(); err != nil {
 		return false, err
@@ -260,6 +262,11 @@ type UninstallResult struct {
 // action to undoSetup first, while the tool binary is still there. When an
 // action fails, the receipt keeps the actions not yet undone, so a second
 // run continues. It returns ErrNoReceipt when tool has no receipt.
+//
+// undoSetup runs while Uninstall holds the lock of the tool cache. When
+// undoSetup calls a Store method that takes the lock, on a Store that does
+// not hold it, or runs a safedep tool command, that call waits for the lock
+// and never returns.
 func (s *Store) Uninstall(tool string, undoSetup func(Action) error) (UninstallResult, error) {
 	unlock, err := s.lock()
 	if err != nil {

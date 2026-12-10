@@ -188,7 +188,7 @@ func (c *Client) lockFloor(ctx context.Context) (func(), error) {
 	if _, err := safefile.MkdirPrivate(dir); err != nil {
 		return nil, fmt.Errorf("toolrelease: floor lock: %w", err)
 	}
-	unlock, err := toolcache.LockFile(ctx, filepath.Join(dir, channel+".lock"))
+	unlock, err := toolcache.LockFile(ctx, filepath.Join(dir, channel+".lock"), nil)
 	if err != nil {
 		return nil, fmt.Errorf("toolrelease: floor lock: %w", err)
 	}

@@ -153,8 +153,11 @@ func (i *installer) install(ctx context.Context, in installInput) (*installResul
 		return nil, err
 	}
 	// One lock spans the install and the PATH edit, because another run can
-	// change the same receipts, links and startup files.
-	store, unlock, err := i.store.Lock(ctx)
+	// change the same receipts, links and startup files. The wait has no
+	// bound, so the line tells the person why the command does not finish.
+	store, unlock, err := i.store.Lock(ctx, func() {
+		tui.Info("safedep waits for another safedep run to finish")
+	})
 	if err != nil {
 		return nil, err
 	}

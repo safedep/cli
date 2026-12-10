@@ -937,39 +937,84 @@ func TestConcurrentInstallsLeaveAReceiptThatNamesTheLinkedVersion(t *testing.T) 
 }
 
 func TestLockKeepsOtherRunsOutUntilItsHolderIsDone(t *testing.T) {
-	// The install command holds the lock across Install and EnsurePath.
-	// Another run that edits the PATH receipt in between can lose the
-	// startup file block of one of them, which then stays after uninstall.
+	// Two runs that change one receipt, link or startup file at once can
+	// leave a receipt that misses a change. Uninstall then leaves that change
+	// behind, or a later install refuses a link as another owner's. Each
+	// call that changes the tool cache waits while another Store holds the
+	// lock, and the holder's own calls do not wait for its lock.
 	s, _ := testStore(t, "linux")
 	other := &Store{layout: s.layout, env: s.env}
-	held, unlock, err := s.Lock(t.Context())
+	busy := 0
+	_, unlock, err := s.Lock(t.Context(), func() { busy++ })
 	require.NoError(t, err)
-
+	assert.Zero(t, busy, "a free lock is taken with no wait")
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
-	_, _, err = other.Lock(ctx)
+	_, _, err = other.Lock(ctx, func() { busy++ })
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-
-	done := make(chan error, 1)
-	go func() {
-		_, err := other.EnsurePath()
-		done <- err
-	}()
-	_, err = held.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
-	require.NoError(t, err)
-	_, err = held.EnsurePath()
-	require.NoError(t, err)
-	select {
-	case err := <-done:
-		require.Failf(t, "EnsurePath ran while another Store held the lock", "error: %v", err)
-	case <-time.After(100 * time.Millisecond):
-	}
-
+	assert.Equal(t, 1, busy, "a held lock calls busy once before the wait")
 	unlock()
-	select {
-	case err := <-done:
-		require.NoError(t, err)
-	case <-time.After(5 * time.Second):
-		require.Fail(t, "EnsurePath did not run after the lock was released")
+
+	// The change runs in another goroutine, which must not stop the test,
+	// so the release files are written here.
+	next := pmgRelease(t, "1.3.0", "pmg-1.3.0")
+	tests := []struct {
+		name string
+		// pathFirst puts the PATH block in place before the lock is taken.
+		pathFirst bool
+		change    func(s *Store) error
+	}{
+		{name: "Install", change: func(s *Store) error {
+			_, err := s.Install(next)
+			return err
+		}},
+		{name: "RecordSetup", change: func(s *Store) error {
+			return s.RecordSetup("pmg", []string{"setup", "install"})
+		}},
+		{name: "Uninstall", change: func(s *Store) error {
+			_, err := s.Uninstall("pmg", nil)
+			return err
+		}},
+		{name: "EnsurePath", change: func(s *Store) error {
+			_, err := s.EnsurePath()
+			return err
+		}},
+		{name: "RemovePath", pathFirst: true, change: func(s *Store) error {
+			_, err := s.RemovePath()
+			return err
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := testStore(t, "linux")
+			if tc.pathFirst {
+				_, err := s.EnsurePath()
+				require.NoError(t, err)
+			}
+			held, unlock, err := s.Lock(t.Context(), nil)
+			require.NoError(t, err)
+			_, err = held.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+			require.NoError(t, err)
+			before := snapshot(t, s.layout.Home)
+
+			done := make(chan error, 1)
+			go func() { done <- tc.change(&Store{layout: s.layout, env: s.env}) }()
+			select {
+			case err := <-done:
+				unlock()
+				require.Failf(t, tc.name+" ran while another Store held the lock", "error: %v", err)
+			case <-time.After(100 * time.Millisecond):
+			}
+			assert.Equal(t, before, snapshot(t, s.layout.Home), "nothing changes while the lock is held")
+
+			unlock()
+			select {
+			case err := <-done:
+				require.NoError(t, err)
+			case <-time.After(5 * time.Second):
+				require.Fail(t, tc.name+" did not run after the lock was released")
+			}
+			assert.NotEqual(t, before, snapshot(t, s.layout.Home), "the change lands after the release")
+		})
 	}
 }

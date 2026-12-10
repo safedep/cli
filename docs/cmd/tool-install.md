@@ -48,7 +48,9 @@ Steps 1 and 2 need no network and write nothing. A refusal there leaves the mach
 A second install of the same version changes nothing.
 
 Steps 7 and 8 hold the lock file `tools.lock` in the user tool cache. Two installs that run at the
-same time take turns there, so the receipt always names the version that the link runs.
+same time take turns there, so the receipt always names the version that the link runs. When
+another safedep run holds the lock, the command writes `safedep waits for another safedep run to
+finish` to stderr and waits with no time limit.
 
 ## Examples
 

@@ -1,12 +1,15 @@
 package tool
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/safedep/dry/release/schema"
 	"github.com/safedep/dry/tui/output"
@@ -157,6 +160,82 @@ func TestInstallWritesNothingWhenTheReleaseFailsVerification(t *testing.T) {
 	assert.NoDirExists(t, inst.layout.Links)
 	assert.NoFileExists(t, filepath.Join(inst.layout.Home, ".zshrc"))
 	assertEmptyDir(t, inst.tempDir)
+}
+
+// stderrRecorder records the messages of the command and signals the first
+// one. The test reads it while the install runs in another goroutine.
+type stderrRecorder struct {
+	mu    sync.Mutex
+	buf   bytes.Buffer
+	wrote chan struct{}
+}
+
+func (r *stderrRecorder) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	select {
+	case r.wrote <- struct{}{}:
+	default:
+	}
+	return r.buf.Write(p)
+}
+
+func (r *stderrRecorder) String() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.buf.String()
+}
+
+// A second install waits while another run changes the tool cache. The wait
+// has no bound, so without a line on stderr the person sees a command that
+// hangs. The install takes the lock before it places a file, so the other
+// run cannot change the receipt, the links or PATH between the install and
+// the PATH edit.
+func TestInstallWaitsForAnotherRunAndSaysSo(t *testing.T) {
+	h := pkghost.New(t)
+	publishPMG(h)
+	inst := testInstaller(t, h, "zsh")
+	stderr := &stderrRecorder{wrote: make(chan struct{}, 1)}
+	output.SetWriters(io.Discard, stderr)
+	t.Cleanup(func() { output.SetWriters(os.Stdout, os.Stderr) })
+	_, unlock, err := toolcache.New(inst.layout).Lock(t.Context(), nil)
+	require.NoError(t, err)
+
+	type result struct {
+		res *installResult
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		res, err := inst.install(context.Background(), installInput{Tool: "pmg"})
+		done <- result{res, err}
+	}()
+	select {
+	case <-stderr.wrote:
+	case r := <-done:
+		unlock()
+		require.Failf(t, "the install did not wait for the lock", "error: %v", r.err)
+	case <-time.After(5 * time.Second):
+		unlock()
+		require.Fail(t, "the install did not say that it waits")
+	}
+
+	assert.Contains(t, stderr.String(), "safedep waits for another safedep run to finish")
+	_, err = inst.store.Receipt("pmg")
+	require.ErrorIs(t, err, toolcache.ErrNoReceipt, "the install writes no receipt while it waits")
+	assert.NoDirExists(t, inst.layout.Links)
+	zshrc := filepath.Join(inst.layout.Home, ".zshrc")
+	assert.NoFileExists(t, zshrc)
+
+	unlock()
+	select {
+	case r := <-done:
+		require.NoError(t, r.err)
+		link := filepath.Join(inst.layout.Links, "pmg")
+		assert.Equal(t, &installResult{Tool: "pmg", Version: "0.38.0", Link: link, Changed: true, PathChanged: []string{zshrc}}, r.res)
+	case <-time.After(5 * time.Second):
+		require.Fail(t, "the install did not finish after the lock was released")
+	}
 }
 
 // With a login shell that has no startup file the CLI edits, the tool is

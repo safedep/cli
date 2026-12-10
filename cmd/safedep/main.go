@@ -22,16 +22,13 @@ func main() {
 	}
 }
 
-// refusal is a refusal of the CLI that changed nothing. Only the refusal
-// types of the CLI have the Refusal method: an *exec.ExitError of an editor
-// also has an ExitCode method, and its code must not leak out.
+// An *exec.ExitError of an editor also has ExitCode, so only the refusal
+// types of the CLI carry the Refusal marker.
 type refusal interface {
 	ExitCode() int
 	Refusal()
 }
 
-// exitCode returns 3 for a refusal of the CLI and 1 for any other error. An
-// agent reads the code to tell a refusal from a failure.
 func exitCode(err error) int {
 	var r refusal
 	if errors.As(err, &r) {

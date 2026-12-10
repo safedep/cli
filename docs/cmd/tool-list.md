@@ -32,6 +32,8 @@ For each tool of the CLI catalog:
 - **Latest and manifest state.** From the cached tool manifest: the version that `safedep tool
   install` takes, and the state of the installed version: `current`, `allowed`, `revoked`,
   `below_min_version` or `not_allowed`.
+- **Updates.** In JSON only: `cli_update` for the running CLI and `update` for each tool, when the
+  cached tool manifest names a newer version. See [Updates](#updates).
 - **Copies.** Each copy on PATH and in the user link folder, with its owner. A copy of another owner
   that comes before the copy of `safedep` on PATH is a shadow copy: it runs instead of the copy of
   `safedep`.
@@ -53,9 +55,11 @@ Run `safedep tool manifest sync` first.
   "manifest": { "channel": "stable", "serial": 9, "suite": "26.12.1",
                 "issued_at": "2026-12-10T02:48:29Z", "expires_at": "2026-12-24T02:48:29Z" },
   "base_suite": "26.11.2",
+  "cli_update": { "current": "1.0.0", "latest": "1.1.0", "command": "brew upgrade --cask safedep/tap/cli" },
   "tools": [
     { "name": "pmg", "owner": "safedep", "version": "0.37.0", "suite": "26.11.2", "path": "/home/me/.local/bin/pmg",
       "integrity": "verified", "manifest": { "latest": "0.38.0", "state": "allowed" }, "outdated": true,
+      "update": { "current": "0.37.0", "latest": "0.38.0", "command": "safedep tool update" },
       "copies": [
         { "path": "/usr/local/bin/pmg", "owner": "external", "channel": "github-release", "shadow": true,
           "steps": ["'/usr/local/bin/pmg' setup remove", "rm '/usr/local/bin/pmg'"] },
@@ -67,6 +71,22 @@ Run `safedep tool manifest sync` first.
 
 `base_suite` and `suite` are empty when no receipt records a suite. `manifest` is `null` without a cached manifest. A tool's `manifest` is `null` when the cached manifest
 does not name the tool. `steps` are the commands that remove a copy of another owner, in order.
+
+## Updates
+
+`cli_update` and `tools[].update` hold the installed version, the latest version of the cached tool
+manifest, and the update command of the owner of the copy. A field is there only when the latest
+version is newer. Without a cached manifest, neither field is there.
+
+- `cli_update` is the running CLI. Its `command` is `safedep tool update` for a copy in the user tool
+  cache, and the command of Homebrew or of a global npm install for a copy from there. `command` is
+  not there when the owner of the copy is not certain. A build without a release version has no
+  `cli_update`.
+- `tools[].update` is a tool that `safedep` owns, with the command `safedep tool update`. The command
+  does not run a copy of another owner, so it knows no version of that copy and gives no update.
+
+The fields carry no release notes. Release notes are text from outside that an agent could read as
+instructions.
 
 ## Examples
 

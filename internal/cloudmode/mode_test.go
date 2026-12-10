@@ -149,3 +149,27 @@ func TestCheckUserScope(t *testing.T) {
 		})
 	}
 }
+
+// The update notice of the CLI stays quiet on a managed endpoint, where IT
+// owns the version of each tool. A broken user cloud file does not make a
+// machine managed.
+func TestManaged(t *testing.T) {
+	tests := []struct {
+		name string
+		st   managed.Status
+		err  error
+		want bool
+	}{
+		{name: "a managed endpoint", st: managed.Status{Mode: managed.ModeManaged, Source: "/etc/safedep/cloud.yml"}, want: true},
+		{name: "a managed source that a user can change", err: fmt.Errorf("%w: /etc/safedep/cloud.yml", managed.ErrUntrustedSource), want: true},
+		{name: "user mode", st: managed.Status{Mode: managed.ModeUser, Tenant: "acme.safedep.io"}},
+		{name: "an unconfigured machine", st: managed.Status{Mode: managed.ModeUnconfigured}},
+		{name: "an invalid user cloud file", err: fmt.Errorf("%w: not valid YAML", cloud.ErrInvalidUserCloudFile)},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			useMode(t, tc.st, tc.err)
+			assert.Equal(t, tc.want, Managed())
+		})
+	}
+}

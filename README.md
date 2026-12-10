@@ -53,6 +53,11 @@ Download prebuilt binaries for Linux, macOS, and Windows from the
 
 </details>
 
+At a terminal, the CLI shows at most one notice a day when the cached tool manifest names a newer CLI.
+The notice names the update command of the tool that installed your copy. Agent mode, `-o json`, a
+stderr that is not a terminal, and a managed endpoint show no notice. An agent reads the same facts
+from [`safedep tool list -o json`](./docs/cmd/tool-list.md).
+
 ## Get started
 
 ```bash

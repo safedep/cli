@@ -36,7 +36,7 @@ func Register(root *cobra.Command, a *app.App) {
 }
 
 func newClient(ctx context.Context, layout toolcache.Layout) (*toolrelease.Client, error) {
-	dirs, err := manifestDirs(layout)
+	dirs, err := toolrelease.UserDirs(layout)
 	if err != nil {
 		return nil, err
 	}

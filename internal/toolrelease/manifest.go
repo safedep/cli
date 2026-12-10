@@ -17,6 +17,7 @@ import (
 	"github.com/safedep/dry/release/verifier"
 	"github.com/safedep/dry/safefile"
 
+	"github.com/safedep/cli/internal/config"
 	"github.com/safedep/cli/internal/toolcache"
 )
 
@@ -34,6 +35,16 @@ type Dirs struct {
 	Cache string
 	// State keeps the floor record, so a purge of the cache keeps the floor.
 	State string
+}
+
+// UserDirs returns the folders of the user of layout: the cache folder of the
+// CLI, and the folder that holds the user tool cache.
+func UserDirs(layout toolcache.Layout) (Dirs, error) {
+	cacheDir, err := config.CacheDir()
+	if err != nil {
+		return Dirs{}, err
+	}
+	return Dirs{Cache: cacheDir, State: filepath.Dir(layout.Tools)}, nil
 }
 
 // Client reads the tool manifest and the tool releases of one host.

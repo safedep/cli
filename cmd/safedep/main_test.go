@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"testing"
 
 	errorv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/error/v1"
@@ -14,6 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/safedep/cli/internal/toolowner"
+	"github.com/safedep/cli/internal/toolrelease"
 )
 
 func TestNormalizeRunError(t *testing.T) {
@@ -102,19 +105,41 @@ func TestNormalizeRunError(t *testing.T) {
 
 // The install script of the CLI passes the exit code of `safedep tool
 // install` on. Code 3 tells it that an install refused and changed nothing,
-// so it must survive the wrapping of the error.
+// so it must survive the wrapping of the error. The exit code of an editor
+// that `policy edit` runs must not become the code of the CLI.
 func TestExitCodeKeepsTheCodeOfARefusal(t *testing.T) {
 	refusal := &toolowner.ExistingInstallError{Copies: []toolowner.Copy{{Tool: "pmg", Path: "/usr/local/bin/pmg"}}}
+	_, platformErr := toolrelease.Platform("plan9", "amd64")
+	require.Error(t, platformErr)
+	unknownTool := toolrelease.CheckTool("gryph")
+	editor := exec.Command(os.Args[0], "-test.run=^TestHelperEditorExits3$") //nolint:gosec // the test binary runs itself as an editor that exits 3
+	editor.Env = append(os.Environ(), "SAFEDEP_TEST_EDITOR_EXIT=1")
+	editorErr := editor.Run()
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, editorErr, &exitErr)
+	require.Equal(t, 3, exitErr.ExitCode())
+
 	tests := []struct {
 		name string
 		err  error
 		want int
 	}{
-		{"refusal", refusal, toolowner.ExitCodeRefused},
-		{"wrapped refusal", fmt.Errorf("tool install: %w", refusal), toolowner.ExitCodeRefused},
+		{"owner refusal", refusal, toolowner.ExitCodeRefused},
+		{"wrapped owner refusal", fmt.Errorf("tool install: %w", refusal), toolowner.ExitCodeRefused},
+		{"release refusal", unknownTool, toolowner.ExitCodeRefused},
+		{"editor that exits 3", fmt.Errorf("policy edit: %w", editorErr), 1},
+		{"platform failure", platformErr, 1},
 		{"other error", errors.New("boom"), 1},
 	}
 	for _, tc := range tests {
 		assert.Equal(t, tc.want, exitCode(tc.err), tc.name)
 	}
+}
+
+// TestHelperEditorExits3 is the editor process of the test above.
+func TestHelperEditorExits3(t *testing.T) {
+	if os.Getenv("SAFEDEP_TEST_EDITOR_EXIT") != "1" {
+		t.Skip("runs only as the editor process of TestExitCodeKeepsTheCodeOfARefusal")
+	}
+	os.Exit(3)
 }

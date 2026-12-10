@@ -32,6 +32,25 @@ var ErrUnsafeArchive = errors.New("toolrelease: unsafe archive")
 // on every OS.
 var segmentPattern = regexp.MustCompile(`^[A-Za-z0-9._+-]+$`)
 
+// windowsDevice matches the base of a name that Windows opens as a device,
+// such as CON or nul.txt, in any case.
+var windowsDevice = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])$`)
+
+// validSegment reports whether name is one part of a path that means the
+// same file on every OS. Windows removes a trailing dot or space, so
+// "pmg." and "pmg" are one file there. It opens a device name, with any
+// extension, as the device.
+func validSegment(name string) bool {
+	if name == "." || name == ".." || !segmentPattern.MatchString(name) {
+		return false
+	}
+	if strings.HasSuffix(name, ".") {
+		return false
+	}
+	base, _, _ := strings.Cut(name, ".")
+	return !windowsDevice.MatchString(base)
+}
+
 // unpack writes the files and folders of an archive into dest, an empty
 // folder that only the CLI writes. name is the file name of the archive and
 // selects the format. A link of any kind is refused: a release archive
@@ -125,7 +144,7 @@ func (u *unpacker) entry(name string) (string, error) {
 	}
 	parts := strings.Split(strings.TrimSuffix(name, "/"), "/")
 	for _, p := range parts {
-		if p == "." || p == ".." || !segmentPattern.MatchString(p) {
+		if !validSegment(p) {
 			return "", fmt.Errorf("%w: entry name %s", ErrUnsafeArchive, printable(name))
 		}
 	}

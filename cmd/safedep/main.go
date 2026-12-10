@@ -13,23 +13,29 @@ import (
 	cliauth "github.com/safedep/cli/internal/auth"
 	"github.com/safedep/cli/internal/cmd"
 	"github.com/safedep/cli/internal/config"
+	"github.com/safedep/cli/internal/toolowner"
+	"github.com/safedep/cli/internal/toolrelease"
 	"github.com/safedep/cli/internal/tui"
 )
 
 func main() {
 	if err := run(); err != nil {
-		err = normalizeRunError(err)
-		tuierrors.ErrorExitWithCode(err, exitCode(err))
+		tuierrors.ErrorExitWithCode(normalizeRunError(err), exitCode(err))
 	}
 }
 
-// exitCode returns the exit code that an error asks for, such as 3 for an
-// install that refused and changed nothing, or 1. A script tells a refusal
-// from a failure by the code alone.
+// exitCode returns 3 for a refusal of the CLI that changed nothing, and 1
+// for any other error. A script reads the code to tell a refusal from a
+// failure. Only the refusal types of the CLI count: an *exec.ExitError of
+// an editor also has an ExitCode method, and its code must not leak out.
 func exitCode(err error) int {
-	var coded interface{ ExitCode() int }
-	if errors.As(err, &coded) && coded.ExitCode() > 1 {
-		return coded.ExitCode()
+	var existing *toolowner.ExistingInstallError
+	if errors.As(err, &existing) {
+		return existing.ExitCode()
+	}
+	var refused *toolrelease.RefusalError
+	if errors.As(err, &refused) {
+		return refused.ExitCode()
 	}
 	return 1
 }

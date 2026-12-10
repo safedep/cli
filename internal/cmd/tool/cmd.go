@@ -2,12 +2,14 @@ package tool
 
 import (
 	"net/http"
+	"path/filepath"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/cli/internal/config"
+	"github.com/safedep/cli/internal/toolcache"
 	"github.com/safedep/cli/internal/toolrelease"
 )
 
@@ -32,8 +34,9 @@ func Register(root *cobra.Command, a *app.App) {
 }
 
 // newClient fetches the Sigstore trusted root and returns a client of
-// pkg.safedep.io that keeps its state in the CLI cache.
-func newClient() (*toolrelease.Client, error) {
+// pkg.safedep.io. The client keeps the manifest in the CLI cache and the
+// floor record in the data folder of layout, next to the tool folders.
+func newClient(layout toolcache.Layout) (*toolrelease.Client, error) {
 	cacheDir, err := config.CacheDir()
 	if err != nil {
 		return nil, err
@@ -43,5 +46,6 @@ func newClient() (*toolrelease.Client, error) {
 		return nil, err
 	}
 	fetcher := toolrelease.NewHTTPFetcher(&http.Client{Timeout: 10 * time.Minute})
-	return toolrelease.NewClient(toolrelease.DefaultBaseURL, fetcher, v, cacheDir), nil
+	return toolrelease.NewClient(toolrelease.DefaultBaseURL, fetcher, v,
+		toolrelease.Dirs{Cache: cacheDir, State: filepath.Dir(layout.Tools)}), nil
 }

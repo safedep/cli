@@ -2,6 +2,7 @@ package toolrelease
 
 import (
 	"context"
+	"crypto/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,7 +72,8 @@ func TestDownloadVerifiesAndUnpacksTheArchiveOfTheCatalogPin(t *testing.T) {
 }
 
 // min_version, allowed and revoked are how the channel withdraws a bad
-// release. A refused version must stop before its archive is fetched.
+// release. A refused version must stop before its archive is fetched, with
+// the exit code of a refusal.
 func TestDownloadResolvesOnlyAVersionThatTheManifestAllows(t *testing.T) {
 	h := pkghost.New(t)
 	release := func(v string) map[string]schema.ManifestArtifact {
@@ -92,7 +94,7 @@ func TestDownloadResolvesOnlyAVersionThatTheManifestAllows(t *testing.T) {
 		wantErr   error
 		errText   string
 	}{
-		{name: "newest allowed version that is not revoked", want: "0.38.0"},
+		{name: "the newest allowed version when the current version is revoked", want: "0.38.0"},
 		{name: "a version with a leading v", requested: "v0.38.0", want: "0.38.0"},
 		{name: "a revoked version", requested: "0.39.0", wantErr: ErrRevoked, errText: "pmg 0.39.0: the tool manifest revokes this version"},
 		{name: "a version below min_version", requested: "0.37.0", wantErr: ErrBelowMinVersion,
@@ -111,7 +113,9 @@ func TestDownloadResolvesOnlyAVersionThatTheManifestAllows(t *testing.T) {
 				assert.Equal(t, tc.want, rel.Version)
 				return
 			}
-			require.Error(t, err)
+			var refused *RefusalError
+			require.ErrorAs(t, err, &refused)
+			assert.Equal(t, 3, refused.ExitCode())
 			if tc.wantErr != nil {
 				assert.ErrorIs(t, err, tc.wantErr)
 			}
@@ -125,6 +129,28 @@ func TestDownloadResolvesOnlyAVersionThatTheManifestAllows(t *testing.T) {
 	m.Revoked["pmg"] = []string{"0.39.0", "0.38.0"}
 	_, err := newTestClient(t, h).Download(context.Background(), m, "pmg", "", "linux/amd64", t.TempDir())
 	assert.ErrorIs(t, err, ErrNoVersion)
+	var refused *RefusalError
+	assert.ErrorAs(t, err, &refused)
+}
+
+// SafeDep moves the suite back to an older release when a new one is bad,
+// and keeps the new one allowed for users who ask for it. The install with
+// no version must follow the suite, not take the highest allowed version.
+func TestDownloadTakesTheCurrentVersionOfTheManifestByDefault(t *testing.T) {
+	h := pkghost.New(t)
+	release := func(v string) map[string]schema.ManifestArtifact {
+		return map[string]schema.ManifestArtifact{
+			"linux/amd64": h.Release("pmg", v, "linux/amd64", pkghost.PMG(v), map[string]string{"pmg": "pmg " + v}),
+		}
+	}
+	m := h.Manifest(3, map[string]schema.ManifestTool{
+		"pmg": pkghost.Tool("0.38.0", "0.38.0", release("0.38.0"), h.Older("pmg", "0.39.0", release("0.39.0"))),
+	})
+
+	rel, err := newTestClient(t, h).Download(context.Background(), m, "pmg", "", "linux/amd64", t.TempDir())
+
+	require.NoError(t, err)
+	assert.Equal(t, "0.38.0", rel.Version)
 }
 
 // Each step after the manifest check binds the archive to the release
@@ -183,6 +209,13 @@ func TestDownloadRefusesAnArchiveThatFailsVerification(t *testing.T) {
 			want: "the manifest names no file pmg",
 		},
 		{
+			name: "a Windows device name in the files of the manifest",
+			change: func(_ *pkghost.Host, a *schema.ManifestArtifact) {
+				a.Files["aux.txt"] = strings.Repeat("a", 64)
+			},
+			want: `the manifest names the file "aux.txt"`,
+		},
+		{
 			name: "a file of the manifest that the archive lacks",
 			change: func(_ *pkghost.Host, a *schema.ManifestArtifact) {
 				a.Files["README.md"] = strings.Repeat("a", 64)
@@ -206,6 +239,117 @@ func TestDownloadRefusesAnArchiveThatFailsVerification(t *testing.T) {
 			assert.Equal(t, toolcache.Release{}, rel)
 		})
 	}
+}
+
+// The pin of the catalog names the workflow and the refs that may sign a
+// tool. A release from a pinned workflow at a ref that the pin does not
+// allow, or a manifest that names another commit than the signature, must
+// fail, also when the signature itself is valid.
+func TestDownloadRefusesASourceThatTheCatalogPinDoesNotAllow(t *testing.T) {
+	tests := []struct {
+		name    string
+		tool    string
+		version string
+		src     pkghost.Source
+		change  func(a *schema.ManifestArtifact)
+		want    string
+	}{
+		{
+			name: "a source commit other than the commit of the signature", tool: "vet", version: "2.0.0-alpha.20261208050905",
+			src:    vetSource(".github/workflows/release-edge.yml", "refs/heads/v2"),
+			change: func(a *schema.ManifestArtifact) { a.SourceCommit = strings.Repeat("b", 40) },
+			want:   "expected SourceRepositoryDigest to be \"" + strings.Repeat("b", 40) + "\"",
+		},
+		{
+			name: "the stable workflow of vet on the branch v2", tool: "vet", version: "2.1.0",
+			src:  vetSource(".github/workflows/release.yml", "refs/heads/v2"),
+			want: "source_ref refs/heads/v2, want refs/tags/v2.1.0",
+		},
+		{
+			name: "the stable workflow of vet at a tag of vet v1", tool: "vet", version: "1.12.0",
+			src:  vetSource(".github/workflows/release.yml", "refs/tags/v1.12.0"),
+			want: "tag \"v1.12.0\" does not start with \"v2.\"",
+		},
+		{
+			name: "the edge workflow of vet at a tag", tool: "vet", version: "2.1.0",
+			src:  vetSource(".github/workflows/release-edge.yml", "refs/tags/v2.1.0"),
+			want: "source_ref refs/tags/v2.1.0, want refs/heads/v2",
+		},
+		{
+			name: "a tag of another version", tool: "pmg", version: "0.38.0",
+			src:  pkghost.PMG("0.37.0"),
+			want: "source_ref refs/tags/v0.37.0, want refs/tags/v0.38.0",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := pkghost.New(t)
+			a := h.Release(tc.tool, tc.version, "linux/amd64", tc.src, map[string]string{tc.tool: "bin"})
+			if tc.change != nil {
+				tc.change(&a)
+			}
+			m := h.Manifest(3, map[string]schema.ManifestTool{
+				tc.tool: pkghost.Tool(tc.version, tc.version, map[string]schema.ManifestArtifact{"linux/amd64": a}),
+			})
+
+			rel, err := newTestClient(t, h).Download(context.Background(), m, tc.tool, "", "linux/amd64", t.TempDir())
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+			assert.Equal(t, toolcache.Release{}, rel)
+		})
+	}
+}
+
+// A host can send a body of any size. Only the archive may be large. A
+// document above 4 MiB, such as checksums.txt, fails before a check reads
+// it. The release record of an older version comes from the host once, so
+// the download unpacks the artifact that the verifier checked.
+func TestDownloadGivesTheLargeLimitOnlyToTheArchive(t *testing.T) {
+	big := make([]byte, 5<<20)
+	_, err := rand.Read(big)
+	require.NoError(t, err)
+	files := map[string]string{"pmg": string(big)}
+	newHost := func(t *testing.T) (*pkghost.Host, schema.Manifest, schema.ManifestArtifact, string) {
+		h := pkghost.New(t)
+		current := h.Release("pmg", "0.39.0", "linux/amd64", pkghost.PMG("0.39.0"), map[string]string{"pmg": "pmg"})
+		older := h.Release("pmg", "0.38.0", "linux/amd64", pkghost.PMG("0.38.0"), files)
+		entry := h.Older("pmg", "0.38.0", map[string]schema.ManifestArtifact{"linux/amd64": older})
+		m := h.Manifest(3, map[string]schema.ManifestTool{
+			"pmg": pkghost.Tool("0.39.0", "0.38.0", map[string]schema.ManifestArtifact{"linux/amd64": current}, entry),
+		})
+		return h, m, older, strings.TrimPrefix(entry.Record, h.URL())
+	}
+
+	t.Run("an archive above the limit of a document", func(t *testing.T) {
+		h, m, _, record := newHost(t)
+
+		rel, err := newTestClient(t, h).Download(context.Background(), m, "pmg", "0.38.0", "linux/amd64", t.TempDir())
+
+		require.NoError(t, err)
+		require.Len(t, rel.Files, 1)
+		assert.Equal(t, 1, countOf(h.Requests(), record), "the record is fetched once")
+	})
+
+	t.Run("a checksums.txt above the limit of a document", func(t *testing.T) {
+		h, m, older, _ := newHost(t)
+		h.Serve(strings.TrimPrefix(older.Checksums, h.URL()), []byte(strings.Repeat("a", 4<<20+1)))
+
+		_, err := newTestClient(t, h).Download(context.Background(), m, "pmg", "0.38.0", "linux/amd64", t.TempDir())
+
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "checksums.txt: the response is larger than the limit")
+	})
+}
+
+func countOf(list []string, s string) int {
+	n := 0
+	for _, v := range list {
+		if v == s {
+			n++
+		}
+	}
+	return n
 }
 
 func TestDownloadRefusesAToolOutsideTheCatalog(t *testing.T) {

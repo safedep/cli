@@ -27,19 +27,24 @@ func installCmd(a *app.App) *cobra.Command {
 		Use:   "install <tool> [version]",
 		Short: "Install a SafeDep tool for the current user",
 		Long: "Install safedep, pmg or vet for the current user. The command verifies the tool manifest, " +
-			"picks the newest version that the manifest allows (or the version you name), and verifies the " +
+			"picks the current version of the manifest (or the version you name), and verifies the " +
 			"archive: the Sigstore signature of its checksums.txt against the identity pin of the tool, " +
 			"then its digest. It puts the files in the user tool cache, links the binary in the user link " +
 			"folder and puts that folder on PATH. A copy of the tool on PATH that another owner installed, " +
 			"such as Homebrew or npm, stops the install with exit code 3. The command names the commands " +
-			"that remove that copy and changes nothing.",
+			"that remove that copy and changes nothing. A tool outside the catalog and a version that the " +
+			"manifest refuses also give exit code 3.",
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			in := installInput{Tool: args[0]}
 			if len(args) == 2 {
 				in.Version = args[1]
 			}
-			inst, err := newInstaller()
+			layout, err := toolcache.UserLayout()
+			if err != nil {
+				return err
+			}
+			inst, err := newInstaller(layout)
 			if err != nil {
 				return err
 			}
@@ -60,22 +65,21 @@ type installInput struct {
 // installer holds the collaborators of one install. A check of the install
 // mode chooses the layout before newInstaller builds the store.
 type installer struct {
-	client   *toolrelease.Client
-	store    *toolcache.Store
-	layout   toolcache.Layout
-	env      toolowner.Env
-	confirm  func(question string) (bool, error)
-	platform string
+	// newClient builds the client after the checks that need no network,
+	// because the client fetches the Sigstore trusted root and writes the
+	// CLI cache.
+	newClient func() (*toolrelease.Client, error)
+	store     *toolcache.Store
+	layout    toolcache.Layout
+	env       toolowner.Env
+	confirm   func(question string) (bool, error)
+	platform  string
 	// tempDir holds the unpacked archive until toolcache copies it. Empty
 	// is the temporary folder of the OS.
 	tempDir string
 }
 
-func newInstaller() (*installer, error) {
-	layout, err := toolcache.UserLayout()
-	if err != nil {
-		return nil, err
-	}
+func newInstaller(layout toolcache.Layout) (*installer, error) {
 	env, err := toolowner.CurrentEnv()
 	if err != nil {
 		return nil, err
@@ -84,16 +88,12 @@ func newInstaller() (*installer, error) {
 	if err != nil {
 		return nil, err
 	}
-	client, err := newClient()
-	if err != nil {
-		return nil, err
-	}
 	inst := &installer{
-		client:   client,
-		store:    toolcache.New(layout),
-		layout:   layout,
-		env:      env,
-		platform: platform,
+		newClient: func() (*toolrelease.Client, error) { return newClient(layout) },
+		store:     toolcache.New(layout),
+		layout:    layout,
+		env:       env,
+		platform:  platform,
 	}
 	// Without a terminal, as in CI, an agent or the install script, the
 	// owner check refuses at once and the exit code tells the caller.
@@ -116,7 +116,8 @@ type installResult struct {
 
 // install runs the steps in this order: the owner check, the manifest sync,
 // the download and its checks, the placement in the tool cache, and PATH.
-// The owner check comes first, so a refusal fetches and writes nothing.
+// The tool check and the owner check come first, so a refusal fetches and
+// writes nothing.
 func (i *installer) install(ctx context.Context, in installInput) (*installResult, error) {
 	if err := toolrelease.CheckTool(in.Tool); err != nil {
 		return nil, err
@@ -130,7 +131,11 @@ func (i *installer) install(ctx context.Context, in installInput) (*installResul
 		return nil, err
 	}
 
-	m, err := i.client.SyncManifest(ctx)
+	client, err := i.newClient()
+	if err != nil {
+		return nil, err
+	}
+	m, err := client.SyncManifest(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +148,7 @@ func (i *installer) install(ctx context.Context, in installInput) (*installResul
 			log.Warnf("tool install: remove %s: %v", dest, err)
 		}
 	}()
-	rel, err := i.client.Download(ctx, m, in.Tool, in.Version, i.platform, dest)
+	rel, err := client.Download(ctx, m, in.Tool, in.Version, i.platform, dest)
 	if err != nil {
 		return nil, err
 	}

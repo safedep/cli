@@ -9,32 +9,37 @@ administrator rights.
 safedep tool install <tool> [version] [flags]
 ```
 
-With no version, the command installs the newest version that the tool manifest allows. A version
-may start with `v`, as in `v0.38.0`.
+With no version, the command installs the current version of the tool manifest. When the manifest
+revokes the current version, the command installs the newest allowed version that passes each check.
+A version may start with `v`, as in `v0.38.0`.
 
 Inherits the root flag `--output` (`table`, `plain`, `json`).
 
 ## What it does
 
-1. It looks for each copy of the tool on PATH and in the user link folder. A copy that another owner
+1. It refuses a tool other than `safedep`, `pmg` and `vet`.
+2. It looks for each copy of the tool on PATH and in the user link folder. A copy that another owner
    installed, such as Homebrew, npm, an MSI or a downloaded release, stops the install. The command
    names each copy and the commands that remove it, and changes nothing. At a terminal it asks to
    check again after you remove the copies.
-2. It fetches and verifies the tool manifest, as [`safedep tool manifest sync`](./tool-manifest-sync.md)
+3. It fetches and verifies the tool manifest, as [`safedep tool manifest sync`](./tool-manifest-sync.md)
    does.
-3. It refuses a version that the manifest revokes, a version below the minimum version of the
+4. It refuses a version that the manifest revokes, a version below the minimum version of the
    manifest, and a version that the allowed list of the manifest does not name.
-4. It verifies the archive for this platform: the release workflow of the tool must match the
+5. It verifies the archive for this platform: the release workflow of the tool must match the
    identity pin that the CLI holds, the Sigstore bundle of `checksums.txt` must carry that identity
    and the commit of the release, and the archive must have the digest of `checksums.txt` and of the
    manifest.
-5. It unpacks the archive. It refuses an entry with an absolute path, a `..` part, a link of any
-   kind, or a size above the limit. Each file must have the digest that the manifest names.
-6. It puts the files in the user tool cache, writes a receipt, and links the binary in the user link
+6. It unpacks the archive. It refuses an entry with an absolute path, a `..` part, a link of any
+   kind, a size above the limit, a Windows device name such as `CON` or `nul.txt`, or a trailing dot
+   or space. Each file must have the digest that the manifest names.
+7. It puts the files in the user tool cache, writes a receipt, and links the binary in the user link
    folder: `~/.local/bin` on macOS and Linux, a copy in `%LOCALAPPDATA%\safedep\bin` on Windows.
-7. It puts the link folder on PATH: a marked block in the startup files of zsh, bash and fish, or the
+8. It puts the link folder on PATH: a marked block in the startup files of zsh, bash and fish, or the
    user PATH on Windows. Open a new terminal to use the tool. When no startup file fits, the command
    prints the line to add by hand.
+
+Steps 1 and 2 need no network and write nothing. A refusal there leaves the machine as it was.
 
 A second install of the same version changes nothing.
 
@@ -57,5 +62,5 @@ None. The releases are public.
 | Code | Meaning |
 |------|---------|
 | `0` | The tool is installed. |
-| `1` | A check, a download or a write failed. A failed check installs nothing. |
-| `3` | A copy of the tool from another owner is on PATH or in the link folder. The command changed nothing. |
+| `1` | A check, a download or a write failed. A failed check installs nothing. A manifest that fails verification gives this code. |
+| `3` | The command refused and changed nothing: a copy of the tool from another owner is on PATH or in the link folder, the tool is not `safedep`, `pmg` or `vet`, or the manifest revokes the version, the version is below the minimum version of the manifest, or the allowed list of the manifest does not name it. |

@@ -27,6 +27,9 @@ func TestFetchRefusesARedirectAnErrorAndAnOversizeBody(t *testing.T) {
 		case "/big":
 			_, err := w.Write([]byte(strings.Repeat("x", 33)))
 			assert.NoError(t, err)
+		case "/document":
+			_, err := w.Write([]byte(strings.Repeat("x", int(maxDocumentBytes)+1)))
+			assert.NoError(t, err)
 		case "/ok":
 			_, err := w.Write([]byte("body"))
 			assert.NoError(t, err)
@@ -35,9 +38,6 @@ func TestFetchRefusesARedirectAnErrorAndAnOversizeBody(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	old := maxFetchBytes
-	maxFetchBytes = 32
-	t.Cleanup(func() { maxFetchBytes = old })
 	f := NewHTTPFetcher(srv.Client())
 
 	tests := []struct {
@@ -50,13 +50,16 @@ func TestFetchRefusesARedirectAnErrorAndAnOversizeBody(t *testing.T) {
 		{strings.Replace(srv.URL, "https://", "http://", 1) + "/ok", "want an https URL"},
 	}
 	for _, tc := range tests {
-		_, err := f.Fetch(context.Background(), tc.url)
+		_, err := f.fetch(context.Background(), tc.url, 32)
 		require.Error(t, err, tc.url)
 		assert.Contains(t, err.Error(), tc.want)
 	}
 	assert.False(t, reachedTarget, "the fetcher must not follow the redirect")
+	_, err := f.Fetch(context.Background(), srv.URL+"/document")
+	require.Error(t, err, "Fetch reads the manifest and its bundle with the limit of a document")
+	assert.Contains(t, err.Error(), "larger than the limit")
 
-	body, err := f.Fetch(context.Background(), srv.URL+"/ok")
+	body, err := f.fetch(context.Background(), srv.URL+"/ok", 32)
 	require.NoError(t, err)
 	assert.Equal(t, "body", string(body))
 }

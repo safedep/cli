@@ -18,7 +18,7 @@ import (
 // Download resolves the version of tool in the verified manifest m, verifies
 // the archive of that version for platform, unpacks it into dest and checks
 // each file that the manifest names against its digest. An empty version
-// takes the newest version that the manifest allows. It returns the release
+// takes the current version of the manifest. It returns the release
 // for toolcache, with a link for the binary of the tool.
 //
 // The order of the checks: the version against revoked, min_version and
@@ -33,7 +33,8 @@ func (c *Client) Download(ctx context.Context, m schema.Manifest, tool, version,
 	if err != nil {
 		return toolcache.Release{}, err
 	}
-	artifacts, err := verifier.Release(ctx, m, tool, version, c.fetcher)
+	f := &releaseFetcher{f: c.fetcher, docs: map[string][]byte{}}
+	artifacts, err := verifier.Release(ctx, m, tool, version, f)
 	if err != nil {
 		return toolcache.Release{}, err
 	}
@@ -45,7 +46,8 @@ func (c *Client) Download(ctx context.Context, m schema.Manifest, tool, version,
 	if err != nil {
 		return toolcache.Release{}, err
 	}
-	archive, err := c.verifier.VerifyArtifact(ctx, m, tool, version, platform, pin, c.fetcher)
+	f.archive = a.URL
+	archive, err := c.verifier.VerifyArtifact(ctx, m, tool, version, platform, pin, f)
 	if err != nil {
 		return toolcache.Release{}, fmt.Errorf("verify %s %s: %w", tool, version, err)
 	}
@@ -78,7 +80,7 @@ func checkFiles(want map[string]string, dir, binary string) ([]toolcache.File, e
 	sort.Strings(names)
 	files := make([]toolcache.File, 0, len(names))
 	for _, name := range names {
-		if name == "." || name == ".." || !segmentPattern.MatchString(name) {
+		if !validSegment(name) {
 			return nil, fmt.Errorf("the manifest names the file %s", printable(name))
 		}
 		p := filepath.Join(dir, name)

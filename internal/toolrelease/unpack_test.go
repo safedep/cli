@@ -20,7 +20,6 @@ type tarEntry struct {
 	typeflag byte
 	body     string
 	link     string
-	size     int64
 }
 
 func tarGzOf(t testing.TB, entries ...tarEntry) []byte {
@@ -118,6 +117,24 @@ func TestUnpackRefusesAnEntryThatCouldLeaveTheFolder(t *testing.T) {
 		{"symbolic link in a zip", func(t *testing.T) []byte {
 			return zipOf(t, zipEntry{"pmg", fs.ModeSymlink | 0o777, "/etc/passwd"})
 		}, "a.zip"},
+		{"a Windows device name", func(t *testing.T) []byte {
+			return zipOf(t, zipEntry{"CON", 0o644, "x"})
+		}, "a.zip"},
+		{"a Windows device name in lower case with an extension", func(t *testing.T) []byte {
+			return zipOf(t, zipEntry{"nul.txt", 0o644, "x"})
+		}, "a.zip"},
+		{"a Windows device name as a folder", func(t *testing.T) []byte {
+			return tarGzOf(t, tarEntry{name: "Com1/pmg", typeflag: tar.TypeReg, body: "x"})
+		}, "a.tar.gz"},
+		{"a Windows printer port with an extension", func(t *testing.T) []byte {
+			return tarGzOf(t, tarEntry{name: "lpt9.tar.gz", typeflag: tar.TypeReg, body: "x"})
+		}, "a.tar.gz"},
+		{"a trailing dot that Windows removes", func(t *testing.T) []byte {
+			return zipOf(t, zipEntry{"pmg.exe", 0o644, "a"}, zipEntry{"pmg.exe.", 0o644, "b"})
+		}, "a.zip"},
+		{"a trailing space that Windows removes", func(t *testing.T) []byte {
+			return zipOf(t, zipEntry{"pmg.exe ", 0o644, "x"})
+		}, "a.zip"},
 		{"entry larger than the limit", func(t *testing.T) []byte {
 			return tarGzOf(t, tarEntry{name: "pmg", typeflag: tar.TypeReg, body: strings.Repeat("x", 65)})
 		}, "a.tar.gz"},
@@ -161,6 +178,8 @@ func TestUnpackWritesTheFilesAndFoldersOfBothFormats(t *testing.T) {
 		{"tar.gz", tarGzOf(t,
 			tarEntry{name: "completions/", typeflag: tar.TypeDir},
 			tarEntry{name: "completions/pmg.bash", typeflag: tar.TypeReg, body: "complete"},
+			tarEntry{name: "console.txt", typeflag: tar.TypeReg, body: "not a device"},
+			tarEntry{name: "com10", typeflag: tar.TypeReg, body: "not a device"},
 			tarEntry{name: "pmg", typeflag: tar.TypeReg, body: "bin"}), "pmg_Linux_x86_64.tar.gz"},
 		{"zip", zipOf(t,
 			zipEntry{"completions/", fs.ModeDir | 0o755, ""},

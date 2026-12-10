@@ -17,17 +17,19 @@ import (
 // ErrUnknownTool is returned for a tool that the catalog does not name.
 var ErrUnknownTool = errors.New("toolrelease: unknown tool")
 
-// The catalog holds the same pins as products.yaml in safedep/packages. A
-// change of a pin there needs a CLI release, or the CLI refuses the new
-// releases of that tool.
+// The catalog holds the identity pin of each tool. products.yaml in
+// safedep/packages names the pin that signs the current releases of each
+// tool, and the catalog must hold that pin too. A change of a pin there
+// needs a CLI release, or the CLI refuses the new releases of that tool.
 var catalog = map[string][]verifier.Pin{
 	"safedep": {mustPin("safedep/cli", "1156040193", ".github/workflows/goreleaser.yml", "refs/tags/v*")},
 	"pmg":     {mustPin("safedep/pmg", "951643407", ".github/workflows/goreleaser.yml", "refs/tags/v*")},
-	// vet v2 ships from release-edge.yml on the protected branch v2 until
-	// its stable release workflow signs from a tag. The CLI accepts both,
-	// so a manifest can move vet to stable with no CLI release.
+	// vet v2 ships from release-edge.yml on the protected branch v2, the pin
+	// of products.yaml. The second pin is for a stable release workflow
+	// release.yml that safedep/vet does not have yet. It accepts only v2
+	// tags, so a tag of vet v1 never matches it.
 	"vet": {
-		mustPin("safedep/vet", "583528771", ".github/workflows/release.yml", "refs/tags/v*"),
+		mustPin("safedep/vet", "583528771", ".github/workflows/release.yml", "refs/tags/v2.*"),
 		mustPin("safedep/vet", "583528771", ".github/workflows/release-edge.yml", "refs/heads/v2"),
 	},
 }
@@ -53,7 +55,7 @@ func Tools() []string {
 // CheckTool returns ErrUnknownTool for a tool that the catalog does not name.
 func CheckTool(tool string) error {
 	if _, ok := catalog[tool]; !ok {
-		return fmt.Errorf("%w %q: the CLI installs %v", ErrUnknownTool, tool, Tools())
+		return refusal(fmt.Errorf("%w %q: the CLI installs %v", ErrUnknownTool, tool, Tools()))
 	}
 	return nil
 }

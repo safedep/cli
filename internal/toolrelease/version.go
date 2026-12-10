@@ -25,20 +25,29 @@ var (
 )
 
 // resolveVersion returns the version of tool to install. An empty requested
-// version takes the newest allowed version that the manifest does not
-// revoke and that is at or above min_version. A requested version must
-// pass the same three checks. A leading v is accepted, as in a tag.
+// version takes the current version of the manifest, so the CLI follows the
+// suite also when SafeDep moves it back to an older release. When the
+// current version fails a check, it takes the newest allowed version that
+// passes. A requested version must pass the checks: not revoked, at or above
+// min_version, and in the allowed list. A leading v is accepted, as in a
+// tag. Each refusal is a *RefusalError.
 func resolveVersion(m schema.Manifest, tool, requested string) (string, error) {
 	t, ok := m.Tools[tool]
 	if !ok {
-		return "", fmt.Errorf("%s: %w", tool, ErrNoVersion)
+		return "", refusal(fmt.Errorf("%s: %w", tool, ErrNoVersion))
 	}
 	if requested != "" {
 		v := strings.TrimPrefix(requested, "v")
 		if !semver.IsValid("v" + v) {
-			return "", fmt.Errorf("%s %s: not a semantic version", tool, requested)
+			return "", refusal(fmt.Errorf("%s %s: not a semantic version", tool, requested))
 		}
-		return v, checkVersion(m, t, tool, v)
+		if err := checkVersion(m, t, tool, v); err != nil {
+			return "", refusal(err)
+		}
+		return v, nil
+	}
+	if checkVersion(m, t, tool, t.Version) == nil {
+		return t.Version, nil
 	}
 	var newest string
 	for _, a := range t.Allowed {
@@ -50,7 +59,7 @@ func resolveVersion(m schema.Manifest, tool, requested string) (string, error) {
 		}
 	}
 	if newest == "" {
-		return "", fmt.Errorf("%s: %w", tool, ErrNoVersion)
+		return "", refusal(fmt.Errorf("%s: %w", tool, ErrNoVersion))
 	}
 	return newest, nil
 }

@@ -16,14 +16,21 @@ Inherits the root flag `--output` (`table`, `plain`, `json`).
 1. The Sigstore bundle signs the manifest with the identity of `publish.yml` of `safedep/packages`
    on `main`, and Rekor logged the signature with an inclusion proof.
 2. The manifest is of the stable channel.
-3. The serial is not below the serial of the last verified manifest in the cache. A manifest with the
-   same serial must have the same bytes. This stops a mirror that sends an old manifest, such as one
-   that does not revoke a version yet.
+3. The serial is not below the serial of the last verified manifest. A manifest with the same serial
+   must have the same bytes. This stops a mirror that sends an old manifest, such as one that does
+   not revoke a version yet.
 4. The manifest has not expired.
 
 The command fetches the Sigstore trusted root through TUF. The CLI keeps the verified manifest and
 the TUF cache in its cache folder: `~/.cache/safedep/cli` on Linux, `~/Library/Caches/safedep/cli` on
 macOS and `%LocalAppData%\safedep\cli` on Windows.
+
+The serial and the digest of the last verified manifest are in the floor record, next to the tool
+folders: `~/.local/share/safedep/manifest/stable.json` on Linux,
+`~/Library/Application Support/safedep/manifest/stable.json` on macOS and
+`%LocalAppData%\safedep\manifest\stable.json` on Windows. A purge of the cache keeps the floor. The
+command stops with an error when the floor record exists but is not valid. Remove it only when you
+trust the next manifest that the command fetches.
 
 ## Examples
 
@@ -44,4 +51,4 @@ None. The manifest is public.
 | Code | Meaning |
 |------|---------|
 | `0` | The manifest passed each check. |
-| `1` | A check failed, or a download failed. The cache keeps the last verified manifest. |
+| `1` | A check failed, a download failed, or the floor record is not valid. The cache and the floor record keep the last verified manifest. |

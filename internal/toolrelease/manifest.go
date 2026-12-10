@@ -1,14 +1,15 @@
 package toolrelease
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"regexp"
 
-	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/release/schema"
 	"github.com/safedep/dry/release/verifier"
 	"github.com/safedep/dry/safefile"
@@ -24,18 +25,27 @@ const channel = schema.ChannelStable
 // signature, the channel, the serial or the expiry.
 var ErrManifestRejected = errors.New("the tool manifest failed verification")
 
+// Dirs names the folders of a client.
+type Dirs struct {
+	// Cache keeps the last verified manifest. A user can purge it.
+	Cache string
+	// State keeps the floor record: the serial and the digest of the newest
+	// manifest that the CLI verified. It is the data folder of the tool
+	// cache, next to the receipts, so a purge of the cache keeps the floor.
+	State string
+}
+
 // Client reads the tool manifest and the tool releases of one host.
 type Client struct {
 	baseURL  string
-	fetcher  verifier.Fetcher
+	fetcher  *HTTPFetcher
 	verifier *verifier.Verifier
-	cacheDir string
+	dirs     Dirs
 }
 
 // NewClient returns a client for baseURL. v holds the Sigstore trusted root.
-// cacheDir keeps the last verified manifest.
-func NewClient(baseURL string, f verifier.Fetcher, v *verifier.Verifier, cacheDir string) *Client {
-	return &Client{baseURL: baseURL, fetcher: f, verifier: v, cacheDir: cacheDir}
+func NewClient(baseURL string, f *HTTPFetcher, v *verifier.Verifier, dirs Dirs) *Client {
+	return &Client{baseURL: baseURL, fetcher: f, verifier: v, dirs: dirs}
 }
 
 // NewVerifier fetches the Sigstore trusted root through TUF, with the TUF
@@ -55,15 +65,38 @@ type cachedManifest struct {
 	Bundle   []byte `json:"bundle"`
 }
 
+// ErrInvalidFloor is returned when the floor record exists but the CLI
+// cannot read it. The sync stops: a record that an attacker or a fault
+// damaged must not reset the floor to the first sync.
+var ErrInvalidFloor = errors.New("the floor record of the tool manifest is not valid")
+
+// floorRecord is the serial and the digest of the newest verified manifest
+// of a channel.
+type floorRecord struct {
+	Channel string `json:"channel"`
+	Serial  uint64 `json:"serial"`
+	Digest  string `json:"digest"`
+}
+
+var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 func (c *Client) cachePath() string {
-	return filepath.Join(c.cacheDir, "manifest", channel+".json")
+	return filepath.Join(c.dirs.Cache, "manifest", channel+".json")
+}
+
+func (c *Client) floorPath() string {
+	return filepath.Join(c.dirs.State, "manifest", channel+".json")
 }
 
 // SyncManifest fetches the manifest of the channel and its bundle, verifies
-// both, and stores them in the cache. The serial of the cached manifest is
-// the floor: a server that sends an older manifest, such as one that does
-// not revoke a version yet, fails the check.
+// both, and stores them. The floor record is the floor of the serial: a
+// server that sends an older manifest, such as one that does not revoke a
+// version yet, fails the check.
 func (c *Client) SyncManifest(ctx context.Context) (schema.Manifest, error) {
+	stored, err := c.floor()
+	if err != nil {
+		return schema.Manifest{}, err
+	}
 	manifestURL := c.baseURL + "/manifest/" + channel + "/manifest.json"
 	data, err := c.fetcher.Fetch(ctx, manifestURL)
 	if err != nil {
@@ -77,47 +110,52 @@ func (c *Client) SyncManifest(ctx context.Context) (schema.Manifest, error) {
 	if err != nil {
 		return schema.Manifest{}, err
 	}
-	m, err := c.verifier.VerifyManifest(data, bundle, verifier.ManifestPolicy{Channel: channel, Stored: c.stored()})
+	m, err := c.verifier.VerifyManifest(data, bundle, verifier.ManifestPolicy{Channel: channel, Stored: stored})
 	if err != nil {
 		return schema.Manifest{}, fmt.Errorf("%w: %w", ErrManifestRejected, err)
 	}
-	record, err := json.Marshal(cachedManifest{Manifest: data, Bundle: bundle})
+	floor, err := json.Marshal(floorRecord{Channel: channel, Serial: m.Serial, Digest: verifier.SHA256Hex(data)})
 	if err != nil {
 		return schema.Manifest{}, err
 	}
-	if _, err := safefile.MkdirPrivate(filepath.Dir(c.cachePath())); err != nil {
-		return schema.Manifest{}, fmt.Errorf("toolrelease: cache folder: %w", err)
+	if err := writePrivate(c.floorPath(), floor); err != nil {
+		return schema.Manifest{}, fmt.Errorf("toolrelease: store the floor record: %w", err)
 	}
-	if err := safefile.WriteFile(c.cachePath(), record, 0o600); err != nil {
+	cached, err := json.Marshal(cachedManifest{Manifest: data, Bundle: bundle})
+	if err != nil {
+		return schema.Manifest{}, err
+	}
+	if err := writePrivate(c.cachePath(), cached); err != nil {
 		return schema.Manifest{}, fmt.Errorf("toolrelease: store the manifest: %w", err)
 	}
 	return m, nil
 }
 
-// stored returns the serial and the digest of the cached manifest, or nil
-// when the cache holds none that verifies. The cache is a file of the user,
-// so its signature is checked again. The expiry is not checked: an expired
-// manifest still proves that its serial was published, and the floor must
-// hold after a long time offline.
-func (c *Client) stored() *verifier.Stored {
-	data, err := safefile.ReadRegular(c.cachePath())
+// floor returns the floor record, or nil when the CLI has not verified a
+// manifest of the channel yet. Any other problem is an error.
+func (c *Client) floor() (*verifier.Stored, error) {
+	data, err := safefile.ReadRegular(c.floorPath())
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		log.Warnf("toolrelease: read the cached manifest: %v", err)
-		return nil
+		return nil, fmt.Errorf("%w: %w", ErrInvalidFloor, err)
 	}
-	var cached cachedManifest
-	if err := json.Unmarshal(data, &cached); err != nil {
-		log.Warnf("toolrelease: parse the cached manifest: %v", err)
-		return nil
+	var r floorRecord
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&r); err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrInvalidFloor, c.floorPath(), err)
 	}
-	m, err := c.verifier.VerifyManifest(cached.Manifest, cached.Bundle,
-		verifier.ManifestPolicy{Channel: channel, AllowExpired: true})
-	if err != nil {
-		log.Warnf("toolrelease: the cached manifest fails verification: %v", err)
-		return nil
+	if r.Channel != channel || r.Serial == 0 || !digestPattern.MatchString(r.Digest) {
+		return nil, fmt.Errorf("%w: %s", ErrInvalidFloor, c.floorPath())
 	}
-	return &verifier.Stored{Serial: m.Serial, Digest: verifier.SHA256Hex(cached.Manifest)}
+	return &verifier.Stored{Serial: r.Serial, Digest: r.Digest}, nil
+}
+
+func writePrivate(name string, data []byte) error {
+	if _, err := safefile.MkdirPrivate(filepath.Dir(name)); err != nil {
+		return err
+	}
+	return safefile.WriteFile(name, data, 0o600)
 }

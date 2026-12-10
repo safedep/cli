@@ -2,14 +2,18 @@ package tool
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/safedep/dry/release/schema"
+	"github.com/safedep/dry/tui/output"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/safedep/cli/internal/app"
+	"github.com/safedep/cli/internal/config"
 	"github.com/safedep/cli/internal/testutil/pkghost"
 	"github.com/safedep/cli/internal/toolcache"
 	"github.com/safedep/cli/internal/toolowner"
@@ -27,13 +31,15 @@ func testInstaller(t *testing.T, h *pkghost.Host, shell string) *installer {
 		GOOS:  "linux",
 		Shell: shell,
 	}
+	client := toolrelease.NewClient(h.URL(), toolrelease.NewHTTPFetcher(h.Client()), h.Verifier(),
+		toolrelease.Dirs{Cache: t.TempDir(), State: filepath.Dir(layout.Tools)})
 	return &installer{
-		client:   toolrelease.NewClient(h.URL(), toolrelease.NewHTTPFetcher(h.Client()), h.Verifier(), t.TempDir()),
-		store:    toolcache.New(layout),
-		layout:   layout,
-		env:      toolowner.Env{GOOS: "linux", Home: home},
-		platform: "linux/amd64",
-		tempDir:  t.TempDir(),
+		newClient: func() (*toolrelease.Client, error) { return client, nil },
+		store:     toolcache.New(layout),
+		layout:    layout,
+		env:       toolowner.Env{GOOS: "linux", Home: home},
+		platform:  "linux/amd64",
+		tempDir:   t.TempDir(),
 	}
 }
 
@@ -167,13 +173,53 @@ func TestInstallSucceedsWhenNoStartupFileTakesThePathBlock(t *testing.T) {
 	assert.FileExists(t, res.Link)
 }
 
-func TestInstallRefusesAToolOutsideTheCatalog(t *testing.T) {
-	h := pkghost.New(t)
-	publishPMG(h)
-	inst := testInstaller(t, h, "zsh")
+// The install script runs the command on a new machine. A refusal must
+// change nothing there: the command checks the tool and the owners of the
+// copies on PATH before it fetches the Sigstore trusted root, which writes
+// the CLI cache. The exit code 3 tells the script that nothing changed.
+func TestInstallCommandRefusesBeforeItFetchesOrWrites(t *testing.T) {
+	tests := []struct {
+		name    string
+		tool    string
+		foreign bool
+		want    any
+	}{
+		{name: "a tool outside the catalog", tool: "gryph", want: new(*toolrelease.RefusalError)},
+		{name: "a copy of another owner on PATH", tool: "pmg", foreign: true, want: new(*toolowner.ExistingInstallError)},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			bin := t.TempDir()
+			for _, k := range []string{"XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "SAFEDEP_DATA_DIR", "ZDOTDIR"} {
+				t.Setenv(k, "")
+			}
+			t.Setenv("HOME", home)
+			t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+			t.Setenv("SHELL", "/bin/zsh")
+			t.Setenv("PATH", bin)
+			if tc.foreign {
+				foreign := filepath.Join(bin, "pmg")
+				require.NoError(t, os.WriteFile(foreign, []byte("#!/bin/sh\n"), 0o600))
+				require.NoError(t, os.Chmod(foreign, 0o700)) //nolint:gosec // a tool on PATH must be executable
+			}
+			prev := output.CurrentMode()
+			output.SetMode(output.Agent)
+			defer output.SetMode(prev)
+			cmd := installCmd(app.New(&config.Config{}))
+			cmd.SetArgs([]string{tc.tool})
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
 
-	_, err := inst.install(context.Background(), installInput{Tool: "gryph"})
+			err := cmd.ExecuteContext(context.Background())
 
-	assert.ErrorIs(t, err, toolrelease.ErrUnknownTool)
-	assert.Empty(t, h.Requests())
+			require.ErrorAs(t, err, tc.want)
+			var coded interface{ ExitCode() int }
+			require.ErrorAs(t, err, &coded)
+			assert.Equal(t, toolowner.ExitCodeRefused, coded.ExitCode())
+			entries, err := os.ReadDir(home)
+			require.NoError(t, err)
+			assert.Empty(t, entries, "a refusal writes nothing in the home folder")
+		})
+	}
 }

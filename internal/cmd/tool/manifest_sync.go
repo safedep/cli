@@ -14,6 +14,7 @@ import (
 
 	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/cli/internal/cloudpolicy"
+	"github.com/safedep/cli/internal/toolcache"
 	clitui "github.com/safedep/cli/internal/tui"
 )
 
@@ -27,7 +28,11 @@ func manifestSyncCmd(a *app.App) *cobra.Command {
 			"refuses a later manifest with a lower serial.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			client, err := newClient()
+			layout, err := toolcache.UserLayout()
+			if err != nil {
+				return err
+			}
+			client, err := newClient(layout)
 			if err != nil {
 				return err
 			}

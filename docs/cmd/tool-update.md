@@ -25,27 +25,33 @@ exit code 3 and the code `MANAGED_ENDPOINT` or `UNTRUSTED_MANAGED_SOURCE`, with 
    command with exit code 3 and the code `EXISTING_INSTALL`, as in
    [`safedep tool install`](./tool-install.md). The command changed nothing.
 3. It fetches and verifies the tool manifest, as [`safedep tool manifest sync`](./tool-manifest-sync.md)
-   does. The floor record keeps the highest serial.
+   does. The floor record keeps the highest serial. A manifest whose suite is older than the base suite
+   of the receipts stops the command with exit code 3 and the code `SUITE_ROLLBACK`. The command
+   changed nothing. This stops a replayed old manifest, for example after the floor record was deleted.
 4. For each tool it plans one action:
 
    | Action | Meaning |
    |--------|---------|
    | `update` | `safedep` owns the tool, and the newest suite names a higher version. |
-   | `downgrade` | `safedep` owns the tool, and the newest suite names a lower version, for example after the suite moved back. |
-   | `none` | The tool is up to date. |
+   | `repair` | `safedep` owns the tool at the version of the suite, but its link or its cached binary is gone. The command installs the version of the receipt again. |
+   | `none` | The tool is up to date. A tool above the version of the suite also stays as it is, with a note. The command never moves a tool to a lower version. |
+   | `skipped` | Another safedep run changed the tool after the plan. The command leaves the version of that run. |
    | `other_owner` | Another owner, such as Homebrew, npm or an MSI, owns the tool. The command changes nothing and prints the commands of that owner. |
    | `not_installed` | No copy of the tool is on the machine. The command installs nothing. Use `safedep tool install`. |
    | `not_in_suite` | The manifest does not name the tool. |
 
 5. With `--check` it prints the plan and stops.
-6. It installs each `update` and `downgrade` through the verified install of `safedep tool install`:
-   the identity pin, the Sigstore bundle, the digests, the receipt, the link and the PATH block.
-7. Each receipt records the suite. A tool that is up to date gets the new suite in its receipt.
+6. It installs each `update` and `repair` through the verified install of `safedep tool install`:
+   the identity pin, the Sigstore bundle, the digests, the receipt, the link and the PATH block. Under
+   the lock of the tool cache it checks again that the receipt names the version of the plan.
+7. Each receipt records the suite. A tool at the version of the suite gets the new suite in its receipt.
 
 `--check` syncs the tool manifest into the cache. It writes no tool file, link, receipt or startup file.
 
-When the newest version has no archive for this platform, the install takes the next allowed version,
-as `safedep tool install` does. The result then names the version that it installed.
+When the newest version has no archive for this platform, the download takes the next allowed version,
+as `safedep tool install` does. The command installs it only when it is higher than the installed
+version. Otherwise the tool stays as it is, with the action `none` and a note, and its receipt keeps
+its suite.
 
 ## JSON
 
@@ -63,7 +69,7 @@ as `safedep tool install` does. The result then names the version that it instal
 }
 ```
 
-`check` is `true` for a plan. `from` is empty for a tool that `safedep` does not own, because the
+`check` is `true` for a plan. `note` says why a tool stays as it is. `from` is empty for a tool that `safedep` does not own, because the
 command does not run a copy of another owner. `owner_steps` are the commands of the owner, in order.
 
 ## Examples
@@ -84,4 +90,4 @@ None. The releases are public.
 |------|---------|
 | `0` | Each tool that `safedep` owns is at its version of the newest suite, or `--check` printed the plan. |
 | `1` | A check, a download or a write failed. A tool that the command moved before the failure keeps its new version. |
-| `3` | The command refused and changed no tool: a managed endpoint, or a copy of another owner of a tool that `safedep` owns. |
+| `3` | The command refused and changed no tool: a managed endpoint, a copy of another owner of a tool that `safedep` owns, or a manifest whose suite is older than the base suite (`SUITE_ROLLBACK`). |

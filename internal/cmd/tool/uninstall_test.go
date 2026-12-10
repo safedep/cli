@@ -14,6 +14,7 @@ import (
 	"github.com/safedep/cli/internal/testutil/pkghost"
 	"github.com/safedep/cli/internal/toolcache"
 	"github.com/safedep/cli/internal/toolowner"
+	"github.com/safedep/cli/internal/toolsetup"
 )
 
 // The CLI never deletes a copy of another owner. It names the owner's commands instead.
@@ -116,28 +117,13 @@ func TestUninstallRemovesTheLinkTheCopyAndTheReceipt(t *testing.T) {
 }
 
 // A setup action that is not undone would leave shims and hooks that run a removed binary.
-func TestUninstallHandsEachSetupActionToTheUndo(t *testing.T) {
+func TestUninstallRunsTheUndoOfEachSetupAction(t *testing.T) {
 	tests := []struct {
-		name    string
-		undo    func(got *[][]string) func(toolcache.Action) error
-		wantErr string
+		name string
+		fail [][]string
 	}{
-		{
-			name: "the default undo refuses",
-			undo: func(*[][]string) func(toolcache.Action) error {
-				return noSetupUndo
-			},
-			wantErr: `setup action "setup install"`,
-		},
-		{
-			name: "the undo succeeds",
-			undo: func(got *[][]string) func(toolcache.Action) error {
-				return func(a toolcache.Action) error {
-					*got = append(*got, a.Args)
-					return nil
-				}
-			},
-		},
+		{name: "the tool refuses the undo", fail: [][]string{{"setup", "remove"}}},
+		{name: "the tool undoes the setup"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -147,14 +133,15 @@ func TestUninstallHandsEachSetupActionToTheUndo(t *testing.T) {
 			_, err := inst.install(context.Background(), installInput{Tool: "pmg"})
 			require.NoError(t, err)
 			require.NoError(t, inst.store.RecordSetup("pmg", []string{"setup", "install"}))
-			var got [][]string
-			inst.undoSetup = tc.undo(&got)
+			run := &fakeRunner{fail: tc.fail}
+			inst.setup = toolsetup.New(inst.store, inst.layout, run, nil)
 			link := filepath.Join(inst.layout.Links, "pmg")
 
 			res, err := inst.uninstall(context.Background(), "pmg", false)
 
-			if tc.wantErr != "" {
-				require.ErrorContains(t, err, tc.wantErr)
+			assert.Equal(t, [][]string{{"setup", "remove"}}, run.calls)
+			if tc.fail != nil {
+				require.ErrorContains(t, err, "setup remove")
 				r, rerr := inst.store.Receipt("pmg")
 				require.NoError(t, rerr, "the receipt keeps the actions that are not undone")
 				assert.Contains(t, r.Actions, toolcache.Action{Kind: toolcache.ActionSetup, Args: []string{"setup", "install"}})
@@ -162,7 +149,6 @@ func TestUninstallHandsEachSetupActionToTheUndo(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, [][]string{{"setup", "install"}}, got)
 			assert.Equal(t, [][]string{{"setup", "install"}}, res.Setup)
 			assert.NoFileExists(t, link)
 		})

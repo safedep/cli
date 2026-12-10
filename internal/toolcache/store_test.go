@@ -533,13 +533,30 @@ func TestRecordSuiteSetsTheSuiteOfTheReceipt(t *testing.T) {
 	_, err := s.Install(rel)
 	require.NoError(t, err)
 
-	require.NoError(t, s.RecordSuite("pmg", "26.12.2"))
+	require.NoError(t, s.RecordSuite("pmg", "1.2.0", "26.12.2"))
 
 	r, err := s.Receipt("pmg")
 	require.NoError(t, err)
 	assert.Equal(t, "26.12.2", r.Suite)
 	assert.Equal(t, "1.2.0", r.Version)
 	assert.Len(t, r.Actions, 4)
+}
+
+// Another run can install another version between the plan of tool update
+// and its write. The suite of the plan does not name that version.
+func TestRecordSuiteKeepsAReceiptOfAnotherVersion(t *testing.T) {
+	s, _ := testStore(t, "linux")
+	rel := pmgRelease(t, "1.3.0", "pmg-1.3.0")
+	rel.Suite = "26.12.1"
+	_, err := s.Install(rel)
+	require.NoError(t, err)
+
+	err = s.RecordSuite("pmg", "1.2.0", "26.12.2")
+
+	require.ErrorIs(t, err, ErrReceiptChanged)
+	r, err := s.Receipt("pmg")
+	require.NoError(t, err)
+	assert.Equal(t, "26.12.1", r.Suite)
 }
 
 func FuzzParseReceipt(f *testing.F) {

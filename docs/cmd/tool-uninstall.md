@@ -33,12 +33,17 @@ exit code 3 and the code `MANAGED_ENDPOINT` or `UNTRUSTED_MANAGED_SOURCE`, with 
 5. It keeps a path that another owner changed, such as a link that points elsewhere or a file with
    other bytes, and a folder that holds files that `safedep` did not place. The result lists them.
 
+The undo of a setup action runs the command of the tool, such as `pmg setup remove`, through the
+user link folder. A tool whose binary is gone counts as undone.
+
 When an action fails, the command stops. The receipt keeps each action that is not undone, so a
-second run continues. A setup action that the CLI cannot undo stops the command the same way.
+second run continues. A setup action that the CLI does not know, or an undo that the tool refuses,
+stops the command the same way.
 
 The PATH block in the shell startup files stays, because other tools can use the link folder.
 
-The command holds the lock file `tools.lock` in the user tool cache while it removes files.
+The command holds the lock file `tools.lock` in the user tool cache while it reads the receipt and
+removes files.
 
 ## JSON
 

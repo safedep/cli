@@ -62,7 +62,21 @@ func (i *installer) uninstall(ctx context.Context, tool string, check bool) (*un
 	if err := checkCatalogTool(tool); err != nil {
 		return nil, err
 	}
-	r, err := i.store.Receipt(tool)
+	// A tool of another owner refuses before the lock, which creates the tool cache.
+	if _, err := i.store.Receipt(tool); errors.Is(err, toolcache.ErrNoReceipt) {
+		return nil, i.notOwned(tool, err)
+	}
+	store := i.store
+	if !check {
+		// The receipt that the uninstall undoes is the one read under the lock.
+		locked, unlock, err := i.store.Lock(ctx, waitNotice)
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+		store = locked
+	}
+	r, err := store.Receipt(tool)
 	if errors.Is(err, toolcache.ErrNoReceipt) {
 		return nil, i.notOwned(tool, err)
 	}
@@ -80,13 +94,7 @@ func (i *installer) uninstall(ctx context.Context, tool string, check bool) (*un
 	if check {
 		return res, nil
 	}
-
-	store, unlock, err := i.store.Lock(ctx, waitNotice)
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
-	out, err := store.Uninstall(tool, i.undoSetup)
+	out, err := store.Uninstall(tool, i.setup.Undo(ctx, tool))
 	if err != nil {
 		return nil, fmt.Errorf("uninstall %s: %w", tool, err)
 	}

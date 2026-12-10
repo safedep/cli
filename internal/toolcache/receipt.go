@@ -78,6 +78,9 @@ var (
 	ErrReceiptTooNew = errors.New("toolcache: receipt format is newer than this CLI")
 	// ErrNoReceipt is returned when the CLI has no receipt for a tool.
 	ErrNoReceipt = errors.New("toolcache: no receipt")
+	// ErrReceiptChanged is returned when the receipt no longer names the
+	// version that the caller read before, because another run changed it.
+	ErrReceiptChanged = errors.New("toolcache: another run changed the receipt")
 	// ErrNotOwned is returned when a path that the CLI would write holds a
 	// file that another owner placed. The CLI never follows or replaces such
 	// a path.

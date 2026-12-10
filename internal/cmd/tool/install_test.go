@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -19,10 +20,12 @@ import (
 	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/cli/internal/cloudmode"
 	"github.com/safedep/cli/internal/config"
+	"github.com/safedep/cli/internal/orchestrator"
 	"github.com/safedep/cli/internal/testutil/pkghost"
 	"github.com/safedep/cli/internal/toolcache"
 	"github.com/safedep/cli/internal/toolowner"
 	"github.com/safedep/cli/internal/toolrelease"
+	"github.com/safedep/cli/internal/toolsetup"
 )
 
 func testInstaller(t *testing.T, h *pkghost.Host, shell string) *installer {
@@ -37,16 +40,32 @@ func testInstaller(t *testing.T, h *pkghost.Host, shell string) *installer {
 	}
 	client := toolrelease.NewClient(h.URL(), toolrelease.NewHTTPFetcher(h.Client()), h.Verifier(),
 		toolrelease.Dirs{Cache: t.TempDir(), State: filepath.Dir(layout.Tools)})
+	store := toolcache.New(layout)
 	return &installer{
 		userScope: func() error { return nil },
 		newClient: func(context.Context) (*toolrelease.Client, error) { return client, nil },
-		store:     toolcache.New(layout),
+		store:     store,
 		layout:    layout,
 		env:       toolowner.Env{GOOS: "linux", Home: home},
-		undoSetup: noSetupUndo,
+		setup:     toolsetup.New(store, layout, &fakeRunner{}, nil),
 		platform:  "linux/amd64",
 		tempDir:   t.TempDir(),
 	}
+}
+
+// fakeRunner stands for the setup commands of the tools. It fails each
+// command whose arguments are in fail, with exit code 1.
+type fakeRunner struct {
+	calls [][]string
+	fail  [][]string
+}
+
+func (f *fakeRunner) Run(_ context.Context, c orchestrator.Command) (orchestrator.Result, error) {
+	f.calls = append(f.calls, c.Args)
+	if slices.ContainsFunc(f.fail, func(args []string) bool { return slices.Equal(args, c.Args) }) {
+		return orchestrator.Result{}, &orchestrator.ExitError{Command: c.String(), ExitCode: 1}
+	}
+	return orchestrator.Result{}, nil
 }
 
 func publishPMG(h *pkghost.Host) {

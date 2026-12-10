@@ -252,10 +252,10 @@ func (s *Store) RecordSetup(tool string, args []string) error {
 	return err
 }
 
-// RecordSuite sets the suite of the receipt of tool. It writes nothing when
-// the receipt has it. The caller checks that the suite names the version of
-// the receipt.
-func (s *Store) RecordSuite(tool, suite string) error {
+// RecordSuite sets the suite of the receipt of tool when the receipt names
+// version. It returns ErrReceiptChanged when another run changed the version.
+// The caller checks that the suite names that version.
+func (s *Store) RecordSuite(tool, version, suite string) error {
 	if err := checkSuite(suite); err != nil {
 		return err
 	}
@@ -267,6 +267,9 @@ func (s *Store) RecordSuite(tool, suite string) error {
 	r, err := s.Receipt(tool)
 	if err != nil {
 		return err
+	}
+	if r.Version != version {
+		return fmt.Errorf("%w: %s is at %s, not %s", ErrReceiptChanged, tool, r.Version, version)
 	}
 	r.Suite = suite
 	r.Format = ReceiptFormat

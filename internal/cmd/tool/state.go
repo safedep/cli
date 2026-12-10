@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -151,12 +152,8 @@ func (i *inspector) tool(m *schema.Manifest, name string) (toolState, error) {
 	}
 
 	switch {
-	case s.receipt != nil && own >= 0:
-		s.Integrity = integrityVerified
-	case s.receipt != nil && containsPath(copies, s.Path):
-		s.Integrity = integrityTampered
 	case s.receipt != nil:
-		s.Integrity = integrityMissing
+		s.Integrity = integrity(*s.receipt, copies)
 	case len(copies) > 0:
 		s.Owner, s.Path = string(copies[0].Owner), copies[0].Path
 	}
@@ -204,6 +201,18 @@ func linkPath(r toolcache.Receipt) string {
 		}
 	}
 	return ""
+}
+
+// integrity compares the receipt of a tool with the copies on PATH and in
+// the link folder.
+func integrity(r toolcache.Receipt, copies []toolowner.Copy) string {
+	switch {
+	case slices.ContainsFunc(copies, func(c toolowner.Copy) bool { return c.Owner == toolowner.OwnerSafedep }):
+		return integrityVerified
+	case containsPath(copies, linkPath(r)):
+		return integrityTampered
+	}
+	return integrityMissing
 }
 
 func containsPath(copies []toolowner.Copy, path string) bool {

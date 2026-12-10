@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/safedep/dry/release/schema"
 	"github.com/safedep/dry/tui/table"
+	"github.com/safedep/dry/usefulerror"
 	"github.com/spf13/cobra"
 
 	"github.com/safedep/cli/internal/app"
@@ -19,7 +21,17 @@ import (
 	clitui "github.com/safedep/cli/internal/tui"
 )
 
-const changeNotInstalled = "not_installed"
+const (
+	changeNotInstalled = "not_installed"
+	// changeRepair installs the version of the receipt again, because its link or its binary is gone.
+	changeRepair = "repair"
+	// changeSkipped is a tool that another run changed after the plan.
+	changeSkipped = "skipped"
+)
+
+// CodeSuiteRollback is the issue code of an update that refused a manifest
+// whose suite is older than the base suite.
+const CodeSuiteRollback = "SUITE_ROLLBACK"
 
 func updateCmd(a *app.App) *cobra.Command {
 	var check bool
@@ -62,8 +74,11 @@ type toolPlan struct {
 	From   string `json:"from"`
 	To     string `json:"to"`
 	Action string `json:"action"`
+	Note   string `json:"note,omitempty"`
 	// OwnerSteps are the commands of the owner of a tool that safedep does not own.
 	OwnerSteps []string `json:"owner_steps,omitempty"`
+
+	missing bool
 }
 
 func planChange(owner, from, to string) string {
@@ -83,7 +98,10 @@ func planChange(owner, from, to string) string {
 }
 
 func (i *installer) update(ctx context.Context, check bool) (*planResult, error) {
-	plans, owned, err := i.owned()
+	if err := i.userScope(); err != nil {
+		return nil, err
+	}
+	plans, owned, base, err := i.owned()
 	if err != nil {
 		return nil, err
 	}
@@ -91,71 +109,157 @@ func (i *installer) update(ctx context.Context, check bool) (*planResult, error)
 	if err != nil {
 		return nil, err
 	}
+	// A replayed old manifest, for example after a person deleted the floor
+	// record, must not move the tools back.
+	if toolrelease.Older(m.Suite, base) {
+		return nil, &suiteRollbackError{Manifest: m.Suite, Base: base}
+	}
 	res := &planResult{Check: check, Suite: m.Suite, Tools: plans, PathChanged: []string{}}
 	for n := range res.Tools {
 		p := &res.Tools[n]
 		p.To, _ = toolrelease.Latest(m, p.Name)
 		p.Action = planChange(p.Owner, p.From, p.To)
-		if p.Owner == "" {
+		switch {
+		case p.Owner == "":
 			p.Action = changeNotInstalled
+		case p.Action == changeDowngrade:
+			p.Note = fmt.Sprintf("The suite names %s. tool update does not move a tool to a lower version.", p.To)
+			p.Action, p.To = changeNone, p.From
+		}
+		if p.Action == changeNone && p.missing {
+			p.Action = changeRepair
 		}
 	}
 	if check {
 		return res, nil
 	}
 	for n := range res.Tools {
-		p := &res.Tools[n]
-		switch p.Action {
-		case changeUpdate, changeDowngrade:
-			placed, err := i.place(ctx, client, m, p.Name, "")
-			if err != nil {
-				return nil, err
-			}
-			p.To = placed.Version
-			res.PathChanged = appendNew(res.PathChanged, placed.PathChanged...)
-		case changeNone:
-			// The version stays, so the receipt moves to the new suite alone.
-			if m.Tools[p.Name].Version == p.To {
-				if err := i.store.RecordSuite(p.Name, m.Suite); err != nil {
-					return nil, err
-				}
-			}
+		if err := i.apply(ctx, client, m, &res.Tools[n], res); err != nil {
+			return nil, err
 		}
 	}
 	return res, nil
 }
 
+func (i *installer) apply(ctx context.Context, client *toolrelease.Client, m schema.Manifest, p *toolPlan, res *planResult) error {
+	var version string
+	switch p.Action {
+	case changeUpdate:
+	case changeRepair:
+		version = p.From
+	case changeNone:
+		if m.Tools[p.Name].Version != p.From {
+			return nil
+		}
+		// The version stays, so the receipt moves to the new suite alone.
+		err := i.store.RecordSuite(p.Name, p.From, m.Suite)
+		if errors.Is(err, toolcache.ErrReceiptChanged) {
+			p.Action, p.Note = changeSkipped, noteChanged
+			return nil
+		}
+		return err
+	default:
+		return nil
+	}
+	placed, kept, err := i.place(ctx, client, m, p.Name, version, keepUnless(p.Action, p.From))
+	if err != nil {
+		return err
+	}
+	switch kept {
+	case "":
+		p.To = placed.Version
+		res.PathChanged = appendNew(res.PathChanged, placed.PathChanged...)
+	case changeSkipped:
+		p.Action, p.To, p.Note = changeSkipped, p.From, noteChanged
+	default:
+		p.Action, p.To = kept, p.From
+		p.Note = fmt.Sprintf("No newer version than %s has an archive for this platform.", p.From)
+	}
+	return nil
+}
+
+const noteChanged = "Another safedep run changed the tool after the plan."
+
+// keepUnless accepts a release only while the receipt still names from. An
+// update accepts only a higher version, because the fallback of a version
+// with no archive for this platform can give a lower one.
+func keepUnless(action, from string) accept {
+	return func(r *toolcache.Receipt, rel toolcache.Release) string {
+		switch {
+		case r == nil || r.Version != from:
+			return changeSkipped
+		case action == changeUpdate && !toolrelease.Older(from, rel.Version):
+			return changeNone
+		}
+		return ""
+	}
+}
+
 // owned returns a plan row for each tool of the catalog with its owner and
-// installed version, and the tools that safedep owns. It reads local files only.
-func (i *installer) owned() ([]toolPlan, []string, error) {
+// installed version, the tools that safedep owns, and the base suite. It
+// reads local files only.
+func (i *installer) owned() ([]toolPlan, []string, string, error) {
 	finder := i.owners()
 	var plans []toolPlan
 	var owned []string
+	base := ""
 	for _, name := range toolrelease.Tools() {
 		p := toolPlan{Name: name}
 		r, err := i.store.Receipt(name)
-		switch {
-		case err == nil:
+		if err != nil && !errors.Is(err, toolcache.ErrNoReceipt) {
+			return nil, nil, "", err
+		}
+		copies, ferr := finder.Find(name)
+		if ferr != nil {
+			return nil, nil, "", ferr
+		}
+		if err == nil {
 			p.Owner, p.From = string(toolowner.OwnerSafedep), r.Version
+			p.missing = integrity(r, copies) == integrityMissing
 			owned = append(owned, name)
-		case errors.Is(err, toolcache.ErrNoReceipt):
-			copies, err := finder.Find(name)
-			if err != nil {
-				return nil, nil, err
+			if r.Suite != "" && (base == "" || toolrelease.Older(base, r.Suite)) {
+				base = r.Suite
 			}
-			if len(copies) > 0 {
-				p.Owner = string(copies[0].Owner)
-			}
-			for _, c := range copies {
-				p.OwnerSteps = append(p.OwnerSteps, c.Steps...)
-			}
-		default:
-			return nil, nil, err
+			plans = append(plans, p)
+			continue
+		}
+		if len(copies) > 0 {
+			p.Owner = string(copies[0].Owner)
+		}
+		for _, c := range copies {
+			p.OwnerSteps = append(p.OwnerSteps, c.Steps...)
 		}
 		plans = append(plans, p)
 	}
-	return plans, owned, nil
+	return plans, owned, base, nil
 }
+
+type suiteRollbackError struct {
+	Manifest string
+	Base     string
+}
+
+var _ usefulerror.UsefulError = (*suiteRollbackError)(nil)
+
+func (e *suiteRollbackError) Error() string { return e.HumanError() }
+
+func (e *suiteRollbackError) HumanError() string {
+	return fmt.Sprintf("The tool manifest names suite %s, which is older than the base suite %s of the installed tools. safedep changed nothing.", e.Manifest, e.Base)
+}
+
+func (e *suiteRollbackError) Help() string {
+	return "A mirror or a proxy can serve an old manifest. Check the network path to the SafeDep package host, then run the command again."
+}
+
+func (e *suiteRollbackError) AdditionalHelp() string { return "" }
+
+func (e *suiteRollbackError) ReferenceURL() string { return "" }
+
+func (e *suiteRollbackError) Code() string { return CodeSuiteRollback }
+
+func (e *suiteRollbackError) ExitCode() int { return toolowner.ExitCodeRefused }
+
+func (e *suiteRollbackError) Refusal() {}
 
 func appendNew(list []string, items ...string) []string {
 	for _, item := range items {
@@ -176,6 +280,9 @@ func (r *planResult) RenderTable() string {
 	for _, t := range r.Tools {
 		rows = append(rows, []string{t.Name, ownerLabel(t.Owner), cloudpolicy.EmptyDash(t.From),
 			cloudpolicy.EmptyDash(t.To), actionLabel(t.Action, r.Check)})
+		if t.Note != "" {
+			notes = append(notes, t.Name+": "+t.Note)
+		}
 		if t.Action == changeOtherOwner {
 			note := fmt.Sprintf("safedep does not change %s. Its owner is %s.", t.Name, t.Owner)
 			if len(t.OwnerSteps) > 0 {
@@ -209,6 +316,8 @@ func actionLabel(action string, check bool) string {
 		return "not installed"
 	case changeNotInSuite:
 		return "not in the suite"
+	case changeSkipped:
+		return "skipped"
 	}
 	if check {
 		return action
@@ -221,9 +330,9 @@ func (r *planResult) RenderPlain() string {
 	b.WriteString(clitui.PlainRow("check", fmt.Sprint(r.Check)) + "\n")
 	b.WriteString(clitui.PlainRow("suite", r.Suite) + "\n")
 	b.WriteString(clitui.PlainRow("path_changed", strings.Join(r.PathChanged, ",")) + "\n")
-	b.WriteString("tool\towner\tfrom\tto\taction\towner_steps")
+	b.WriteString("tool\towner\tfrom\tto\taction\tnote\towner_steps")
 	for _, t := range r.Tools {
-		b.WriteString("\n" + clitui.PlainRow(t.Name, t.Owner, t.From, t.To, t.Action, strings.Join(t.OwnerSteps, ",")))
+		b.WriteString("\n" + clitui.PlainRow(t.Name, t.Owner, t.From, t.To, t.Action, t.Note, strings.Join(t.OwnerSteps, ",")))
 	}
 	return b.String()
 }

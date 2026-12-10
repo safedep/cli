@@ -130,7 +130,7 @@ func toolByName(t *testing.T, tools []toolState, name string) toolState {
 func TestListReportsTheOwnerVersionAndManifestStateOfEachTool(t *testing.T) {
 	layout, bin := userHome(t)
 	installLocal(t, layout, "pmg", "0.37.0")
-	require.NoError(t, toolcache.New(layout).RecordSuite("pmg", "26.11.2"))
+	require.NoError(t, toolcache.New(layout).RecordSuite("pmg", "0.37.0", "26.11.2"))
 	shadow := placeForeign(t, bin, "pmg")
 	foreignVet := placeForeign(t, bin, "vet")
 	m := cacheManifest(t, layout)

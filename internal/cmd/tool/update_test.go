@@ -3,6 +3,7 @@ package tool
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -12,12 +13,15 @@ import (
 
 	"github.com/safedep/dry/release/schema"
 	"github.com/safedep/dry/tui/output"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/cli/internal/cloudmode"
 	"github.com/safedep/cli/internal/testutil/pkghost"
 	"github.com/safedep/cli/internal/toolcache"
+	"github.com/safedep/cli/internal/toolinstall"
 	"github.com/safedep/cli/internal/toolowner"
 )
 
@@ -96,9 +100,9 @@ func TestUpdateMovesOwnedToolsAndLeavesOtherOwners(t *testing.T) {
 		Check: false,
 		Suite: "26.12.2",
 		Tools: []toolPlan{
-			{Name: "pmg", Owner: "safedep", From: "0.37.0", To: "0.38.0", Action: changeUpdate},
+			{Name: "pmg", Owner: "safedep", From: "0.37.0", To: "0.38.0", Action: toolinstall.ChangeUpdate},
 			{Name: "safedep", Action: changeNotInstalled},
-			{Name: "vet", Owner: "external", To: "1.0.0", Action: changeOtherOwner, OwnerSteps: []string{"rm '" + vet + "'"}},
+			{Name: "vet", Owner: "external", To: "1.0.0", Action: toolinstall.ChangeOtherOwner, OwnerSteps: []string{"rm '" + vet + "'"}},
 		},
 		PathChanged: []string{},
 	}, res)
@@ -127,7 +131,7 @@ func TestUpdateMovesTheSuiteOfAToolThatIsCurrent(t *testing.T) {
 	res, err := inst.update(context.Background(), false)
 
 	require.NoError(t, err)
-	assert.Equal(t, toolPlan{Name: "pmg", Owner: "safedep", From: "0.38.0", To: "0.38.0", Action: changeNone}, res.Tools[0])
+	assert.Equal(t, toolPlan{Name: "pmg", Owner: "safedep", From: "0.38.0", To: "0.38.0", Action: toolinstall.ChangeNone}, res.Tools[0])
 	r, err := inst.Store.Receipt("pmg")
 	require.NoError(t, err)
 	assert.Equal(t, "26.12.2", r.Suite)
@@ -179,7 +183,7 @@ func TestUpdateKeepsAToolWhenOnlyALowerVersionHasAnArchive(t *testing.T) {
 
 	require.NoError(t, err)
 	pmg := res.Tools[0]
-	assert.Equal(t, changeNone, pmg.Action)
+	assert.Equal(t, toolinstall.ChangeNone, pmg.Action)
 	assert.Equal(t, "0.37.0", pmg.To)
 	assert.NotEmpty(t, pmg.Note)
 	r, err := inst.Store.Receipt("pmg")
@@ -204,7 +208,7 @@ func TestUpdateNeverMovesAToolToALowerVersion(t *testing.T) {
 
 	require.NoError(t, err)
 	pmg := res.Tools[0]
-	assert.Equal(t, changeNone, pmg.Action)
+	assert.Equal(t, toolinstall.ChangeNone, pmg.Action)
 	assert.Equal(t, "0.38.0", pmg.To)
 	assert.Contains(t, pmg.Note, "0.37.0")
 	target, err := os.Readlink(filepath.Join(inst.Layout.Links, "pmg"))
@@ -213,27 +217,40 @@ func TestUpdateNeverMovesAToolToALowerVersion(t *testing.T) {
 }
 
 // Without the floor record a host can replay an old signed manifest. Its
-// suite is older than the base suite of the receipts.
+// suite is older than the base suite of the receipts. A month with a leading
+// zero is not a semantic version, so the compare must not fail open on it.
 func TestUpdateRefusesAManifestOlderThanTheBaseSuite(t *testing.T) {
-	h := pkghost.New(t)
-	publishSuite(h, 4, "26.12.1", "0.37.0")
-	inst := testInstaller(t, h, "zsh")
-	_, err := inst.install(context.Background(), installInput{Tool: "pmg"})
-	require.NoError(t, err)
-	publishSuite(h, 5, "26.12.2", "0.38.0", "0.37.0")
-	_, err = inst.update(context.Background(), false)
-	require.NoError(t, err)
-	require.NoError(t, os.Remove(filepath.Join(filepath.Dir(inst.Layout.Tools), "manifest", "stable.json")))
-	publishSuite(h, 4, "26.12.1", "0.37.0")
-	before := snapshot(t, inst.Layout.Tools, inst.Layout.Links)
+	tests := []struct {
+		name     string
+		old, new string
+	}{
+		{name: "an older serial in the same month", old: "26.12.1", new: "26.12.2"},
+		{name: "a base suite with a zero-padded month", old: "26.12.9", new: "27.01.1"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := pkghost.New(t)
+			publishSuite(h, 4, tc.old, "0.37.0")
+			inst := testInstaller(t, h, "zsh")
+			_, err := inst.install(context.Background(), installInput{Tool: "pmg"})
+			require.NoError(t, err)
+			publishSuite(h, 5, tc.new, "0.38.0", "0.37.0")
+			_, err = inst.update(context.Background(), false)
+			require.NoError(t, err)
+			require.NoError(t, os.Remove(filepath.Join(filepath.Dir(inst.Layout.Tools), "manifest", "stable.json")))
+			publishSuite(h, 4, tc.old, "0.37.0")
+			before := snapshot(t, inst.Layout.Tools, inst.Layout.Links)
 
-	_, err = inst.update(context.Background(), false)
+			_, err = inst.update(context.Background(), false)
 
-	var rollback *suiteRollbackError
-	require.ErrorAs(t, err, &rollback)
-	assert.Equal(t, CodeSuiteRollback, rollback.Code())
-	assert.Equal(t, toolowner.ExitCodeRefused, exitCodeOf(t, err))
-	assert.Equal(t, before, snapshot(t, inst.Layout.Tools, inst.Layout.Links))
+			var rollback *suiteRollbackError
+			require.ErrorAs(t, err, &rollback)
+			assert.Equal(t, CodeSuiteRollback, rollback.Code())
+			assert.Equal(t, tc.new, rollback.Base)
+			assert.Equal(t, toolowner.ExitCodeRefused, exitCodeOf(t, err))
+			assert.Equal(t, before, snapshot(t, inst.Layout.Tools, inst.Layout.Links))
+		})
+	}
 }
 
 // --check is how a person or an agent sees the change before it happens.
@@ -266,7 +283,7 @@ func TestCheckPrintsThePlanAndChangesNoToolFile(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, res.Check)
 			assert.Equal(t, "26.12.2", res.Suite)
-			assert.Contains(t, res.Tools, toolPlan{Name: "pmg", Owner: "safedep", From: "0.37.0", To: "0.38.0", Action: changeUpdate})
+			assert.Contains(t, res.Tools, toolPlan{Name: "pmg", Owner: "safedep", From: "0.37.0", To: "0.38.0", Action: toolinstall.ChangeUpdate})
 			assert.Equal(t, before, snapshot(t, inst.Layout.Tools, inst.Layout.Links))
 			after, err := os.ReadFile(filepath.Join(inst.Layout.Home, ".zshrc"))
 			require.NoError(t, err)
@@ -337,6 +354,36 @@ func TestLifecycleCommandsRefuseOnAManagedEndpoint(t *testing.T) {
 				assert.Equal(t, before, snapshot(t, inst.Layout.Tools, inst.Layout.Links))
 			})
 		}
+	}
+}
+
+// The managed check comes first in each command. A missing home folder or a
+// scheduler that fails to start must not hide the refusal with exit code 1.
+func TestLifecycleCommandsCheckTheManagedEndpointFirst(t *testing.T) {
+	tests := []struct {
+		name   string
+		newCmd func(*app.App) *cobra.Command
+		args   []string
+	}{
+		{name: "tool install", newCmd: installCmd, args: []string{"pmg"}},
+		{name: "tool update", newCmd: updateCmd},
+		{name: "tool uninstall", newCmd: uninstallCmd, args: []string{"pmg"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, k := range []string{"HOME", "USERPROFILE", "LOCALAPPDATA"} {
+				t.Setenv(k, "")
+			}
+			prev := userScope
+			userScope = func() error { return &cloudmode.ManagedEndpointError{Source: "/etc/safedep/cloud.yml"} }
+			t.Cleanup(func() { userScope = prev })
+
+			err := runJSON(t, tc.newCmd, &struct{}{}, tc.args...)
+
+			var managed *cloudmode.ManagedEndpointError
+			require.ErrorAs(t, err, &managed)
+			assert.Equal(t, toolowner.ExitCodeRefused, exitCodeOf(t, err))
+		})
 	}
 }
 
@@ -429,4 +476,94 @@ func TestUninstallReadsTheReceiptUnderTheLock(t *testing.T) {
 	require.NoError(t, r.err)
 	assert.Equal(t, "0.39.0", r.res.Version)
 	assert.Contains(t, r.res.Removed, filepath.Join(inst.Layout.Tools, "pmg", "0.39.0", "pmg"))
+}
+
+// A move of the suite alone also writes a receipt under the lock. Without a
+// line on stderr the wait seems to hang.
+func TestUpdateOfTheSuiteAloneWaitsForAnotherRunAndSaysSo(t *testing.T) {
+	h := pkghost.New(t)
+	publishSuite(h, 4, "26.12.1", "0.38.0")
+	inst := testInstaller(t, h, "zsh")
+	_, err := inst.install(context.Background(), installInput{Tool: "pmg"})
+	require.NoError(t, err)
+	publishSuite(h, 5, "26.12.2", "0.38.0")
+	type result struct {
+		res *planResult
+		err error
+	}
+	done := make(chan result, 1)
+
+	holdLock(t, inst, func() {
+		res, err := inst.update(context.Background(), false)
+		done <- result{res, err}
+	}, func(store *toolcache.Store) { installOther(t, store, "0.39.0") })
+
+	r := <-done
+	require.NoError(t, r.err)
+	assert.Equal(t, changeSkipped, r.res.Tools[0].Action)
+	receipt, err := inst.Store.Receipt("pmg")
+	require.NoError(t, err)
+	assert.Equal(t, "0.39.0", receipt.Version)
+}
+
+// The suite need not allow a version above it. A repair of such a version
+// would be refused after other tools changed.
+func TestUpdateDoesNotRepairAToolAboveTheVersionOfTheSuite(t *testing.T) {
+	h := pkghost.New(t)
+	publishSuite(h, 4, "26.12.1", "0.37.0")
+	inst := testInstaller(t, h, "zsh")
+	_, err := inst.install(context.Background(), installInput{Tool: "pmg"})
+	require.NoError(t, err)
+	src := filepath.Join(t.TempDir(), "vet")
+	require.NoError(t, os.WriteFile(src, []byte("#!/bin/sh\necho vet 1.1.0\n"), 0o600))
+	_, err = inst.Store.Install(toolcache.Release{Tool: "vet", Version: "1.1.0", Suite: "26.12.1",
+		Files: []toolcache.File{{Name: "vet", Source: src, Link: true}}})
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(filepath.Join(inst.Layout.Links, "vet")))
+	publishSuite(h, 5, "26.12.2", "0.38.0", "0.37.0")
+
+	res, err := inst.update(context.Background(), false)
+
+	require.NoError(t, err)
+	assert.Equal(t, toolPlan{Name: "pmg", Owner: "safedep", From: "0.37.0", To: "0.38.0", Action: toolinstall.ChangeUpdate}, res.Tools[0])
+	vet := res.Tools[2]
+	assert.Equal(t, toolinstall.ChangeNone, vet.Action)
+	assert.Equal(t, "1.1.0", vet.To)
+	assert.Contains(t, vet.Note, "safedep tool install vet")
+	r, err := inst.Store.Receipt("vet")
+	require.NoError(t, err)
+	assert.Equal(t, "1.1.0", r.Version)
+}
+
+// When a later tool fails, a person must still see the tools that changed
+// before it. The exit code says that the command changed files.
+func TestUpdateReturnsTheToolsThatChangedBeforeAFailure(t *testing.T) {
+	h := pkghost.New(t)
+	publishSuite(h, 4, "26.12.1", "0.37.0")
+	inst := testInstaller(t, h, "zsh")
+	_, err := inst.install(context.Background(), installInput{Tool: "pmg"})
+	require.NoError(t, err)
+	src := filepath.Join(t.TempDir(), "vet")
+	require.NoError(t, os.WriteFile(src, []byte("#!/bin/sh\necho vet 0.9.0\n"), 0o600))
+	_, err = inst.Store.Install(toolcache.Release{Tool: "vet", Version: "0.9.0", Files: []toolcache.File{{Name: "vet", Source: src, Link: true}}})
+	require.NoError(t, err)
+	// The vet entry of this suite names an archive of pmg, which the catalog pin of vet refuses.
+	publishSuite(h, 5, "26.12.2", "0.38.0", "0.37.0")
+
+	res, err := inst.update(context.Background(), false)
+
+	var partial *partialUpdateError
+	require.ErrorAs(t, err, &partial)
+	assert.Equal(t, "vet", partial.Tool)
+	var refusal interface{ Refusal() }
+	assert.False(t, errors.As(err, &refusal), "exit code 1, because tools changed")
+	require.NotNil(t, res)
+	assert.Equal(t, []toolPlan{
+		{Name: "pmg", Owner: "safedep", From: "0.37.0", To: "0.38.0", Action: toolinstall.ChangeUpdate},
+		{Name: "safedep", Action: changeNotInstalled},
+		{Name: "vet", Owner: "safedep", From: "0.9.0", To: "1.0.0", Action: changeFailed},
+	}, res.Tools)
+	r, err := inst.Store.Receipt("pmg")
+	require.NoError(t, err)
+	assert.Equal(t, "0.38.0", r.Version)
 }

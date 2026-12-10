@@ -14,6 +14,7 @@ import (
 	"github.com/safedep/cli/internal/toolcache"
 	"github.com/safedep/cli/internal/toolinstall"
 	"github.com/safedep/cli/internal/toolowner"
+	"github.com/safedep/cli/internal/toolrelease"
 	"github.com/safedep/cli/internal/toolsetup"
 	clitui "github.com/safedep/cli/internal/tui"
 )
@@ -27,11 +28,7 @@ func uninstallCmd(a *app.App) *cobra.Command {
 			"or a managed endpoint, stops the command with exit code 3.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			layout, err := toolcache.UserLayout()
-			if err != nil {
-				return err
-			}
-			inst, err := newInstaller(layout)
+			inst, err := userInstaller()
 			if err != nil {
 				return err
 			}
@@ -47,35 +44,30 @@ func uninstallCmd(a *app.App) *cobra.Command {
 }
 
 type uninstallResult struct {
-	Tool    string `json:"tool"`
-	Version string `json:"version"`
-	Check   bool   `json:"check"`
-	// Removed holds the paths that the command removed, or with Check the
-	// paths that the receipt names.
-	Removed []string   `json:"removed"`
-	Kept    []string   `json:"kept"`
-	Setup   [][]string `json:"setup"`
+	Tool     string     `json:"tool"`
+	Version  string     `json:"version"`
+	Check    bool       `json:"check"`
+	Removed  []string   `json:"removed"`
+	Kept     []string   `json:"kept"`
+	Leftover []string   `json:"leftover"`
+	Setup    [][]string `json:"setup"`
 }
 
 func (i *installer) uninstall(ctx context.Context, tool string, check bool) (*uninstallResult, error) {
 	if err := i.UserScope(); err != nil {
 		return nil, err
 	}
-	if err := checkCatalogTool(tool); err != nil {
+	if err := toolrelease.CheckTool(tool); err != nil {
 		return nil, err
 	}
 	// A tool of another owner refuses before the lock, which creates the tool cache.
-	if _, err := i.Store.Receipt(tool); errors.Is(err, toolcache.ErrNoReceipt) {
+	r, err := i.Store.Receipt(tool)
+	switch {
+	case errors.Is(err, toolcache.ErrNoReceipt):
 		return nil, i.notOwned(tool, err)
-	}
-	if check {
-		r, err := i.Store.Receipt(tool)
-		if errors.Is(err, toolcache.ErrNoReceipt) {
-			return nil, i.notOwned(tool, err)
-		}
-		if err != nil {
-			return nil, err
-		}
+	case err != nil:
+		return nil, err
+	case check:
 		res := newUninstallResult(r, true)
 		for n := len(r.Actions) - 1; n >= 0; n-- {
 			if a := r.Actions[n]; a.Kind != toolcache.ActionSetup {
@@ -91,14 +83,20 @@ func (i *installer) uninstall(ctx context.Context, tool string, check bool) (*un
 	if err != nil {
 		return nil, err
 	}
-	res := newUninstallResult(r, false)
-	res.Removed = append(res.Removed, out.Removed...)
-	res.Kept = append(res.Kept, out.Kept...)
-	return res, nil
+	return uninstalled(r, out), nil
 }
 
 func newUninstallResult(r toolcache.Receipt, check bool) *uninstallResult {
-	return &uninstallResult{Tool: r.Tool, Version: r.Version, Check: check, Removed: []string{}, Kept: []string{}, Setup: toolsetup.SetupActions(r)}
+	return &uninstallResult{Tool: r.Tool, Version: r.Version, Check: check, Removed: []string{}, Kept: []string{},
+		Leftover: []string{}, Setup: toolsetup.SetupActions(r)}
+}
+
+func uninstalled(r toolcache.Receipt, out toolcache.UninstallResult) *uninstallResult {
+	res := newUninstallResult(r, false)
+	res.Removed = append(res.Removed, out.Removed...)
+	res.Kept = append(res.Kept, out.Kept...)
+	res.Leftover = append(res.Leftover, out.Leftover...)
+	return res
 }
 
 func (i *installer) notOwned(tool string, cause error) error {
@@ -125,7 +123,7 @@ func (r *uninstallResult) RenderTable() string {
 	if r.Check {
 		fmt.Fprintf(&b, "safedep would remove %s %s and its receipt. Nothing changed.", r.Tool, r.Version)
 		for _, args := range r.Setup {
-			fmt.Fprintf(&b, "\nUndo: %s %s", r.Tool, strings.Join(args, " "))
+			fmt.Fprintf(&b, "\nUndo the setup step: %s %s", r.Tool, strings.Join(args, " "))
 		}
 		for _, p := range r.Removed {
 			fmt.Fprintf(&b, "\nRemove: %s", p)
@@ -135,6 +133,9 @@ func (r *uninstallResult) RenderTable() string {
 	fmt.Fprintf(&b, "%s %s is uninstalled.", r.Tool, r.Version)
 	if len(r.Kept) > 0 {
 		fmt.Fprintf(&b, "\nsafedep kept these paths, because it did not place what they hold now: %s", strings.Join(r.Kept, ", "))
+	}
+	if len(r.Leftover) > 0 {
+		fmt.Fprintf(&b, "\nThe running safedep holds these copies. Delete them after safedep exits: %s", strings.Join(r.Leftover, ", "))
 	}
 	return clitui.EscapeText(b.String())
 }
@@ -150,6 +151,7 @@ func (r *uninstallResult) RenderPlain() string {
 		clitui.PlainRow("check", fmt.Sprint(r.Check)),
 		clitui.PlainRow("removed", strings.Join(r.Removed, ",")),
 		clitui.PlainRow("kept", strings.Join(r.Kept, ",")),
+		clitui.PlainRow("leftover", strings.Join(r.Leftover, ",")),
 		clitui.PlainRow("setup", strings.Join(setup, ",")),
 	}, "\n")
 }

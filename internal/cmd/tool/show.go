@@ -14,6 +14,7 @@ import (
 
 	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/cli/internal/toolcache"
+	"github.com/safedep/cli/internal/toolrelease"
 	"github.com/safedep/cli/internal/toolstate"
 	clitui "github.com/safedep/cli/internal/tui"
 )
@@ -25,7 +26,7 @@ func showCmd(a *app.App) *cobra.Command {
 		Long:  "Show the receipt, the manifest state and each copy of one SafeDep tool for the current user. The command reads local files only.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := checkCatalogTool(args[0]); err != nil {
+			if err := toolrelease.CheckTool(args[0]); err != nil {
 				return err
 			}
 			insp, err := toolstate.NewInspector()

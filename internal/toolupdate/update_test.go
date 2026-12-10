@@ -121,20 +121,32 @@ func TestNoticeShowsANewCLIOnceADay(t *testing.T) {
 }
 
 // An agent, a script or a managed endpoint must not get text on stderr that
-// it did not ask for. A check that fails must not show an offer it cannot back.
+// it did not ask for, and a managed endpoint gets no new file in the home
+// folder. A check that fails must not show an offer it cannot back. The CLI
+// that tool update just moved still runs as the old version until it exits.
 func TestNoticeStaysQuiet(t *testing.T) {
 	tests := []struct {
-		name       string
-		jsonOutput bool
-		setup      func(t *testing.T)
-		noManifest bool
+		name          string
+		jsonOutput    bool
+		setup         func(t *testing.T, layout toolcache.Layout)
+		noManifest    bool
+		writesNothing bool
 	}{
-		{name: "in agent mode", setup: func(*testing.T) { output.SetMode(output.Agent) }},
-		{name: "with JSON output", jsonOutput: true},
-		{name: "with no terminal on stderr", setup: func(t *testing.T) { set(t, &stderrIsTerminal, func() bool { return false }) }},
-		{name: "on a managed endpoint", setup: func(t *testing.T) { set(t, &managedEndpoint, func() bool { return true }) }},
-		{name: "for a build without a release version", setup: func(*testing.T) { version.Version = unstamped }},
+		{name: "in agent mode", setup: func(*testing.T, toolcache.Layout) { output.SetMode(output.Agent) }, writesNothing: true},
+		{name: "with JSON output", jsonOutput: true, writesNothing: true},
+		{name: "with no terminal on stderr", setup: func(t *testing.T, _ toolcache.Layout) {
+			set(t, &stderrIsTerminal, func() bool { return false })
+		}, writesNothing: true},
+		{name: "on a managed endpoint", setup: func(t *testing.T, _ toolcache.Layout) {
+			set(t, &managedEndpoint, func() bool { return true })
+		}, writesNothing: true},
+		{name: "for a build without a release version", setup: func(*testing.T, toolcache.Layout) { version.Version = unstamped }, writesNothing: true},
 		{name: "when the check fails", noManifest: true},
+		{name: "right after tool update moved the copy in the user tool cache", setup: func(t *testing.T, layout toolcache.Layout) {
+			installLocal(t, layout, "safedep", "1.1.0")
+			link := filepath.Join(layout.Links, binName("safedep"))
+			set(t, &executable, func() (string, error) { return link, nil })
+		}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -143,10 +155,15 @@ func TestNoticeStaysQuiet(t *testing.T) {
 				syncManifest(t, layout)
 			}
 			if tc.setup != nil {
-				tc.setup(t)
+				tc.setup(t, layout)
 			}
 
 			assert.Empty(t, runCommand(t, tc.jsonOutput))
+			if tc.writesNothing {
+				dirs, err := toolrelease.UserDirs(layout)
+				require.NoError(t, err)
+				assert.NoFileExists(t, filepath.Join(dirs.Cache, "cli-update.json"))
+			}
 		})
 	}
 }

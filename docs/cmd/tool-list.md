@@ -105,4 +105,4 @@ None.
 | Code | Meaning |
 |------|---------|
 | `0` | The command printed the list. |
-| `1` | A read failed, or `--outdated` found no verified tool manifest in the cache. |
+| `1` | A read failed, `--outdated` found no verified tool manifest in the cache, or a receipt names a suite that is not `<yy>.<mm>.<n>`. |

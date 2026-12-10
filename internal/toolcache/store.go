@@ -233,8 +233,6 @@ func replacedLinks(old, current []Action) []Action {
 	return replaced
 }
 
-// staleActions returns the paths of an earlier install that the new install
-// does not name, in their order.
 func staleActions(old, current []Action) []Action {
 	var stale []Action
 	for _, a := range old {
@@ -466,7 +464,6 @@ func (s *Store) ownsFile(tool string, a Action) (bool, error) {
 	return digest != "" && digest == a.SHA256, nil
 }
 
-// hasEntries reports whether path is a folder that holds at least one entry.
 func hasEntries(path string) bool {
 	entries, err := os.ReadDir(path)
 	return err == nil && len(entries) > 0

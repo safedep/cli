@@ -2,6 +2,7 @@ package tool
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"io"
 	"os"
@@ -349,4 +350,29 @@ func requireRefusalWithoutNetwork(t *testing.T, tool string) {
 	copies, err := toolowner.Finder{Env: env}.Find(tool)
 	require.NoError(t, err)
 	require.NotEmpty(t, copies, "the owner check must find the copy of %s on PATH", tool)
+}
+
+// The receipt records a suite only for the version of that suite, so the plan must not promise more.
+func TestInstallCheckNamesTheSuiteOnlyForTheVersionOfTheSuite(t *testing.T) {
+	tests := []struct {
+		name    string
+		version string
+		want    string
+	}{
+		{name: "the version of the suite", want: "26.12.2"},
+		{name: "an older allowed version", version: "0.37.0"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := pkghost.New(t)
+			publishSuite(h, 5, "26.12.2", "0.38.0", "0.37.0")
+			inst := testInstaller(t, h, "zsh")
+
+			res, err := inst.checkInstall(context.Background(), installInput{Tool: "pmg", Version: tc.version})
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, res.Suite)
+			assert.Equal(t, []toolPlan{{Name: "pmg", To: cmp.Or(tc.version, "0.38.0"), Action: toolinstall.ChangeInstall}}, res.Tools)
+		})
+	}
 }

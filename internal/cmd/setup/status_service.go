@@ -233,7 +233,9 @@ func (s *statusService) tools(ctx context.Context, rep *statusReport) error {
 	if err != nil {
 		return err
 	}
-	rep.Suite.Installed = toolstate.BaseSuite(tools)
+	if rep.Suite.Installed, err = toolstate.BaseSuite(tools); err != nil {
+		return err
+	}
 	updates := toolupdate.Updates{}
 	if m == nil {
 		rep.Issues = append(rep.Issues, statusIssue{Code: issueManifestNotCached,

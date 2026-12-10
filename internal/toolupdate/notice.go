@@ -2,6 +2,7 @@ package toolupdate
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"time"
@@ -19,11 +20,7 @@ import (
 	"github.com/safedep/cli/internal/version"
 )
 
-const (
-	// The manifest is a local file, so a check each hour costs little and
-	// finds a new manifest soon after a sync.
-	checkInterval = time.Hour
-)
+const checkInterval = time.Hour
 
 var (
 	// The longest time that Show waits for the check. A check that ends later
@@ -42,10 +39,11 @@ type Notice struct {
 }
 
 // StartNotice starts the check of the running CLI against the cached tool
-// manifest in the background. It returns nil when a person cannot see the
-// notice: in agent mode, with JSON output, or with no terminal on stderr.
+// manifest in the background. It returns nil and writes nothing when a person
+// cannot see the notice: in agent mode, with JSON output, with no terminal on
+// stderr, or on a managed endpoint.
 func StartNotice(ctx context.Context, jsonOutput bool) *Notice {
-	if jsonOutput || output.CurrentMode() == output.Agent || version.Version == unstamped || !stderrIsTerminal() {
+	if jsonOutput || output.CurrentMode() == output.Agent || version.Version == unstamped || !stderrIsTerminal() || managedEndpoint() {
 		return nil
 	}
 	layout, err := toolcache.UserLayout()
@@ -92,7 +90,8 @@ func (n *Notice) Show() {
 	case <-time.After(refreshWait):
 	}
 	res, ok := n.checker.DueNotice(version.Version)
-	if !ok || managedEndpoint() {
+	// A tool update that just moved the copy in the user tool cache still runs as the old version.
+	if !ok || n.cacheCopyIsLatest(res.LatestVersion) {
 		return
 	}
 	current := strings.TrimPrefix(res.CurrentVersion, "v")
@@ -104,4 +103,15 @@ func (n *Notice) Show() {
 	if err := n.checker.MarkNotified(); err != nil {
 		log.Warnf("toolupdate: record the notice: %v", err)
 	}
+}
+
+func (n *Notice) cacheCopyIsLatest(latest string) bool {
+	r, err := n.store.Receipt(cliTool)
+	if err != nil {
+		if !errors.Is(err, toolcache.ErrNoReceipt) {
+			log.Warnf("toolupdate: receipt of the CLI: %v", err)
+		}
+		return false
+	}
+	return !toolrelease.Older(r.Version, latest)
 }

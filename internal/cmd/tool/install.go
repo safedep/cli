@@ -3,17 +3,17 @@ package tool
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/safedep/cli/internal/app"
+	"github.com/safedep/cli/internal/cloudmode"
 	"github.com/safedep/cli/internal/toolcache"
 	"github.com/safedep/cli/internal/toolinstall"
-	"github.com/safedep/cli/internal/toolowner"
 	"github.com/safedep/cli/internal/toolrelease"
+	"github.com/safedep/cli/internal/toolstate"
 	clitui "github.com/safedep/cli/internal/tui"
 )
 
@@ -26,17 +26,13 @@ func installCmd(a *app.App) *cobra.Command {
 			"that another owner installed, or a managed endpoint, stops the install with exit code 3.",
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			inst, err := userInstaller()
+			if err != nil {
+				return err
+			}
 			in := installInput{Tool: args[0]}
 			if len(args) == 2 {
 				in.Version = args[1]
-			}
-			layout, err := toolcache.UserLayout()
-			if err != nil {
-				return err
-			}
-			inst, err := newInstaller(layout)
-			if err != nil {
-				return err
 			}
 			if check {
 				plan, err := inst.checkInstall(cmd.Context(), in)
@@ -65,12 +61,26 @@ type installer struct {
 	*toolinstall.Installer
 }
 
-func newInstaller(layout toolcache.Layout) (*installer, error) {
+var userScope = cloudmode.CheckUserScope
+
+func userInstaller() (*installer, error) {
+	// A managed endpoint refuses before a home folder or a scheduler error can hide the refusal.
+	if err := userScope(); err != nil {
+		return nil, err
+	}
+	layout, err := toolcache.UserLayout()
+	if err != nil {
+		return nil, err
+	}
 	inst, err := toolinstall.New(layout)
 	if err != nil {
 		return nil, err
 	}
 	return &installer{inst}, nil
+}
+
+func (i *installer) inspector() *toolstate.Inspector {
+	return &toolstate.Inspector{Store: i.Store, Layout: i.Layout, Env: i.Env}
 }
 
 type installResult toolinstall.Placed
@@ -102,16 +112,18 @@ func (i *installer) checkInstall(ctx context.Context, in installInput) (*planRes
 	if err != nil {
 		return nil, err
 	}
-	p := toolPlan{Name: in.Tool, To: to}
-	r, err := i.Store.Receipt(in.Tool)
-	switch {
-	case err == nil:
-		p.Owner, p.From = string(toolowner.OwnerSafedep), r.Version
-	case !errors.Is(err, toolcache.ErrNoReceipt):
+	t, err := i.inspector().Tool(nil, in.Tool)
+	if err != nil {
 		return nil, err
 	}
-	p.Action = planChange(p.Owner, p.From, p.To)
-	return &planResult{Check: true, Suite: m.Suite, Tools: []toolPlan{p}, PathChanged: []string{}}, nil
+	p := newPlan(t)
+	p.To = to
+	p.Action = toolinstall.PlanChange(p.Owner, p.From, p.To)
+	res := &planResult{Check: true, Tools: []toolPlan{p}, PathChanged: []string{}}
+	if m.Tools[in.Tool].Version == to {
+		res.Suite = m.Suite
+	}
+	return res, nil
 }
 
 func (r *installResult) RenderJSON() ([]byte, error) {

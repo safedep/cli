@@ -5,7 +5,6 @@ import (
 	"strings"
 )
 
-// userEnv is the user PATH of Windows, which lives in the registry.
 type userEnv interface {
 	// Path returns the user PATH value, or "" when it is not set.
 	Path() (string, error)

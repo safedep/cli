@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -23,7 +24,39 @@ const CodeSuiteNotAllowed = "SUITE_NOT_ALLOWED"
 var ErrInvalidSuite = errors.New("a suite has the form <yy>.<mm>.<n>")
 
 // The last part of a suite is the serial of the first manifest that named its tool versions.
-var suitePattern = regexp.MustCompile(`^[0-9]{2}\.[0-9]{1,2}\.([1-9][0-9]{0,18})$`)
+var suitePattern = regexp.MustCompile(`^([0-9]{2})\.([0-9]{1,2})\.([1-9][0-9]{0,18})$`)
+
+func parseSuite(suite string) ([3]uint64, error) {
+	var out [3]uint64
+	match := suitePattern.FindStringSubmatch(suite)
+	if match == nil {
+		return out, fmt.Errorf("suite %q: %w", suite, ErrInvalidSuite)
+	}
+	for n := range out {
+		v, err := strconv.ParseUint(match[n+1], 10, 64)
+		if err != nil {
+			return out, fmt.Errorf("suite %q: %w", suite, ErrInvalidSuite)
+		}
+		out[n] = v
+	}
+	return out, nil
+}
+
+// CompareSuites returns -1 when suite a is older than suite b, 0 when they
+// are the same suite, and +1 when a is newer. It compares the year, the
+// month and the serial as numbers, so 27.01.1 is newer than 26.12.9. A suite
+// that is not <yy>.<mm>.<n> returns ErrInvalidSuite.
+func CompareSuites(a, b string) (int, error) {
+	pa, err := parseSuite(a)
+	if err != nil {
+		return 0, err
+	}
+	pb, err := parseSuite(b)
+	if err != nil {
+		return 0, err
+	}
+	return slices.Compare(pa[:], pb[:]), nil
+}
 
 // SuiteManifest returns the manifest of suite. The current manifest m names
 // the newest suite. The manifest of an older suite comes from the history of
@@ -33,14 +66,11 @@ func (c *Client) SuiteManifest(ctx context.Context, m schema.Manifest, suite str
 	if suite == "" || suite == m.Suite {
 		return m, nil
 	}
-	match := suitePattern.FindStringSubmatch(suite)
-	if match == nil {
-		return schema.Manifest{}, fmt.Errorf("suite %q: %w", suite, ErrInvalidSuite)
-	}
-	serial, err := strconv.ParseUint(match[1], 10, 64)
+	parts, err := parseSuite(suite)
 	if err != nil {
-		return schema.Manifest{}, fmt.Errorf("suite %q: %w", suite, ErrInvalidSuite)
+		return schema.Manifest{}, err
 	}
+	serial := parts[2]
 	if serial > m.Serial {
 		return schema.Manifest{}, &SuiteNotAllowedError{Suite: suite, Reasons: []string{fmt.Sprintf("the newest suite of the channel is %s", m.Suite)}}
 	}

@@ -1,7 +1,7 @@
 # safedep tool install
 
-Install a SafeDep tool for the current user: `safedep`, `pmg` or `vet`. The command needs no
-administrator rights.
+Install a SafeDep tool of the CLI catalog for the current user. The command needs no administrator
+rights.
 
 ## Synopsis
 
@@ -14,6 +14,8 @@ safedep tool install <tool> [version] [--check] [flags]
 | `--check` | Run the checks of steps 1 to 4 and print the plan: the installed version, the version to install and the action. Change no tool file, link, receipt or PATH. |
 
 With `--check`, the output has the form of the plan of [`safedep tool update`](./tool-update.md).
+`suite` names the suite of the manifest only when the version to install is the version of that
+suite, because only then does the receipt record the suite. Otherwise `suite` is empty.
 
 With no version, the command installs the current version of the tool manifest. When the manifest
 revokes the current version, the command installs the newest allowed version that passes each check.
@@ -28,7 +30,7 @@ Inherits the root flag `--output` (`table`, `plain`, `json`).
 On a managed endpoint, or when a user can change a managed source, the command refuses first with
 exit code 3 and the code `MANAGED_ENDPOINT` or `UNTRUSTED_MANAGED_SOURCE`, with no network and no write.
 
-1. It refuses a tool other than `safedep`, `pmg` and `vet`.
+1. It refuses a tool that the CLI catalog does not name. The error lists the tools of the catalog.
 2. It looks for each copy of the tool on PATH and in the user link folder. A copy that another owner
    installed, such as Homebrew, npm, an MSI or a downloaded release, stops the install. The command
    names each copy and the commands that remove it, and changes nothing. At a terminal it asks to
@@ -82,4 +84,4 @@ None. The releases are public.
 |------|---------|
 | `0` | The tool is installed. |
 | `1` | A check, a download or a write failed. A failed check installs nothing. A manifest that fails verification gives this code. |
-| `3` | The command refused and installed nothing. A copy of the tool from another owner is on PATH or in the link folder, or the tool is not `safedep`, `pmg` or `vet`: the command changed nothing. The manifest revokes the version, the version is below the minimum version of the manifest, or the allowed list of the manifest does not name it: the command synced the manifest first, so the cache and the floor record can hold a newer verified manifest. The CLI never lowers the floor record. |
+| `3` | The command refused and installed nothing. A copy of the tool from another owner is on PATH or in the link folder, or the CLI catalog does not name the tool: the command changed nothing. The manifest revokes the version, the version is below the minimum version of the manifest, or the allowed list of the manifest does not name it: the command synced the manifest first, so the cache and the floor record can hold a newer verified manifest. The CLI never lowers the floor record. |

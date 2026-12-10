@@ -51,6 +51,7 @@ func TestNewVerifierStopsAtTheDeadlineWhenTheTUFServerStalls(t *testing.T) {
 
 	assert.Nil(t, v)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Contains(t, err.Error(), "the Sigstore TUF server did not reply in time")
 	assert.Less(t, time.Since(start), 5*time.Second)
 	assert.NotEmpty(t, reached, "the fetch reached the stalled server")
 }

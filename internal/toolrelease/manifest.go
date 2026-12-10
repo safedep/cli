@@ -68,6 +68,9 @@ func NewVerifier(ctx context.Context, cacheDir string, client *http.Client) (*ve
 	ctx, cancel := context.WithTimeout(ctx, trustedRootTimeout)
 	defer cancel()
 	tr, err := verifier.FetchTrustedRootContext(ctx, filepath.Join(cacheDir, "sigstore"), client)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, fmt.Errorf("the Sigstore TUF server did not reply in time, try again later: %w", err)
+	}
 	if err != nil {
 		return nil, err
 	}

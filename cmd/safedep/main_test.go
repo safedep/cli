@@ -12,6 +12,8 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/safedep/cli/internal/cloudmode"
 )
 
 func TestNormalizeRunError(t *testing.T) {
@@ -96,4 +98,24 @@ func TestNormalizeRunError(t *testing.T) {
 
 		assert.Equal(t, err, got)
 	})
+}
+
+// An agent stops on exit 3 and does not try again with more rights. Every
+// other error keeps exit 1.
+func TestExitCode(t *testing.T) {
+	managed := &cloudmode.ManagedEndpointError{Source: "/etc/safedep/cloud.yml"}
+	tests := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{name: "a managed endpoint refusal", err: managed, want: 3},
+		{name: "a wrapped refusal", err: fmt.Errorf("setup install: %w", managed), want: 3},
+		{name: "any other error", err: errors.New("boom"), want: 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, exitCode(tc.err))
+		})
+	}
 }

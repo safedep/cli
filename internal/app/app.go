@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/safedep/dry/log"
 
 	cliauth "github.com/safedep/cli/internal/auth"
+	"github.com/safedep/cli/internal/cloudmode"
 	"github.com/safedep/cli/internal/config"
 	"github.com/safedep/cli/internal/storage"
 	"github.com/safedep/cli/internal/tui"
@@ -116,7 +118,7 @@ func (a *App) CredentialStore() (cloud.CredentialStore, error) {
 
 	store, err := cloud.NewKeychainCredentialStore(a.keychainOptsLocked()...)
 	if err != nil {
-		return nil, fmt.Errorf("app: credential store: %w", err)
+		return nil, cloudmode.UserCloudFileError(fmt.Errorf("app: credential store: %w", err))
 	}
 
 	a.credStore = store
@@ -158,9 +160,15 @@ func (a *App) APIKeyResolver() (cloud.CredentialResolver, error) {
 	resolvers := []cloud.CredentialResolver{envResolver}
 
 	keychainResolver, err := cloud.NewKeychainCredentialResolver(cloud.CredentialTypeAPIKey, a.keychainOptsLocked()...)
-	if err != nil {
+	switch {
+	case errors.Is(err, cloud.ErrInvalidUserCloudFile):
+		// Credentials in the environment do not depend on the file, so they
+		// still win. Without them, Resolve returns this error, and DataPlane
+		// names the file instead of asking for a sign-in.
+		resolvers = append(resolvers, failingResolver{err: err})
+	case err != nil:
 		log.Warnf("app: keychain unavailable for API-key resolver; falling back to env-only chain: %v", err)
-	} else {
+	default:
 		resolvers = append(resolvers, keychainResolver)
 	}
 
@@ -180,7 +188,7 @@ func (a *App) TokenResolver() (cloud.CredentialResolver, error) {
 
 	r, err := cloud.NewKeychainCredentialResolver(cloud.CredentialTypeToken, a.keychainOptsLocked()...)
 	if err != nil {
-		return nil, fmt.Errorf("app: token resolver: %w", err)
+		return nil, cloudmode.UserCloudFileError(fmt.Errorf("app: token resolver: %w", err))
 	}
 
 	a.tokenResolver = r
@@ -205,7 +213,7 @@ func (a *App) DataPlane() (*cloud.Client, error) {
 
 	creds, err := resolver.Resolve()
 	if err != nil {
-		return nil, cliauth.LoginRequiredError(err)
+		return nil, resolveError(err)
 	}
 
 	client, err := cloud.NewDataPlaneClient(cliauth.GRPCAppName, creds)
@@ -236,7 +244,7 @@ func (a *App) ControlPlane() (*cloud.Client, error) {
 
 	creds, err := resolver.Resolve()
 	if err != nil {
-		return nil, cliauth.LoginRequiredError(err)
+		return nil, resolveError(err)
 	}
 
 	creds, err = a.refreshIfExpiredLocked(creds)
@@ -285,7 +293,7 @@ func (a *App) ControlPlaneToken() (string, error) {
 
 	creds, err := resolver.Resolve()
 	if err != nil {
-		return "", cliauth.LoginRequiredError(err)
+		return "", resolveError(err)
 	}
 
 	creds, err = a.refreshIfExpiredLocked(creds)
@@ -400,6 +408,24 @@ func (a *App) keychainOptsLocked() []cloud.KeychainOption {
 	}
 	return opts
 }
+
+// resolveError asks for a sign-in when no credentials resolve. A user cloud
+// file that is not valid is a setup error, so the person gets its path and
+// not a sign-in that cannot fix it.
+func resolveError(err error) error {
+	if errors.Is(err, cloud.ErrInvalidUserCloudFile) {
+		return cloudmode.UserCloudFileError(err)
+	}
+	return cliauth.LoginRequiredError(err)
+}
+
+// failingResolver stands in for a keychain that cannot open, so the chain
+// reports why.
+type failingResolver struct {
+	err error
+}
+
+func (r failingResolver) Resolve() (*cloud.Credentials, error) { return nil, r.err }
 
 func closeResolverIfCloseable(label string, r cloud.CredentialResolver) {
 	if r == nil {

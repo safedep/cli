@@ -16,6 +16,7 @@ import (
 	msgv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/controltower/v1"
 	ctv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/services/controltower/v1"
 	cliauth "github.com/safedep/cli/internal/auth"
+	"github.com/safedep/cli/internal/cloudmode"
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/tui/output"
 	"github.com/stretchr/testify/assert"
@@ -263,6 +264,7 @@ func TestEnsure(t *testing.T) {
 		billing     *BillingDetails // what the billing prompt returns, when not fullBilling
 		late        bool
 		decline     bool
+		writeErr    error
 
 		wantRefusal    string
 		wantFix        string
@@ -413,6 +415,17 @@ func TestEnsure(t *testing.T) {
 			wantConfirm: true,
 		},
 		{
+			name:     "a user cloud file that cannot be written stops the flow before the trial",
+			in:       Input{Interactive: true},
+			stored:   true,
+			tenant:   &fakeTenant{owner: true, status: free(), features: freeFeatures},
+			writeErr: &cloudmode.ManagedEndpointError{Source: "/etc/safedep/cloud.yml"},
+			wantErrText: "A managed config controls SafeDep on this machine (/etc/safedep/cloud.yml). " +
+				"safedep changed nothing",
+			wantLines:   trialLine,
+			wantConfirm: true,
+		},
+		{
 			name:        "a billing prompt that leaves a required field empty starts no trial",
 			in:          Input{Interactive: true},
 			stored:      true,
@@ -466,6 +479,7 @@ func TestEnsure(t *testing.T) {
 				deviceFlows   int
 				confirmCalled bool
 				confirmLines  []string
+				cloudFile     []string
 			)
 			deps := Deps{
 				Store:        store,
@@ -477,6 +491,10 @@ func TestEnsure(t *testing.T) {
 					return &cliauth.DeviceFlowResult{AccessToken: "access-new", RefreshToken: "refresh-new"}, nil
 				},
 				ConnFor: serve(t, fc),
+				WriteUserCloudFile: func(tenant string) error {
+					cloudFile = append(cloudFile, tenant)
+					return tc.writeErr
+				},
 				Prompts: Prompts{
 					SignUp: func(string) (*cliauth.RegistrationInput, error) {
 						return &cliauth.RegistrationInput{Email: "priya@acme.dev", Name: "Priya",
@@ -524,6 +542,13 @@ func TestEnsure(t *testing.T) {
 			assert.Equal(t, tc.wantBilling, fc.billingCreated, "billing profiles created")
 			assert.Equal(t, tc.wantDeviceFlow, deviceFlows, "device code sign-ins")
 			assert.Len(t, fc.onboarded, tc.wantOnboarded, "tenants created")
+			// The tenant goes to the user cloud file once the person
+			// accepts the plan, and never without that.
+			var wantCloudFile []string
+			if tc.wantConfirm && !tc.decline {
+				wantCloudFile = []string{acme}
+			}
+			assert.Equal(t, wantCloudFile, cloudFile, "tenants written to the user cloud file")
 
 			key, err := cliauth.StoredAPIKey(opts)
 			require.NoError(t, err)
@@ -614,7 +639,8 @@ func TestEnsureSignsInAgainWhenTheStoredKeyIsNotUsable(t *testing.T) {
 					deviceFlows++
 					return &cliauth.DeviceFlowResult{AccessToken: "access-new", RefreshToken: "refresh-new"}, nil
 				},
-				ConnFor: serve(t, fc),
+				ConnFor:            serve(t, fc),
+				WriteUserCloudFile: func(string) error { return nil },
 				Prompts: Prompts{
 					Tenant:  func([]string) (string, error) { return "", errors.New("the stored tenant must win") },
 					Confirm: func([]string) (bool, error) { return true, nil },

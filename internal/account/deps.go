@@ -7,6 +7,7 @@ import (
 
 	"github.com/safedep/cli/internal/app"
 	cliauth "github.com/safedep/cli/internal/auth"
+	"github.com/safedep/cli/internal/cloudmode"
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/log"
 )
@@ -29,7 +30,8 @@ func NewDeps(a *app.App, stdin io.Reader) (Deps, error) {
 		DeviceFlow: func(ctx context.Context) (*cliauth.DeviceFlowResult, error) {
 			return cliauth.RunDeviceFlow(ctx, cliauth.PrintVerification, cliauth.EmailVerificationRetry(stdin))
 		},
-		ConnFor: cliauth.DialControlPlane,
+		ConnFor:            cliauth.DialControlPlane,
+		WriteUserCloudFile: cloudmode.WriteUserCloudFile,
 		Prompts: Prompts{
 			SignUp: func(accessToken string) (*cliauth.RegistrationInput, error) {
 				return cliauth.NewRegistrationPrompter(accessToken)()

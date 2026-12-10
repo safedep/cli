@@ -74,7 +74,10 @@ type Deps struct {
 	DeviceFlow func(context.Context) (*cliauth.DeviceFlowResult, error)
 	// ConnFor opens a connection to the control plane.
 	ConnFor cliauth.ControlPlaneConnFunc
-	Prompts Prompts
+	// WriteUserCloudFile records the tenant in the user cloud file, so that
+	// the machine is in user mode and each tool finds the tenant.
+	WriteUserCloudFile func(tenant string) error
+	Prompts            Prompts
 	// TrialWait is how long the flow waits for the entitlements of a new
 	// trial. Zero means 60 seconds.
 	TrialWait time.Duration
@@ -139,6 +142,10 @@ type Issue struct {
 // cannot get a trial is not an error: Result.Issues says why and what to
 // run. A *Refusal means that the flow changed nothing and needs a terminal
 // or a flag.
+//
+// When the person accepts the plan, Ensure writes the tenant to the user
+// cloud file. The caller runs cloudmode.CheckUserScope before Ensure, so a
+// managed endpoint gets no sign-in either.
 func Ensure(ctx context.Context, in Input, deps Deps) (*Result, error) {
 	if deps.Prompts.Confirm == nil {
 		return nil, errors.New("account: no plan confirmation")
@@ -182,6 +189,9 @@ func Ensure(ctx context.Context, in Input, deps Deps) (*Result, error) {
 	}
 	if !accepted {
 		return nil, ErrDeclined
+	}
+	if err := deps.WriteUserCloudFile(sess.tenant); err != nil {
+		return nil, err
 	}
 
 	cloudState := ""

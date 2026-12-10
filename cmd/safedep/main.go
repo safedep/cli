@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 
 	tuierrors "github.com/safedep/dry/tui/errors"
@@ -17,8 +18,19 @@ import (
 
 func main() {
 	if err := run(); err != nil {
-		tuierrors.ErrorExit(normalizeRunError(err))
+		tuierrors.ErrorExitWithCode(normalizeRunError(err), exitCode(err))
 	}
+}
+
+// exitCode returns the code that err asks for, such as 3 for a refusal that
+// changed nothing, and 1 for any other error. An agent reads the code to
+// tell a refusal from a failure.
+func exitCode(err error) int {
+	var coder interface{ ExitCode() int }
+	if errors.As(err, &coder) {
+		return coder.ExitCode()
+	}
+	return 1
 }
 
 func normalizeRunError(err error) error {

@@ -3,13 +3,13 @@ package cloudmode
 import (
 	"os"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/usefulerror"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.yaml.in/yaml/v3"
 )
 
 // The user cloud file tells status and a later managed install that this
@@ -58,6 +58,40 @@ func TestWriteUserCloudFile(t *testing.T) {
 		{
 			name:        "a file with a cloud key that is not a mapping stays",
 			existing:    "cloud: linked\n",
+			storage:     cloud.KeyStorageKeychain,
+			wantCode:    CodeInvalidUserCloudFile,
+			wantInvalid: true,
+		},
+		{
+			// The new value replaces the anchored node, and the alias then
+			// names no anchor. No decoder reads such a file.
+			name:        "a file with an alias of the tenant stays",
+			existing:    "cloud: {tenant: &t old.safedep.io, key_storage: file}\nother: *t\n",
+			storage:     cloud.KeyStorageFile,
+			wantCode:    CodeInvalidUserCloudFile,
+			wantInvalid: true,
+		},
+		{
+			// The decoder of dry drops every field of the file when a key
+			// such as 00 is in it, so pmg and vet would read keychain.
+			name:        "a file that the decoder of dry misreads stays",
+			existing:    "00: x\ncloud:\n  tenant: old.safedep.io\n",
+			storage:     cloud.KeyStorageFile,
+			wantCode:    CodeInvalidUserCloudFile,
+			wantInvalid: true,
+		},
+		{
+			// A rewrite keeps only the first document.
+			name:        "a file with a second YAML document stays",
+			existing:    "cloud:\n  tenant: old.safedep.io\n---\nnotes: keep\n",
+			storage:     cloud.KeyStorageKeychain,
+			wantCode:    CodeInvalidUserCloudFile,
+			wantInvalid: true,
+		},
+		{
+			// dry refuses a file above the read limit.
+			name:        "a write that would pass the read limit of dry stays",
+			existing:    "# " + strings.Repeat("x", maxUserCloudFileSize-40) + "\ncloud:\n  tenant: a\n",
 			storage:     cloud.KeyStorageKeychain,
 			wantCode:    CodeInvalidUserCloudFile,
 			wantInvalid: true,
@@ -166,11 +200,9 @@ func TestKeyStorageInUse(t *testing.T) {
 }
 
 // The write edits a file that a person can change. For any content it
-// either refuses and keeps the file, or writes a file that Detect reads
-// back with the new tenant and that has the new key storage.
-// TestWriteUserCloudFile checks that dry reads the key storage. The fuzz
-// does not use dry for it, because the YAML decoder of dry drops
-// cloud.key_storage when the file has a key such as "00".
+// either refuses and keeps the file, or writes a file from which dry, as
+// pmg and vet use it, reads the new key storage and Detect reads the new
+// tenant.
 func FuzzWriteUserCloudFile(f *testing.F) {
 	f.Add("version: 2\ncloud:\n  tenant: old.safedep.io\n  key_storage: file\n")
 	f.Add("use_cases:\n  packages: {enabled: true}\n")
@@ -178,6 +210,9 @@ func FuzzWriteUserCloudFile(f *testing.F) {
 	f.Add("- a\n- b\n")
 	f.Add("# only a comment\n")
 	f.Add("")
+	f.Add("cloud: {tenant: &t old.safedep.io, key_storage: file}\nother: *t\n")
+	f.Add("00: x\ncloud:\n  tenant: old.safedep.io\n")
+	f.Add("cloud:\n  tenant: old.safedep.io\n---\nnotes: keep\n")
 	f.Fuzz(func(t *testing.T, existing string) {
 		path := useUserConfigDir(t)
 		useManagedSources(t)
@@ -192,15 +227,9 @@ func FuzzWriteUserCloudFile(f *testing.F) {
 			assert.Equal(t, existing, string(data), "the refusal changed the file")
 			return
 		}
-		data, err := os.ReadFile(path)
+		storage, err := cloud.ReadKeyStorage()
 		require.NoError(t, err)
-		var written struct {
-			Cloud struct {
-				KeyStorage string `yaml:"key_storage"`
-			} `yaml:"cloud"`
-		}
-		require.NoError(t, yaml.Unmarshal(data, &written))
-		assert.Equal(t, string(cloud.KeyStorageFile), written.Cloud.KeyStorage)
+		assert.Equal(t, cloud.KeyStorageFile, storage)
 		st, err := Detect()
 		require.NoError(t, err)
 		assert.Equal(t, "acme.safedep.io", st.Tenant)

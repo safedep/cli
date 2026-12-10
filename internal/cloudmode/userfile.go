@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	goccy "github.com/goccy/go-yaml"
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/keychain"
 	"github.com/safedep/dry/log"
@@ -28,11 +29,13 @@ const (
 	userCloudFileHeader = "The SafeDep CLI writes this file. Do not edit it."
 )
 
-// userCloudFile holds the keys of the user cloud file that the CLI reads.
-// dry reads cloud.key_storage.
+// userCloudFile holds the keys of the user cloud file that the SafeDep
+// tools read. The CLI decodes it with the YAML decoder of dry, so that the
+// CLI reads the file as pmg and vet do.
 type userCloudFile struct {
 	Cloud struct {
-		Tenant string `yaml:"tenant"`
+		Tenant     string `yaml:"tenant"`
+		KeyStorage string `yaml:"key_storage"`
 	} `yaml:"cloud"`
 }
 
@@ -110,6 +113,9 @@ func WriteUserCloudFile(tenant string, storage cloud.KeyStorage) error {
 	if err != nil {
 		return invalidUserCloudFile(path, err)
 	}
+	if err := checkToolsRead(data, tenant, storage); err != nil {
+		return invalidUserCloudFile(path, err)
+	}
 
 	if _, err := safefile.MkdirPrivate(filepath.Dir(path)); err != nil {
 		return fmt.Errorf("cloudmode: create the folder of %s: %w", path, err)
@@ -120,13 +126,39 @@ func WriteUserCloudFile(tenant string, storage cloud.KeyStorage) error {
 	return nil
 }
 
+// checkToolsRead returns an error unless the tools read tenant and storage
+// from data. The edit of setTenant is valid YAML for the encoder of the CLI,
+// but an alias can lose its anchor, and the decoder of dry drops every
+// field of a file with a key such as 00. pmg and vet would then miss the
+// credential, so the CLI keeps the old file and names it.
+func checkToolsRead(data []byte, tenant string, storage cloud.KeyStorage) error {
+	if len(data) > maxUserCloudFileSize {
+		return fmt.Errorf("the new file is larger than %d bytes", maxUserCloudFileSize)
+	}
+	var f userCloudFile
+	if err := goccy.Unmarshal(data, &f); err != nil {
+		return fmt.Errorf("the SafeDep tools cannot read the new file: %w", err)
+	}
+	if f.Cloud.Tenant != tenant || f.Cloud.KeyStorage != string(storage) {
+		return fmt.Errorf("the SafeDep tools read tenant %q and key_storage %q from the new file, want %q and %q",
+			f.Cloud.Tenant, f.Cloud.KeyStorage, tenant, storage)
+	}
+	return nil
+}
+
 // setTenant returns the YAML document with cloud.tenant and
 // cloud.key_storage set. An empty document becomes a new file with
-// version 1. Every other key and comment stays.
+// version 1. Every other key and comment stays. A file with a second
+// document is an error, because the edit keeps only the first.
 func setTenant(existing []byte, tenant string, storage cloud.KeyStorage) ([]byte, error) {
 	var doc yaml.Node
-	if err := yaml.Unmarshal(existing, &doc); err != nil {
+	dec := yaml.NewDecoder(bytes.NewReader(existing))
+	if err := dec.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
+	}
+	var next yaml.Node
+	if err := dec.Decode(&next); !errors.Is(err, io.EOF) {
+		return nil, errors.Join(errors.New("the file has more than one YAML document"), err)
 	}
 	if doc.Kind == 0 {
 		doc = yaml.Node{
@@ -228,7 +260,7 @@ func readUserCloudFile() (*userCloudFile, string, error) {
 	}
 
 	var f userCloudFile
-	if err := yaml.Unmarshal(data, &f); err != nil {
+	if err := goccy.Unmarshal(data, &f); err != nil {
 		return nil, path, invalidUserCloudFile(path, err)
 	}
 	return &f, path, nil

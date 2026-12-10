@@ -848,39 +848,60 @@ func TestUninstallKeepsTheReceiptWhenItCannotRemoveAnEmptyVersionFolder(t *testi
 	assert.NoDirExists(t, s.layout.toolDir("pmg"))
 }
 
-func TestUninstallKeepsTheReceiptWhenItCannotReadACachedFile(t *testing.T) {
-	// A cached file that Uninstall cannot read is not proof that a person
-	// replaced it. The receipt stays, so the next uninstall removes the file
-	// after the read works again.
-	s, _ := testStore(t, "linux")
-	_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
-	require.NoError(t, err)
-	before, err := s.Receipt("pmg")
-	require.NoError(t, err)
-	license := filepath.Join(s.layout.toolDir("pmg"), "1.2.0", "LICENSE")
-	i := slices.IndexFunc(before.Actions, func(a Action) bool { return a.Path == license })
-	require.GreaterOrEqual(t, i, 0)
-	licenseAction := before.Actions[i]
-	fileDigest = func(path string) (string, error) {
-		if path == license {
-			return "", os.ErrPermission
-		}
-		return safefile.SHA256(path)
+func TestUninstallKeepsTheReceiptWhenItCannotReadAFile(t *testing.T) {
+	// A cached file or a Windows PATH copy that Uninstall cannot read is not
+	// proof that a person replaced it. The receipt stays, so the next
+	// uninstall removes the file after the read works again.
+	tests := []struct {
+		name string
+		goos string
+		path func(s *Store) string
+	}{
+		{
+			name: "cached file",
+			goos: "linux",
+			path: func(s *Store) string { return filepath.Join(s.layout.toolDir("pmg"), "1.2.0", "LICENSE") },
+		},
+		{
+			name: "PATH copy on Windows",
+			goos: "windows",
+			path: func(s *Store) string { return filepath.Join(s.layout.Links, "pmg") },
+		},
 	}
-	t.Cleanup(func() { fileDigest = safefile.SHA256 })
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := testStore(t, tt.goos)
+			_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+			require.NoError(t, err)
+			before, err := s.Receipt("pmg")
+			require.NoError(t, err)
+			unreadable := tt.path(s)
+			i := slices.IndexFunc(before.Actions, func(a Action) bool { return a.Path == unreadable })
+			require.GreaterOrEqual(t, i, 0)
+			action := before.Actions[i]
+			fileDigest = func(path string) (string, error) {
+				if path == unreadable {
+					return "", os.ErrPermission
+				}
+				return safefile.SHA256(path)
+			}
+			t.Cleanup(func() { fileDigest = safefile.SHA256 })
 
-	_, err = s.Uninstall("pmg", nil)
+			_, err = s.Uninstall("pmg", nil)
 
-	require.ErrorIs(t, err, os.ErrPermission)
-	after, err := s.Receipt("pmg")
-	require.NoError(t, err)
-	assert.Contains(t, after.Actions, licenseAction)
-	assert.FileExists(t, license)
+			require.ErrorIs(t, err, os.ErrPermission)
+			after, err := s.Receipt("pmg")
+			require.NoError(t, err)
+			assert.Contains(t, after.Actions, action)
+			assert.FileExists(t, unreadable)
 
-	fileDigest = safefile.SHA256
-	_, err = s.Uninstall("pmg", nil)
-	require.NoError(t, err)
-	assert.NoDirExists(t, s.layout.toolDir("pmg"))
+			fileDigest = safefile.SHA256
+			_, err = s.Uninstall("pmg", nil)
+			require.NoError(t, err)
+			assert.NoFileExists(t, unreadable)
+			assert.NoDirExists(t, s.layout.toolDir("pmg"))
+		})
+	}
 }
 
 func TestInstallPutsBackACopyThatAnotherOwnerWroteDuringTheInstall(t *testing.T) {

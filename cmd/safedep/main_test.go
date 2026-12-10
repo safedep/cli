@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/safedep/cli/internal/cloudmode"
 	"github.com/safedep/cli/internal/toolowner"
 	"github.com/safedep/cli/internal/toolrelease"
 )
@@ -108,6 +109,7 @@ func TestNormalizeRunError(t *testing.T) {
 // so it must survive the wrapping of the error. The exit code of an editor
 // that `policy edit` runs must not become the code of the CLI.
 func TestExitCodeKeepsTheCodeOfARefusal(t *testing.T) {
+	managed := &cloudmode.ManagedEndpointError{Source: "/etc/safedep/cloud.yml"}
 	refusal := &toolowner.ExistingInstallError{Copies: []toolowner.Copy{{Tool: "pmg", Path: "/usr/local/bin/pmg"}}}
 	_, platformErr := toolrelease.Platform("plan9", "amd64")
 	require.Error(t, platformErr)
@@ -124,6 +126,8 @@ func TestExitCodeKeepsTheCodeOfARefusal(t *testing.T) {
 		err  error
 		want int
 	}{
+		{"managed endpoint refusal", managed, toolowner.ExitCodeRefused},
+		{"wrapped managed endpoint refusal", fmt.Errorf("setup install: %w", managed), toolowner.ExitCodeRefused},
 		{"owner refusal", refusal, toolowner.ExitCodeRefused},
 		{"wrapped owner refusal", fmt.Errorf("tool install: %w", refusal), toolowner.ExitCodeRefused},
 		{"release refusal", unknownTool, toolowner.ExitCodeRefused},

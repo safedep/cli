@@ -37,11 +37,18 @@ func (s *Store) checkLink(tool string, a Action, old Receipt) error {
 	} else if err != nil {
 		return err
 	}
-	if s.ownsRecordedLink(tool, a) {
-		return nil
-	}
+	candidates := []Action{a}
 	for _, o := range old.Actions {
-		if o.Kind == a.Kind && o.Path == a.Path && s.ownsRecordedLink(tool, o) {
+		if o.Kind == a.Kind && o.Path == a.Path {
+			candidates = append(candidates, o)
+		}
+	}
+	for _, c := range candidates {
+		owns, err := s.ownsRecordedLink(tool, c)
+		if err != nil {
+			return err
+		}
+		if owns {
 			return nil
 		}
 	}
@@ -50,42 +57,50 @@ func (s *Store) checkLink(tool string, a Action, old Receipt) error {
 
 // ownsLinkPath reports whether the path of a link or copy action holds what
 // the CLI wrote: a symbolic link into the folder of tool, or a regular file
-// with the recorded digest.
-func (s *Store) ownsLinkPath(tool string, a Action) bool {
+// with the recorded digest. A copy that it cannot read is an error, so
+// uninstall keeps the receipt and a later run can remove the copy.
+func (s *Store) ownsLinkPath(tool string, a Action) (bool, error) {
 	info, err := os.Lstat(a.Path)
 	if err != nil {
-		return false
+		return false, nil
 	}
 	if a.Kind == ActionCopy {
 		if !info.Mode().IsRegular() {
-			return false
+			return false, nil
 		}
-		digest, err := fileDigest(a.Path)
-		return err == nil && digest == a.SHA256
+		digest, err := regularDigest(a.Path)
+		if errors.Is(err, ErrNotOwned) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return digest != "" && digest == a.SHA256, nil
 	}
 	if info.Mode()&fs.ModeSymlink == 0 {
-		return false
+		return false, nil
 	}
 	target, err := linkTarget(a.Path)
 	if err != nil {
-		return false
+		return false, nil
 	}
-	return safefile.Within(s.layout.toolDir(tool), target)
+	return safefile.Within(s.layout.toolDir(tool), target), nil
 }
 
 // ownsRecordedLink reports whether the path of a link or copy action holds
 // that action itself: a copy with the recorded digest, or a link to the
 // recorded target. A link into the tool folder is not enough, because a
 // person can point the link at another file in that folder.
-func (s *Store) ownsRecordedLink(tool string, a Action) bool {
-	if !s.ownsLinkPath(tool, a) {
-		return false
+func (s *Store) ownsRecordedLink(tool string, a Action) (bool, error) {
+	owns, err := s.ownsLinkPath(tool, a)
+	if err != nil || !owns {
+		return false, err
 	}
 	if a.Kind == ActionCopy {
-		return true
+		return true, nil
 	}
 	target, err := linkTarget(a.Path)
-	return err == nil && target == a.Target
+	return err == nil && target == a.Target, nil
 }
 
 // linkTarget returns the clean, absolute path that the symbolic link at path

@@ -505,6 +505,15 @@ func (s *Store) Owns(tool, path string) bool {
 	return false
 }
 
+// Holds reports whether path is a file of tool in the user tool cache, or the
+// link or the copy that the receipt of tool names.
+func (s *Store) Holds(tool, path string) bool {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil && s.resolvesInToolDir(tool, resolved) {
+		return true
+	}
+	return s.Owns(tool, path)
+}
+
 // samePath also accepts two paths that reach one directory entry, such as
 // ~/.local/bin/pmg and ~/bin/pmg when ~/.local/bin is a link to ~/bin.
 // PATH can name either folder.

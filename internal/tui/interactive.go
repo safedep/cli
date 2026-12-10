@@ -19,3 +19,9 @@ func IsInteractive() bool {
 	}
 	return term.IsTerminal(int(os.Stdin.Fd()))
 }
+
+// StderrIsTerminal reports whether stderr is a terminal, where a person can
+// read a notice.
+func StderrIsTerminal() bool {
+	return term.IsTerminal(int(os.Stderr.Fd()))
+}

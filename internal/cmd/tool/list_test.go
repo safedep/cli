@@ -22,7 +22,9 @@ import (
 	"github.com/safedep/cli/internal/testutil/pkghost"
 	"github.com/safedep/cli/internal/toolcache"
 	"github.com/safedep/cli/internal/toolrelease"
+	"github.com/safedep/cli/internal/toolupdate"
 	clitui "github.com/safedep/cli/internal/tui"
+	"github.com/safedep/cli/internal/version"
 )
 
 // userHome points the user folders and PATH of the process at temporary
@@ -85,7 +87,7 @@ func cacheManifest(t *testing.T, layout toolcache.Layout) schema.Manifest {
 	})
 	m.Revoked = map[string][]string{"pmg": {"0.36.0"}}
 	h.Publish(m)
-	dirs, err := manifestDirs(layout)
+	dirs, err := toolrelease.UserDirs(layout)
 	require.NoError(t, err)
 	_, err = toolrelease.NewClient(h.URL(), toolrelease.NewHTTPFetcher(h.Client()), h.Verifier(), dirs).
 		SyncManifest(context.Background())
@@ -170,6 +172,66 @@ func TestListReportsTheOwnerVersionAndManifestStateOfEachTool(t *testing.T) {
 	assert.Empty(t, safedep.Path)
 	assert.Empty(t, safedep.Copies)
 	assert.Equal(t, &toolManifest{Latest: "1.0.0"}, safedep.Manifest)
+}
+
+// An agent learns from tool list -o json which copy is old and which command
+// updates it. A field that is there only when an update exists keeps the
+// agent from acting on a current copy.
+func TestListJSONCarriesTheUpdatesOfTheCLIAndOfEachTool(t *testing.T) {
+	tests := []struct {
+		name    string
+		running string
+		pmg     string
+		wantCLI *toolupdate.Update
+		wantPMG *toolupdate.Update
+	}{
+		{
+			name: "an older CLI and an older pmg", running: "v0.9.0", pmg: "0.37.0",
+			wantCLI: &toolupdate.Update{Current: "0.9.0", Latest: "1.0.0"},
+			wantPMG: &toolupdate.Update{Current: "0.37.0", Latest: "0.38.0", Command: "safedep tool update"},
+		},
+		{name: "the latest versions", running: "1.0.0", pmg: "0.38.0"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			old := version.Version
+			version.Version = tc.running
+			t.Cleanup(func() { version.Version = old })
+			layout, _ := userHome(t)
+			installLocal(t, layout, "pmg", tc.pmg)
+			cacheManifest(t, layout)
+
+			var raw map[string]json.RawMessage
+			require.NoError(t, runJSON(t, listCmd, &raw))
+
+			cli, ok := raw["cli_update"]
+			if tc.wantCLI == nil {
+				assert.False(t, ok, "a current CLI has no cli_update field")
+			} else {
+				var got toolupdate.Update
+				require.NoError(t, json.Unmarshal(cli, &got))
+				assert.Equal(t, tc.wantCLI.Current, got.Current)
+				assert.Equal(t, tc.wantCLI.Latest, got.Latest)
+			}
+			var tools []map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(raw["tools"], &tools))
+			require.Len(t, tools, 3)
+			for _, tool := range tools {
+				update, ok := tool["update"]
+				if string(tool["name"]) != `"pmg"` {
+					assert.False(t, ok, "a tool that the tool cache does not hold has no update")
+					continue
+				}
+				if tc.wantPMG == nil {
+					assert.False(t, ok, "a current tool has no update field")
+					continue
+				}
+				var got toolupdate.Update
+				require.NoError(t, json.Unmarshal(update, &got))
+				assert.Equal(t, *tc.wantPMG, got)
+			}
+		})
+	}
 }
 
 // --outdated is the list of tools that tool update would move.

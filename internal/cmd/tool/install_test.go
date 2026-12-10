@@ -35,7 +35,7 @@ func testInstaller(t *testing.T, h *pkghost.Host, shell string) *installer {
 	client := toolrelease.NewClient(h.URL(), toolrelease.NewHTTPFetcher(h.Client()), h.Verifier(),
 		toolrelease.Dirs{Cache: t.TempDir(), State: filepath.Dir(layout.Tools)})
 	return &installer{
-		newClient: func() (*toolrelease.Client, error) { return client, nil },
+		newClient: func(context.Context) (*toolrelease.Client, error) { return client, nil },
 		store:     toolcache.New(layout),
 		layout:    layout,
 		env:       toolowner.Env{GOOS: "linux", Home: home},

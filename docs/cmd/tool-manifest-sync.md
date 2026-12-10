@@ -21,9 +21,10 @@ Inherits the root flag `--output` (`table`, `plain`, `json`).
    not revoke a version yet.
 4. The manifest has not expired.
 
-The command fetches the Sigstore trusted root through TUF. The CLI keeps the verified manifest and
-the TUF cache in its cache folder: `~/.cache/safedep/cli` on Linux, `~/Library/Caches/safedep/cli` on
-macOS and `%LocalAppData%\safedep\cli` on Windows.
+The command fetches the Sigstore trusted root through TUF. The fetch stops with an error after 3
+minutes. The CLI keeps the verified manifest and the TUF cache in its cache folder:
+`~/.cache/safedep/cli` on Linux, `~/Library/Caches/safedep/cli` on macOS and
+`%LocalAppData%\safedep\cli` on Windows.
 
 The serial and the digest of the last verified manifest are in the floor record, next to the tool
 folders: `~/.local/share/safedep/manifest/stable.json` on Linux,

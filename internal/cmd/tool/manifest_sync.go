@@ -32,7 +32,7 @@ func manifestSyncCmd(a *app.App) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			client, err := newClient(layout)
+			client, err := newClient(cmd.Context(), layout)
 			if err != nil {
 				return err
 			}

@@ -68,7 +68,7 @@ type installer struct {
 	// newClient builds the client after the checks that need no network,
 	// because the client fetches the Sigstore trusted root and writes the
 	// CLI cache.
-	newClient func() (*toolrelease.Client, error)
+	newClient func(ctx context.Context) (*toolrelease.Client, error)
 	store     *toolcache.Store
 	layout    toolcache.Layout
 	env       toolowner.Env
@@ -89,7 +89,7 @@ func newInstaller(layout toolcache.Layout) (*installer, error) {
 		return nil, err
 	}
 	inst := &installer{
-		newClient: func() (*toolrelease.Client, error) { return newClient(layout) },
+		newClient: func(ctx context.Context) (*toolrelease.Client, error) { return newClient(ctx, layout) },
 		store:     toolcache.New(layout),
 		layout:    layout,
 		env:       env,
@@ -131,7 +131,7 @@ func (i *installer) install(ctx context.Context, in installInput) (*installResul
 		return nil, err
 	}
 
-	client, err := i.newClient()
+	client, err := i.newClient(ctx)
 	if err != nil {
 		return nil, err
 	}

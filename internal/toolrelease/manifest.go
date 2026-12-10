@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -54,10 +55,19 @@ func NewClient(baseURL string, f *HTTPFetcher, v *verifier.Verifier, dirs Dirs) 
 	return &Client{baseURL: baseURL, fetcher: f, verifier: v, dirs: dirs}
 }
 
-// NewVerifier fetches the Sigstore trusted root through TUF, with the TUF
-// cache in a folder of the CLI cache.
-func NewVerifier(cacheDir string) (*verifier.Verifier, error) {
-	tr, err := verifier.FetchTrustedRootWithCacheDir(filepath.Join(cacheDir, "sigstore"))
+// trustedRootTimeout bounds the fetch of the Sigstore trusted root. A TUF
+// server that stops in the middle of a reply must not block an install or
+// a sync forever.
+const trustedRootTimeout = 3 * time.Minute
+
+// NewVerifier fetches the Sigstore trusted root through TUF over client,
+// with the TUF cache in a folder of the CLI cache. The fetch stops when ctx
+// ends or after trustedRootTimeout, and the error then wraps the error of
+// the context.
+func NewVerifier(ctx context.Context, cacheDir string, client *http.Client) (*verifier.Verifier, error) {
+	ctx, cancel := context.WithTimeout(ctx, trustedRootTimeout)
+	defer cancel()
+	tr, err := verifier.FetchTrustedRootContext(ctx, filepath.Join(cacheDir, "sigstore"), client)
 	if err != nil {
 		return nil, err
 	}

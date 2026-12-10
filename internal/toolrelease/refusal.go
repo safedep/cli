@@ -18,3 +18,6 @@ func (e *RefusalError) Unwrap() error { return e.err }
 
 // ExitCode is the exit code that the command returns for this refusal.
 func (e *RefusalError) ExitCode() int { return toolowner.ExitCodeRefused }
+
+// Refusal marks the error as a refusal of the CLI that changed nothing.
+func (e *RefusalError) Refusal() {}

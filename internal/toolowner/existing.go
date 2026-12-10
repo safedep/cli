@@ -66,6 +66,9 @@ func (e *ExistingInstallError) Code() string { return CodeExistingInstall }
 // ExitCode is the exit code that the command returns for this refusal.
 func (e *ExistingInstallError) ExitCode() int { return ExitCodeRefused }
 
+// Refusal marks the error as a refusal of the CLI that changed nothing.
+func (e *ExistingInstallError) Refusal() {}
+
 func channelName(c Channel) string {
 	switch c {
 	case ChannelHomebrew:

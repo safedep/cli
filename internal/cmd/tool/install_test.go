@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/safedep/cli/internal/app"
+	"github.com/safedep/cli/internal/cloudmode"
 	"github.com/safedep/cli/internal/config"
 	"github.com/safedep/cli/internal/testutil/pkghost"
 	"github.com/safedep/cli/internal/toolcache"
@@ -37,6 +38,7 @@ func testInstaller(t *testing.T, h *pkghost.Host, shell string) *installer {
 	client := toolrelease.NewClient(h.URL(), toolrelease.NewHTTPFetcher(h.Client()), h.Verifier(),
 		toolrelease.Dirs{Cache: t.TempDir(), State: filepath.Dir(layout.Tools)})
 	return &installer{
+		userScope: func() error { return nil },
 		newClient: func(context.Context) (*toolrelease.Client, error) { return client, nil },
 		store:     toolcache.New(layout),
 		layout:    layout,
@@ -137,6 +139,28 @@ func TestInstallRefusesACopyOfAnotherOwner(t *testing.T) {
 			assert.NoFileExists(t, filepath.Join(inst.layout.Home, ".zshrc"))
 		})
 	}
+}
+
+// On a managed endpoint IT owns the tools. A user install would fight that setup.
+func TestInstallRefusesOnAManagedEndpoint(t *testing.T) {
+	h := pkghost.New(t)
+	publishPMG(h)
+	inst := testInstaller(t, h, "zsh")
+	inst.userScope = func() error {
+		return &cloudmode.ManagedEndpointError{Source: "/etc/safedep/cloud.yml"}
+	}
+
+	_, err := inst.install(context.Background(), installInput{Tool: "pmg"})
+
+	var managed *cloudmode.ManagedEndpointError
+	require.ErrorAs(t, err, &managed)
+	assert.Equal(t, cloudmode.CodeManagedEndpoint, managed.Code())
+	assert.Equal(t, toolowner.ExitCodeRefused, managed.ExitCode())
+	assert.Empty(t, h.Requests(), "a refusal fetches nothing")
+	assert.NoDirExists(t, inst.layout.Tools)
+	assert.NoDirExists(t, inst.layout.Links)
+	assert.NoFileExists(t, filepath.Join(inst.layout.Home, ".zshrc"))
+	assertEmptyDir(t, inst.tempDir)
 }
 
 func TestInstallWritesNothingWhenTheReleaseFailsVerification(t *testing.T) {

@@ -108,6 +108,7 @@ func TestNormalizeRunError(t *testing.T) {
 // The exit code of an editor that `policy edit` runs must not become the code of the CLI.
 func TestExitCodeKeepsTheCodeOfARefusal(t *testing.T) {
 	managed := &cloudmode.ManagedEndpointError{Source: "/etc/safedep/cloud.yml"}
+	untrusted := &cloudmode.UntrustedManagedSourceError{Err: errors.New("/etc/safedep/cloud.yml: owned by uid 1000")}
 	refusal := &toolowner.ExistingInstallError{Copies: []toolowner.Copy{{Tool: "pmg", Path: "/usr/local/bin/pmg"}}}
 	_, platformErr := toolrelease.Platform("plan9", "amd64")
 	require.Error(t, platformErr)
@@ -126,6 +127,8 @@ func TestExitCodeKeepsTheCodeOfARefusal(t *testing.T) {
 	}{
 		{"managed endpoint refusal", managed, toolowner.ExitCodeRefused},
 		{"wrapped managed endpoint refusal", fmt.Errorf("setup install: %w", managed), toolowner.ExitCodeRefused},
+		{"untrusted managed source refusal", untrusted, toolowner.ExitCodeRefused},
+		{"wrapped untrusted managed source refusal", fmt.Errorf("tool install: %w", untrusted), toolowner.ExitCodeRefused},
 		{"owner refusal", refusal, toolowner.ExitCodeRefused},
 		{"wrapped owner refusal", fmt.Errorf("tool install: %w", refusal), toolowner.ExitCodeRefused},
 		{"release refusal", unknownTool, toolowner.ExitCodeRefused},

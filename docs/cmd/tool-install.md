@@ -19,6 +19,9 @@ Inherits the root flag `--output` (`table`, `plain`, `json`).
 
 ## What it does
 
+On a managed endpoint, or when a user can change a managed source, the command refuses first with
+exit code 3 and the code `MANAGED_ENDPOINT` or `UNTRUSTED_MANAGED_SOURCE`, with no network and no write.
+
 1. It refuses a tool other than `safedep`, `pmg` and `vet`.
 2. It looks for each copy of the tool on PATH and in the user link folder. A copy that another owner
    installed, such as Homebrew, npm, an MSI or a downloaded release, stops the install. The command

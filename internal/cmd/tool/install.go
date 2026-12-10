@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/safedep/cli/internal/app"
+	"github.com/safedep/cli/internal/cloudmode"
 	"github.com/safedep/cli/internal/toolcache"
 	"github.com/safedep/cli/internal/toolowner"
 	"github.com/safedep/cli/internal/toolrelease"
@@ -27,7 +28,7 @@ func installCmd(a *app.App) *cobra.Command {
 		Use:   "install <tool> [version]",
 		Short: "Install a SafeDep tool for the current user",
 		Long: "Install a verified release of a SafeDep tool and put it on PATH. A copy of the tool " +
-			"that another owner installed stops the install with exit code 3.",
+			"that another owner installed, or a managed endpoint, stops the install with exit code 3.",
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			in := installInput{Tool: args[0]}
@@ -57,6 +58,7 @@ type installInput struct {
 }
 
 type installer struct {
+	userScope func() error
 	// Called after the offline checks, so a refusal fetches and writes nothing.
 	newClient func(ctx context.Context) (*toolrelease.Client, error)
 	store     *toolcache.Store
@@ -77,6 +79,7 @@ func newInstaller(layout toolcache.Layout) (*installer, error) {
 		return nil, err
 	}
 	inst := &installer{
+		userScope: cloudmode.CheckUserScope,
 		newClient: func(ctx context.Context) (*toolrelease.Client, error) { return newClient(ctx, layout) },
 		store:     toolcache.New(layout),
 		layout:    layout,
@@ -98,6 +101,9 @@ type installResult struct {
 }
 
 func (i *installer) install(ctx context.Context, in installInput) (*installResult, error) {
+	if err := i.userScope(); err != nil {
+		return nil, err
+	}
 	if err := toolrelease.CheckTool(in.Tool); err != nil {
 		return nil, err
 	}

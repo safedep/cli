@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 
 	tuierrors "github.com/safedep/dry/tui/errors"
@@ -17,8 +18,20 @@ import (
 
 func main() {
 	if err := run(); err != nil {
-		tuierrors.ErrorExit(normalizeRunError(err))
+		err = normalizeRunError(err)
+		tuierrors.ErrorExitWithCode(err, exitCode(err))
 	}
+}
+
+// exitCode returns the exit code that an error asks for, such as 3 for an
+// install that refused and changed nothing, or 1. A script tells a refusal
+// from a failure by the code alone.
+func exitCode(err error) int {
+	var coded interface{ ExitCode() int }
+	if errors.As(err, &coded) && coded.ExitCode() > 1 {
+		return coded.ExitCode()
+	}
+	return 1
 }
 
 func normalizeRunError(err error) error {

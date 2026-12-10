@@ -12,6 +12,8 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/safedep/cli/internal/toolowner"
 )
 
 func TestNormalizeRunError(t *testing.T) {
@@ -96,4 +98,23 @@ func TestNormalizeRunError(t *testing.T) {
 
 		assert.Equal(t, err, got)
 	})
+}
+
+// The install script of the CLI passes the exit code of `safedep tool
+// install` on. Code 3 tells it that an install refused and changed nothing,
+// so it must survive the wrapping of the error.
+func TestExitCodeKeepsTheCodeOfARefusal(t *testing.T) {
+	refusal := &toolowner.ExistingInstallError{Copies: []toolowner.Copy{{Tool: "pmg", Path: "/usr/local/bin/pmg"}}}
+	tests := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"refusal", refusal, toolowner.ExitCodeRefused},
+		{"wrapped refusal", fmt.Errorf("tool install: %w", refusal), toolowner.ExitCodeRefused},
+		{"other error", errors.New("boom"), 1},
+	}
+	for _, tc := range tests {
+		assert.Equal(t, tc.want, exitCode(tc.err), tc.name)
+	}
 }

@@ -89,6 +89,16 @@ func (s *Store) EnsurePath() (PathResult, error) {
 	return res, errors.Join(errs...)
 }
 
+// PathLine returns the line that puts the user link folder on PATH in a
+// POSIX shell. A caller shows it when EnsurePath returns ErrNoStartupFile.
+func (s *Store) PathLine() (string, error) {
+	dir, err := shellPath(s.layout.Home, s.layout.Links)
+	if err != nil {
+		return "", err
+	}
+	return `export PATH="` + dir + `:$PATH"`, nil
+}
+
 func (s *Store) ensureUserPath(r Receipt) (PathResult, error) {
 	if s.env == nil {
 		return PathResult{}, errors.New("toolcache: no access to the user PATH")

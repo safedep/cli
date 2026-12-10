@@ -456,6 +456,9 @@ func TestEnsurePathNamesAShellWithNoStartupFile(t *testing.T) {
 	require.ErrorIs(t, err, ErrNoStartupFile)
 	assert.Equal(t, PathResult{}, res)
 	assert.NoFileExists(t, s.layout.pathReceiptPath())
+	line, err := s.PathLine()
+	require.NoError(t, err)
+	assert.Equal(t, `export PATH="$HOME/.local/bin:$PATH"`, line)
 }
 
 func TestEnsurePathReportsAStartupFileItCannotInspect(t *testing.T) {

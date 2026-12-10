@@ -93,3 +93,41 @@ func cliCommand(store *toolcache.Store) string {
 	}
 	return detectInstall().Command
 }
+
+// State is the update state of the running CLI or of one tool for a status
+// report. Available is false for a copy that runs the latest version.
+type State struct {
+	// Current is empty for a tool. The status row of the tool holds its version.
+	Current   string `json:"current,omitempty"`
+	Latest    string `json:"latest"`
+	Available bool   `json:"available"`
+	Command   string `json:"command,omitempty"`
+}
+
+// CLIState returns the update state of the running CLI in m, the manifest of
+// u. It returns nil when m does not name the CLI.
+func (u Updates) CLIState(m schema.Manifest) *State {
+	latest, ok := toolrelease.Latest(m, cliTool)
+	if !ok {
+		return nil
+	}
+	return state(strings.TrimPrefix(version.Version, "v"), latest, u.CLI)
+}
+
+// ToolState returns the update state of tool in m, the manifest of u. It
+// returns nil when m does not name the tool.
+func (u Updates) ToolState(m schema.Manifest, tool string) *State {
+	latest, ok := toolrelease.Latest(m, tool)
+	if !ok {
+		return nil
+	}
+	return state("", latest, u.Tools[tool])
+}
+
+func state(current, latest string, up *Update) *State {
+	s := &State{Current: current, Latest: latest}
+	if up != nil {
+		s.Available, s.Command = true, up.Command
+	}
+	return s
+}

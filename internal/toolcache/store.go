@@ -528,6 +528,27 @@ func placeFile(dest, src, digest string, checkMode bool) (bool, error) {
 	return err == nil, err
 }
 
+// VerifiedFile returns the path of the file name in the version folder that
+// the receipt of tool names. It returns false when the receipt does not
+// name that file, or when the file no longer has the digest of the receipt.
+func (s *Store) VerifiedFile(tool, name string) (string, bool) {
+	r, err := s.Receipt(tool)
+	if err != nil {
+		return "", false
+	}
+	path := filepath.Join(s.layout.versionDir(tool, r.Version), name)
+	for _, a := range r.Actions {
+		if a.Kind == ActionFile && a.Path == path {
+			owns, err := s.ownsFile(tool, a)
+			if err != nil || !owns {
+				return "", false
+			}
+			return path, true
+		}
+	}
+	return "", false
+}
+
 // Owns reports whether path, an entry that PATH names, is the link or the
 // copy that the receipt of tool names, whether a link still points at the
 // file of the receipt, and whether that file still has the digest of the

@@ -26,7 +26,8 @@ import (
 type Job struct {
 	// ID names the job in each scheduler. The ID "user-inventory" gives the
 	// launchd label io.safedep.user.inventory, the systemd timer
-	// safedep-user-inventory.timer and the task SafeDep\UserInventory.
+	// safedep-user-inventory.timer and the task SafeDep\UserInventory-<SID>,
+	// where SID is the security identifier of the user.
 	ID string
 	// Description is one line for the listing of the scheduler.
 	Description string
@@ -138,12 +139,15 @@ func unitName(id string) string {
 	return "safedep-" + id
 }
 
-func taskName(id string) string {
+// The task folder is shared by every account of the machine, so the name
+// holds the SID of the user.
+func taskName(id, sid string) string {
 	var b strings.Builder
 	b.WriteString(`SafeDep\`)
 	for word := range strings.SplitSeq(id, "-") {
 		b.WriteString(strings.ToUpper(word[:1]) + word[1:])
 	}
+	b.WriteString("-" + sid)
 	return b.String()
 }
 

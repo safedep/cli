@@ -17,8 +17,8 @@ stdout. The line about a compliance value other than `compliant` goes to stderr.
 The command reads local files only: the user cloud file, the setup record that
 [`safedep setup install`](./setup-install.md) writes, the tool receipts, PATH, the config files of the
 AI agents and the cached tool manifest. It makes no network call, does not open the keychain, asks no
-question and writes no file. It runs the local status command of the package guard tool and asks the
-OS scheduler for the daily audit job.
+question and writes no file. It runs no tool command. It asks the OS scheduler for the daily audit
+job, with the credential profile that the setup record names.
 
 On a managed endpoint it stops with exit code 3 and the code `MANAGED_ENDPOINT`. This CLI shows only
 the setup of the current user.
@@ -36,7 +36,16 @@ the setup of the current user.
 - **Key storage.** Where the shared credential is: `keychain` or `file`, from the user cloud file.
 - **Use cases.** Each use case with its tool and its state: `ready`, `degraded`, `broken`, or `off` for
   a use case that setup did not try. Each issue has a code, a detail and a fix. A use case whose last
-  `setup install` failed is `broken` with the issue `SETUP_FAILED`, until a run sets it up.
+  `setup install` failed is `broken` with the issue `SETUP_FAILED`, until a run sets it up. The
+  state of a use case comes from local facts only:
+
+  | Code | State | Condition |
+  |---|---|---|
+  | `TOOL_MISSING` | `broken` | The link or the copy of the tool is gone. |
+  | `TOOL_TAMPERED` | `broken` | The link or the copy is not the file that the receipt of the tool names. |
+  | `CLOUD_OFF` | `degraded` | The receipt of the package guard tool does not show that setup turned on its cloud connection. |
+  | `SETUP_STEP_MISSING` | `broken` | The receipt of the package guard tool does not record the step that installs its shims. |
+  | `PER_USER_JOB_MISSING` | `degraded` | The OS scheduler does not hold or does not run the daily audit job. |
 - **Tools.** Each tool of the CLI catalog with its version, owner, integrity, path and the latest
   version of the cached tool manifest. A tool that the CLI did not install shows its real owner, such
   as `external` for a copy that a person installed by hand.

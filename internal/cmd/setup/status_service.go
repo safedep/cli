@@ -45,7 +45,6 @@ const (
 	issueSetupNotRun       = "SETUP_NOT_RUN"
 	issueSetupFailed       = "SETUP_FAILED"
 	issueShadowCopy        = "SHADOW_COPY"
-	issueToolTampered      = "TOOL_TAMPERED"
 	issueToolRevoked       = "TOOL_REVOKED"
 	issueBelowMinVersion   = "BELOW_MIN_VERSION"
 	issueMCPEntryMissing   = "MCP_ENTRY_MISSING"
@@ -175,6 +174,7 @@ func (s *statusService) cloud(rep *statusReport, rec setuprecord.Record) {
 }
 
 func (s *statusService) useCases(ctx context.Context, rep *statusReport, rec setuprecord.Record) error {
+	setup := s.setup.WithProfile(rec.Profile)
 	for _, uc := range append(toolsetup.UseCases(), toolsetup.UseCase{ID: useCaseMCP}) {
 		row := statusUseCase{ID: uc.ID, Tool: uc.Tool, State: stateOff}
 		switch {
@@ -182,7 +182,7 @@ func (s *statusService) useCases(ctx context.Context, rep *statusReport, rec set
 		case uc.Tool == "":
 			row.State, row.Issues = s.mcpState(rec)
 		default:
-			got, err := s.setup.Status(ctx, uc.Tool)
+			got, err := setup.Status(ctx, uc.Tool)
 			if err != nil {
 				return err
 			}
@@ -275,7 +275,9 @@ func (s *statusService) toolIssues(rep *statusReport, t toolstate.Tool) {
 	}
 	switch t.Integrity {
 	case toolstate.IntegrityTampered:
-		add(issueToolTampered, complianceNoncompliant, t.Path+" is not the file that the CLI installed", repairCommand)
+		if !useCaseReports(rep, t.Name, toolsetup.IssueToolTampered) {
+			add(toolsetup.IssueToolTampered, complianceNoncompliant, t.Path+" is not the file that the CLI installed", repairCommand)
+		}
 	case toolstate.IntegrityMissing:
 		if !useCaseReports(rep, t.Name, toolsetup.IssueToolMissing) {
 			add(toolsetup.IssueToolMissing, complianceDegraded, "the copy that the CLI installed is gone", repairCommand)

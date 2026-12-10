@@ -236,20 +236,23 @@ func TestAFailedStepStopsTheSetupAndRecordsOnlyWhatUndoNeeds(t *testing.T) {
 }
 
 // The inventory use case audits the machine once at setup, then each day.
-// The job names vet through the link folder, so a vet update keeps it.
+// The job names vet through the link folder, so a vet update keeps it. Both
+// audits name the profile that setup signed in with. The scheduler starts
+// the job without the login shell, and vet would read another profile from
+// its own config or the environment.
 func TestVetSetupAuditsOnceAndInstallsTheDailyJob(t *testing.T) {
 	f := newFixture(t, "linux", "vet")
 	job := schedule.Job{
 		ID:          "user-inventory",
 		Description: "SafeDep endpoint inventory",
-		Command:     []string{filepath.Join(f.layout.Links, "vet"), "endpoint", "audit"},
+		Command:     []string{filepath.Join(f.layout.Links, "vet"), "endpoint", "audit", "--profile", "work"},
 	}
 	f.jobs.EXPECT().Install(mock.Anything, job).Return(schedule.State{Scheduler: "launchd", Installed: true, Next: "launchctl bootstrap gui/501 x.plist"}, nil)
 
-	res, err := f.svc.Setup(context.Background(), "vet")
+	res, err := f.svc.WithProfile("work").Setup(context.Background(), "vet")
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"vet endpoint audit"}, f.run.commands())
+	assert.Equal(t, []string{"vet endpoint audit --profile work"}, f.run.commands())
 	assert.Equal(t, []string{"launchctl bootstrap gui/501 x.plist"}, res.Next)
 	assert.Equal(t, [][]string{{"safedep:job", "user-inventory"}}, f.setupActions(t, "vet"))
 
@@ -282,24 +285,61 @@ func TestSetupOfAToolWithNoReceiptRunsNothing(t *testing.T) {
 	assert.Empty(t, f.run.calls)
 }
 
-func TestPmgStatus(t *testing.T) {
-	f := newFixture(t, "linux", "pmg")
-	f.run.replies["pmg setup info --json"] = reply{stdout: `{
-		"health": "degraded",
-		"cloud": {"enabled": false},
-		"checks": [
-			{"name": "shim-in-path", "status": "warn", "message": "The shims are not first on PATH", "fix": "Restart the shell"},
-			{"name": "config-file", "status": "pass", "message": "ok"}
-		]}`}
+// setup status must stay offline and read no keychain, and pmg setup info
+// can do both. So the pmg use case comes from the receipt alone, and a link
+// that the receipt does not verify is reported before any other fact.
+func TestPmgStatusComesFromTheReceiptAndRunsNoPmg(t *testing.T) {
+	cases := map[string]struct {
+		actions [][]string
+		replace bool
+		want    Status
+	}{
+		"setup turned the cloud on": {
+			actions: [][]string{pmgCloudAction, pmgShimsAction},
+			want:    Status{Tool: "pmg", UseCase: "packages", State: StateReady},
+		},
+		"the cloud was already on": {
+			actions: [][]string{pmgShimsAction},
+			want:    Status{Tool: "pmg", UseCase: "packages", State: StateReady},
+		},
+		"the shims are not recorded": {
+			actions: [][]string{pmgCloudAction},
+			want: Status{Tool: "pmg", UseCase: "packages", State: StateBroken, Issues: []Issue{
+				{Code: IssueSetupStepMissing, Detail: "the receipt of pmg does not record pmg setup install, so the pmg shims are not in place", Fix: "safedep setup install"},
+			}},
+		},
+		"setup did not run": {
+			want: Status{Tool: "pmg", UseCase: "packages", State: StateBroken, Issues: []Issue{
+				{Code: IssueCloudOff, Detail: "the receipt does not show that pmg applies the cloud policy of the tenant", Fix: "safedep setup install"},
+				{Code: IssueSetupStepMissing, Detail: "the receipt of pmg does not record pmg setup install, so the pmg shims are not in place", Fix: "safedep setup install"},
+			}},
+		},
+		"a person replaced the link": {
+			actions: [][]string{pmgCloudAction, pmgShimsAction},
+			replace: true,
+			want:    Status{Tool: "pmg", UseCase: "packages", State: StateBroken},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, "linux", "pmg")
+			for _, a := range tc.actions {
+				require.NoError(t, f.store.RecordSetup("pmg", a))
+			}
+			link := filepath.Join(f.layout.Links, "pmg")
+			if tc.replace {
+				require.NoError(t, os.Remove(link))
+				require.NoError(t, os.WriteFile(link, []byte("#!/bin/sh\n"), 0o600))
+				tc.want.Issues = []Issue{{Code: IssueToolTampered, Detail: link + " is not the file that the CLI installed", Fix: "safedep setup install"}}
+			}
 
-	st, err := f.svc.Status(context.Background(), "pmg")
+			st, err := f.svc.Status(context.Background(), "pmg")
 
-	require.NoError(t, err)
-	assert.Equal(t, Status{Tool: "pmg", UseCase: "packages", State: StateDegraded, Issues: []Issue{
-		{Code: "shim-in-path", Detail: "The shims are not first on PATH", Fix: "Restart the shell"},
-		{Code: IssueCloudOff, Detail: "pmg does not apply the cloud policy of the tenant", Fix: "safedep setup install"},
-	}}, st)
-	assert.Nil(t, f.run.calls[0].Env, "status reads the PATH of the current shell")
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, st)
+			assert.Empty(t, f.run.calls, "status runs no pmg command")
+		})
+	}
 }
 
 func TestStatusOfAMissingToolIsBroken(t *testing.T) {
@@ -352,17 +392,57 @@ func TestVetStatusComesFromTheDailyJob(t *testing.T) {
 	}
 }
 
-// A person can delete the pmg link before the uninstall. The uninstall
-// must still finish and remove the receipt.
-func TestPmgUninstallFinishesWhenTheLinkIsGone(t *testing.T) {
+// A person can delete the pmg link, or point it at another pmg. The undo
+// must still remove the shims and the aliases, with the pmg that the
+// receipt verifies, and never with another program.
+func TestPmgUninstallUndoesWithTheVerifiedFileOfTheReceipt(t *testing.T) {
+	cases := map[string]func(t *testing.T, link string){
+		"the link is gone": func(t *testing.T, link string) {
+			require.NoError(t, os.Remove(link))
+		},
+		"the link points at another pmg": func(t *testing.T, link string) {
+			other := filepath.Join(t.TempDir(), "pmg")
+			require.NoError(t, os.WriteFile(other, []byte("#!/bin/sh\n"), 0o600))
+			require.NoError(t, os.Remove(link))
+			require.NoError(t, os.Symlink(other, link))
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, "linux", "pmg")
+			_, err := f.svc.Setup(context.Background(), "pmg")
+			require.NoError(t, err)
+			change(t, filepath.Join(f.layout.Links, "pmg"))
+			f.run.calls = nil
+
+			_, err = f.store.Uninstall("pmg", f.svc.Undo(context.Background(), "pmg"))
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"pmg setup remove", "pmg config set cloud.enabled false"}, f.run.commands())
+			for _, c := range f.run.calls {
+				assert.Equal(t, filepath.Join(f.layout.Tools, "pmg", "1.0.0", "pmg"), c.Path)
+			}
+			_, err = f.store.Receipt("pmg")
+			assert.ErrorIs(t, err, toolcache.ErrNoReceipt)
+		})
+	}
+}
+
+// With no pmg that the receipt verifies, the shims and the aliases stay.
+// The uninstall must not report them as undone. The receipt keeps the setup
+// actions and the error names the command that restores a verified pmg.
+func TestPmgUninstallKeepsTheUndoWhenNoVerifiedFileRemains(t *testing.T) {
 	f := newFixture(t, "linux", "pmg")
 	_, err := f.svc.Setup(context.Background(), "pmg")
 	require.NoError(t, err)
-	require.NoError(t, os.Remove(filepath.Join(f.layout.Links, "pmg")))
+	file := filepath.Join(f.layout.Tools, "pmg", "1.0.0", "pmg")
+	require.NoError(t, os.WriteFile(file, []byte("#!/bin/sh\nexit 0\n"), 0o600))
+	f.run.calls = nil
 
 	_, err = f.store.Uninstall("pmg", f.svc.Undo(context.Background(), "pmg"))
 
-	require.NoError(t, err)
-	_, err = f.store.Receipt("pmg")
-	assert.ErrorIs(t, err, toolcache.ErrNoReceipt)
+	require.ErrorContains(t, err, "the CLI did not run pmg setup remove: run safedep tool install pmg, then uninstall again")
+	assert.Empty(t, f.run.calls)
+	assert.Equal(t, [][]string{{"config", "set", "cloud.enabled", "true"}, {"setup", "install"}}, f.setupActions(t, "pmg"))
+	assert.FileExists(t, file)
 }

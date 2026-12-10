@@ -25,6 +25,15 @@ const schtasks = "schtasks"
 type taskScheduler struct {
 	run     orchestrator.Runner
 	tempDir string
+	userSID func() (string, error)
+}
+
+func (t *taskScheduler) taskName(id string) (string, error) {
+	sid, err := t.userSID()
+	if err != nil {
+		return "", fmt.Errorf("schedule: read the SID of the user: %w", err)
+	}
+	return taskName(id, sid), nil
 }
 
 var windowsAbsolute = regexp.MustCompile(`^([A-Za-z]:\\|\\\\)`)
@@ -55,6 +64,10 @@ func (t *taskScheduler) install(ctx context.Context, job Job) (State, error) {
 	if current.Installed && current.Enabled {
 		return current, nil
 	}
+	name, err := t.taskName(job.ID)
+	if err != nil {
+		return State{}, err
+	}
 	dir, err := os.MkdirTemp(t.tempDir, "safedep-task-")
 	if err != nil {
 		return State{}, err
@@ -70,7 +83,7 @@ func (t *taskScheduler) install(ctx context.Context, job Job) (State, error) {
 	}
 	// /F replaces a task of the same name, so a changed command takes the
 	// place of the old one.
-	_, err = t.run.Run(ctx, orchestrator.Command{Path: schtasks, Args: []string{"/Create", "/F", "/TN", taskName(job.ID), "/XML", file}})
+	_, err = t.run.Run(ctx, orchestrator.Command{Path: schtasks, Args: []string{"/Create", "/F", "/TN", name, "/XML", file}})
 	if err != nil {
 		return State{}, err
 	}
@@ -79,7 +92,11 @@ func (t *taskScheduler) install(ctx context.Context, job Job) (State, error) {
 
 func (t *taskScheduler) check(ctx context.Context, job Job) (State, error) {
 	st := State{Scheduler: "task"}
-	res, err := t.run.Run(ctx, orchestrator.Command{Path: schtasks, Args: []string{"/Query", "/TN", taskName(job.ID), "/XML"}})
+	name, err := t.taskName(job.ID)
+	if err != nil {
+		return State{}, err
+	}
+	res, err := t.run.Run(ctx, orchestrator.Command{Path: schtasks, Args: []string{"/Query", "/TN", name, "/XML"}})
 	if isExitError(err) {
 		return st, nil
 	}
@@ -96,7 +113,7 @@ func (t *taskScheduler) check(ctx context.Context, job Job) (State, error) {
 	// made it UTF-8.
 	dec.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil }
 	if err := dec.Decode(&task); err != nil {
-		return State{}, fmt.Errorf("schedule: read task %s: %w", taskName(job.ID), err)
+		return State{}, fmt.Errorf("schedule: read task %s: %w", name, err)
 	}
 	st.Installed = task.Command == job.Command[0] && task.Args == taskArguments(job.Command[1:])
 	st.Enabled = task.Enabled != "false"
@@ -105,7 +122,10 @@ func (t *taskScheduler) check(ctx context.Context, job Job) (State, error) {
 
 func (t *taskScheduler) remove(ctx context.Context, id string) (State, error) {
 	st := State{Scheduler: "task"}
-	name := taskName(id)
+	name, err := t.taskName(id)
+	if err != nil {
+		return st, err
+	}
 	// A task that does not exist gives an error with a message in the
 	// language of Windows, so the query decides first.
 	if _, err := t.run.Run(ctx, orchestrator.Command{Path: schtasks, Args: []string{"/Query", "/TN", name}}); err != nil {

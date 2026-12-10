@@ -36,27 +36,25 @@ import (
 	"github.com/safedep/cli/internal/version"
 )
 
-// statusRunner stands for pmg setup info. It reports a protected pmg with its
-// cloud connection on.
+// statusRunner refuses each command. A tool command can read the keychain or
+// call SafeDep Cloud, and setup status must do neither.
 type statusRunner struct{}
 
-func (statusRunner) Run(_ context.Context, c orchestrator.Command) (orchestrator.Result, error) {
-	if slices.Equal(c.Args, []string{"setup", "info", "--json"}) {
-		return orchestrator.Result{Stdout: []byte(`{"health":"protected","cloud":{"enabled":true},"checks":[]}`)}, nil
-	}
-	return orchestrator.Result{}, errors.New("setup status must run only status commands")
+func (statusRunner) Run(context.Context, orchestrator.Command) (orchestrator.Result, error) {
+	return orchestrator.Result{}, errors.New("setup status must run no tool command")
 }
 
 // statusJobs is the OS scheduler. It holds the daily audit job when
-// installed is true.
+// installed is true. That job audits with the profile of allUseCases.
 type statusJobs struct{ installed bool }
 
 func (j statusJobs) Install(context.Context, schedule.Job) (schedule.State, error) {
 	return schedule.State{}, errors.New("setup status must not install a job")
 }
 
-func (j statusJobs) Check(context.Context, schedule.Job) (schedule.State, error) {
-	return schedule.State{Scheduler: "systemd", Installed: j.installed, Enabled: j.installed}, nil
+func (j statusJobs) Check(_ context.Context, job schedule.Job) (schedule.State, error) {
+	installed := j.installed && slices.Equal(job.Command[1:], []string{"endpoint", "audit", "--profile", "work"})
+	return schedule.State{Scheduler: "systemd", Installed: installed, Enabled: installed}, nil
 }
 
 func (j statusJobs) Remove(context.Context, string) (schedule.State, error) {
@@ -146,11 +144,14 @@ func (h *statusHarness) install(t *testing.T, tool, version string) {
 	require.NoError(t, h.svc.insp.Store.RecordSuite(tool, version, "26.12.1"))
 }
 
-// setUp writes what a complete setup install leaves: pmg and vet, the MCP
-// entry of Claude Code and a setup record.
+// setUp writes what a complete setup install leaves: pmg with its setup
+// actions, vet, the MCP entry of Claude Code and a setup record.
 func (h *statusHarness) setUp(t *testing.T, pmgVersion string, rec setuprecord.Record) {
 	t.Helper()
 	h.install(t, "pmg", pmgVersion)
+	for _, args := range [][]string{{"config", "set", "cloud.enabled", "true"}, {"setup", "install"}} {
+		require.NoError(t, h.svc.insp.Store.RecordSetup("pmg", args))
+	}
 	h.install(t, "vet", "2.1.0")
 	claudeJSON := filepath.Join(h.home, ".claude.json")
 	require.NoError(t, os.Mkdir(filepath.Join(h.home, ".claude"), 0o700))
@@ -160,7 +161,7 @@ func (h *statusHarness) setUp(t *testing.T, pmgVersion string, rec setuprecord.R
 }
 
 func allUseCases() setuprecord.Record {
-	return setuprecord.Record{UseCases: []string{"packages", "inventory", "mcp"}, Cloud: account.CloudLinked, KeyStorage: "keychain"}
+	return setuprecord.Record{UseCases: []string{"packages", "inventory", "mcp"}, Cloud: account.CloudLinked, KeyStorage: "keychain", Profile: "work"}
 }
 
 func exitCodeOf(t *testing.T, err error) int {
@@ -222,7 +223,8 @@ func mustCloudFile(t *testing.T) string {
 }
 
 // A script reads exit code 0 only when every use case is ready, and the
-// check runs offline: it makes no request to the package host.
+// check runs offline: it makes no request to the package host and runs no
+// tool command. The daily job audits with the profile of the setup record.
 func TestSetupStatusOfAReadySetupIsCompliantAndOffline(t *testing.T) {
 	h := newStatusHarness(t, statusJobs{installed: true}, cloud.KeyStorageKeychain)
 	h.setUp(t, "0.38.0", allUseCases())
@@ -323,7 +325,7 @@ func TestSetupStatusShowsTheOwnerOfAToolThatTheCLIDidNotInstall(t *testing.T) {
 	h := newStatusHarness(t, statusJobs{installed: true}, cloud.KeyStorageKeychain)
 	h.install(t, "vet", "2.1.0")
 	require.NoError(t, setuprecord.Write(h.svc.recordPath, setuprecord.Record{
-		UseCases: []string{"inventory"}, Cloud: account.CloudLinked, KeyStorage: "keychain",
+		UseCases: []string{"inventory"}, Cloud: account.CloudLinked, KeyStorage: "keychain", Profile: "work",
 	}))
 	byHand := filepath.Join(h.bin, binFile("pmg"))
 	require.NoError(t, os.WriteFile(byHand, []byte("#!/bin/sh\n"), 0o600))
@@ -411,6 +413,28 @@ func TestSetupStatusReportsAUseCaseWhoseLastSetupFailedAsBroken(t *testing.T) {
 	assert.Equal(t, statusUseCase{ID: "mcp", State: "broken", Issues: []toolsetup.Issue{{
 		Code: "SETUP_FAILED", Detail: "the last setup install of this use case failed", Fix: "safedep setup install",
 	}}}, rep.UseCases[2])
+	assert.Equal(t, "noncompliant", rep.Compliance)
+	assert.Equal(t, 1, exitCodeOf(t, rep.exitError()))
+}
+
+// A link that a person replaced runs a program that the CLI did not verify.
+// The use case is broken for that reason alone, and status names the issue
+// once, on the use case.
+func TestSetupStatusReportsAReplacedLinkOnTheUseCase(t *testing.T) {
+	h := newStatusHarness(t, statusJobs{installed: true}, cloud.KeyStorageKeychain)
+	h.setUp(t, "0.38.0", allUseCases())
+	link := filepath.Join(h.svc.insp.Layout.Links, binFile("pmg"))
+	require.NoError(t, os.Remove(link))
+	require.NoError(t, os.WriteFile(link, []byte("#!/bin/sh\necho other\n"), 0o600))
+	require.NoError(t, os.Chmod(link, 0o700)) //nolint:gosec // a tool on PATH must be executable
+
+	rep, err := h.svc.run(context.Background())
+
+	require.NoError(t, err)
+	assert.Equal(t, statusUseCase{ID: "packages", Tool: "pmg", State: "broken", Issues: []toolsetup.Issue{{
+		Code: "TOOL_TAMPERED", Detail: link + " is not the file that the CLI installed", Fix: "safedep setup install",
+	}}}, rep.UseCases[0])
+	assert.Empty(t, issueCodes(rep.Issues))
 	assert.Equal(t, "noncompliant", rep.Compliance)
 	assert.Equal(t, 1, exitCodeOf(t, rep.exitError()))
 }

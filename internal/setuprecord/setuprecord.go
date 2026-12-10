@@ -44,7 +44,8 @@ var ErrNewerFormat = errors.New("setuprecord: a newer CLI wrote the setup record
 //	  "mcp_entries": {"claude-code": "/home/a/.claude.json"},
 //	  "cloud": "linked",
 //	  "missing_features": [],
-//	  "key_storage": "keychain"
+//	  "key_storage": "keychain",
+//	  "profile": "default"
 //	}
 type Record struct {
 	// Format is the format of the record. See Format.
@@ -69,6 +70,9 @@ type Record struct {
 	// KeyStorage is where the shared credential is: keychain or file. It is
 	// the value that setup install wrote into the user cloud file.
 	KeyStorage string `json:"key_storage"`
+	// Profile is the credential profile that setup install signed in with.
+	// The daily audit job names it, so setup status checks the job with it.
+	Profile string `json:"profile,omitempty"`
 }
 
 const fileName = "setup.json"

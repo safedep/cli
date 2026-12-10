@@ -384,8 +384,12 @@ func windowsScheduler(t *testing.T) (*Scheduler, *fakeRunner, string) {
 	t.Helper()
 	temp := t.TempDir()
 	f := newFakeRunner()
-	return &Scheduler{b: &taskScheduler{run: f, tempDir: temp}}, f, temp
+	return &Scheduler{b: &taskScheduler{run: f, tempDir: temp, userSID: func() (string, error) { return testSID, nil }}}, f, temp
 }
+
+const testSID = "S-1-5-21-1004336348-1177238915-682003330-1001"
+
+const testTask = `SafeDep\UserInventory-` + testSID
 
 const windowsVet = `C:\Users\dev\AppData\Local\safedep\bin\vet.exe`
 
@@ -430,9 +434,11 @@ const wantTask = `<?xml version="1.0" encoding="UTF-16"?>
 
 // The daily audit on Windows is a task of the user, with no admin. Task
 // Scheduler reads the XML file in the encoding that its declaration names.
+// The task folder is shared by every account, so the name holds the SID of
+// the user, and a second account gets a task of its own.
 func TestTaskInstallRegistersTheTaskOfTheUser(t *testing.T) {
 	s, f, temp := windowsScheduler(t)
-	f.replies[`schtasks /Query /TN SafeDep\UserInventory /XML`] = reply{exitCode: 1, stderr: "ERROR: The system cannot find the file specified."}
+	f.replies[`schtasks /Query /TN `+testTask+` /XML`] = reply{exitCode: 1, stderr: "ERROR: The system cannot find the file specified."}
 	var xmlFile, registered string
 	f.onRun = func(c orchestrator.Command) {
 		if len(c.Args) > 0 && c.Args[0] == "/Create" {
@@ -449,8 +455,8 @@ func TestTaskInstallRegistersTheTaskOfTheUser(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, State{Scheduler: "task", Installed: true, Enabled: true, Changed: true}, st)
 	assert.Equal(t, []string{
-		`schtasks /Query /TN SafeDep\UserInventory /XML`,
-		`schtasks /Create /F /TN SafeDep\UserInventory /XML ` + xmlFile,
+		`schtasks /Query /TN ` + testTask + ` /XML`,
+		`schtasks /Create /F /TN ` + testTask + ` /XML ` + xmlFile,
 	}, f.lines())
 	assert.Equal(t, wantTask, registered)
 	assert.Empty(t, fileTree(t, temp), "the XML file goes after the create")
@@ -459,7 +465,7 @@ func TestTaskInstallRegistersTheTaskOfTheUser(t *testing.T) {
 // schtasks prints the task in UTF-16 on some versions of Windows.
 func TestTaskCheckComparesTheCommandOfTheTask(t *testing.T) {
 	s, f, _ := windowsScheduler(t)
-	f.replies[`schtasks /Query /TN SafeDep\UserInventory /XML`] = reply{stdout: string(utf16File(wantTask))}
+	f.replies[`schtasks /Query /TN `+testTask+` /XML`] = reply{stdout: string(utf16File(wantTask))}
 
 	st, err := s.Check(context.Background(), inventoryJob(windowsVet))
 	require.NoError(t, err)
@@ -478,19 +484,19 @@ func TestTaskCheckComparesTheCommandOfTheTask(t *testing.T) {
 
 func TestTaskRemoveDeletesOnlyATaskThatExists(t *testing.T) {
 	s, f, _ := windowsScheduler(t)
-	f.replies[`schtasks /Query /TN SafeDep\UserInventory`] = reply{exitCode: 1}
+	f.replies[`schtasks /Query /TN `+testTask] = reply{exitCode: 1}
 
 	st, err := s.Remove(context.Background(), "user-inventory")
 	require.NoError(t, err)
 	assert.False(t, st.Changed)
-	assert.Equal(t, []string{`schtasks /Query /TN SafeDep\UserInventory`}, f.lines())
+	assert.Equal(t, []string{`schtasks /Query /TN ` + testTask}, f.lines())
 
-	delete(f.replies, `schtasks /Query /TN SafeDep\UserInventory`)
+	delete(f.replies, `schtasks /Query /TN `+testTask)
 	f.calls = nil
 	st, err = s.Remove(context.Background(), "user-inventory")
 	require.NoError(t, err)
 	assert.True(t, st.Changed)
-	assert.Equal(t, []string{`schtasks /Query /TN SafeDep\UserInventory`, `schtasks /Delete /F /TN SafeDep\UserInventory`}, f.lines())
+	assert.Equal(t, []string{`schtasks /Query /TN ` + testTask, `schtasks /Delete /F /TN ` + testTask}, f.lines())
 }
 
 // The job text goes into unit files, a property list, task XML and a

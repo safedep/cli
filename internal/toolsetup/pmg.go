@@ -6,7 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/safedep/cli/internal/orchestrator"
+	"github.com/safedep/cli/internal/toolcache"
+)
+
+var (
+	pmgCloudAction = []string{"config", "set", "cloud.enabled", "true"}
+	pmgShimsAction = []string{"setup", "install"}
 )
 
 // pmg keeps its cloud connection off in its default config. Without it pmg
@@ -17,7 +22,7 @@ var pmgAdapter = adapter{
 	steps: []step{
 		{
 			plan:   "pmg config set cloud.enabled true",
-			record: []string{"config", "set", "cloud.enabled", "true"},
+			record: pmgCloudAction,
 			run:    pmgEnableCloud,
 			undo: func(ctx context.Context, s *Service) error {
 				return s.runUndo(ctx, "pmg", "config", "set", "cloud.enabled", "false")
@@ -25,12 +30,12 @@ var pmgAdapter = adapter{
 		},
 		{
 			plan:   "pmg setup install",
-			record: []string{"setup", "install"},
+			record: pmgShimsAction,
 			// pmg setup install can fail after it wrote some shims, and
 			// pmg setup remove is safe when no shim is there.
 			recordFirst: true,
 			run: func(ctx context.Context, s *Service) (bool, string, error) {
-				return true, "", s.runSetup(ctx, "pmg", "setup", "install")
+				return true, "", s.runSetup(ctx, "pmg", pmgShimsAction...)
 			},
 			undo: func(ctx context.Context, s *Service) error {
 				return s.runUndo(ctx, "pmg", "setup", "remove")
@@ -53,48 +58,21 @@ func pmgEnableCloud(ctx context.Context, s *Service) (bool, string, error) {
 	if enabled {
 		return false, "", nil
 	}
-	return true, "", s.runSetup(ctx, "pmg", "config", "set", "cloud.enabled", "true")
+	return true, "", s.runSetup(ctx, "pmg", pmgCloudAction...)
 }
 
-type pmgReport struct {
-	Health string `json:"health"`
-	Cloud  *struct {
-		Enabled bool `json:"enabled"`
-	} `json:"cloud"`
-	Checks []struct {
-		Name    string `json:"name"`
-		Status  string `json:"status"`
-		Message string `json:"message"`
-		Fix     string `json:"fix"`
-	} `json:"checks"`
-}
-
-var pmgHealth = map[string]State{"protected": StateReady, "degraded": StateDegraded, "unprotected": StateBroken}
-
-// The PATH of the current shell shows whether the pmg shims cover it.
-func pmgStatus(ctx context.Context, s *Service) Status {
+// pmg setup info reads the keychain and can start a cloud sync, so the
+// status reads the receipt and runs no pmg command. Setup records the shims
+// only after the cloud step passed, so the receipt shows the cloud
+// connection on when it holds either action.
+func pmgStatus(_ context.Context, _ *Service, r toolcache.Receipt) Status {
 	st := Status{State: StateReady}
-	res, err := s.run.Run(ctx, orchestrator.Command{Path: s.binary("pmg"), Args: []string{"setup", "info", "--json"}})
-	var report pmgReport
-	if err == nil {
-		err = json.Unmarshal(res.Stdout, &report)
-	}
-	if err != nil {
-		st.add(StateBroken, Issue{Code: IssueToolStatusFailed, Detail: err.Error(), Fix: "pmg setup doctor"})
+	if hasSetup(r, pmgShimsAction) {
 		return st
 	}
-	state, ok := pmgHealth[report.Health]
-	if !ok {
-		state = StateBroken
+	if !hasSetup(r, pmgCloudAction) {
+		st.add(StateDegraded, Issue{Code: IssueCloudOff, Detail: "the receipt does not show that pmg applies the cloud policy of the tenant", Fix: repairCommand})
 	}
-	st.State = state
-	for _, c := range report.Checks {
-		if c.Status == "warn" || c.Status == "fail" {
-			st.Issues = append(st.Issues, Issue{Code: c.Name, Detail: c.Message, Fix: c.Fix})
-		}
-	}
-	if report.Cloud == nil || !report.Cloud.Enabled {
-		st.add(StateDegraded, Issue{Code: IssueCloudOff, Detail: "pmg does not apply the cloud policy of the tenant", Fix: repairCommand})
-	}
+	st.add(StateBroken, Issue{Code: IssueSetupStepMissing, Detail: "the receipt of pmg does not record pmg setup install, so the pmg shims are not in place", Fix: repairCommand})
 	return st
 }

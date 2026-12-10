@@ -72,6 +72,7 @@ type installService struct {
 	confirm     func(*installReport) (bool, error)
 	recordPath  string
 	command     string
+	profile     string
 }
 
 func useCaseIDs() []string {
@@ -177,6 +178,7 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 		return rep, err
 	}
 	defer unlock()
+	inst.Setup = inst.Setup.WithProfile(s.profile)
 	var failed []string
 	mcp := map[string]string{}
 	for i := range rep.UseCases {
@@ -352,6 +354,7 @@ func (s *installService) writeRecord(rep *installReport, storage cloud.KeyStorag
 		}
 	}
 	rec.KeyStorage = string(storage)
+	rec.Profile = s.profile
 	return setuprecord.Write(s.recordPath, rec)
 }
 

@@ -19,14 +19,15 @@ safedep setup install [--suite <suite>] [--without <ids>] [--yes] [--start-trial
 | `--check` | Print the plan and change nothing. |
 | `--company`, `--phone`, `--country`, `--state`, `--city`, `--postal`, `--line1`, `--line2`, `--tax-id` | The billing details of a new trial, as in [`safedep subscription customer create`](./subscription-customer-create.md). A prompt asks for the missing ones. |
 
-Inherits the root flags `--output` (`table`, `plain`, `json`) and `--insecure-keychain-fallback`.
+Inherits the root flags `--output` (`table`, `plain`, `json`), `--profile` and
+`--insecure-keychain-fallback`.
 
 ## Use cases
 
 | Id | What the command sets up |
 |----|--------------------------|
 | `packages` | Installs the package guard tool and turns on its cloud connection and its shims. |
-| `inventory` | Installs the inventory tool, runs the first audit and adds a daily audit job. |
+| `inventory` | Installs the inventory tool, runs the first audit and adds a daily audit job. Both audits name the credential profile of the run with `--profile`, so the job uses the same tenant when the scheduler starts it. The setup record keeps the profile. |
 | `mcp` | Adds the SafeDep MCP server to the config file of each AI agent on the machine, as [`safedep setup mcp install`](./setup-mcp-install.md) does. |
 
 The plan names the tool of each use case. All use cases are on by default.

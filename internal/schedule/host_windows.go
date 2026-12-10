@@ -7,5 +7,5 @@ import (
 )
 
 func hostBackend(run orchestrator.Runner) (backend, error) {
-	return &taskScheduler{run: run, tempDir: os.TempDir()}, nil
+	return &taskScheduler{run: run, tempDir: os.TempDir(), userSID: userSID}, nil
 }

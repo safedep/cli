@@ -39,8 +39,12 @@ exit code 3 and the code `MANAGED_ENDPOINT` or `UNTRUSTED_MANAGED_SOURCE`, with 
    its path. When the copy then stays while the CLI runs, the result lists it under `leftover`.
    Delete it after safedep exits.
 
-The undo of a setup action runs the command of the tool, such as `pmg setup remove`, through the
-user link folder. A tool whose binary is gone counts as undone.
+The undo of a setup action runs the command of the tool, such as `pmg setup remove`, with the file
+in the version folder that the receipt names. The command first checks that the file still has the
+digest of the receipt, so a link that is gone or that points at another program does not matter.
+When no such file remains, the undo does not run and the command stops. The receipt keeps the
+action, and the error names the command to run: `safedep tool install <tool>`, then the uninstall
+again.
 
 When an action fails, the command stops. The receipt keeps each action that is not undone, so a
 second run continues. A setup action that the CLI does not know, or an undo that the tool refuses,

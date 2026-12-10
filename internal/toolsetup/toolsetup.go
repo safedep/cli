@@ -9,14 +9,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
-
-	"github.com/safedep/dry/log"
 
 	"github.com/safedep/cli/internal/config"
 	"github.com/safedep/cli/internal/orchestrator"
@@ -53,10 +49,11 @@ type JobScheduler interface {
 // Service runs the setup, undo and status commands of the tools in the user
 // tool cache.
 type Service struct {
-	store  *toolcache.Store
-	layout toolcache.Layout
-	run    orchestrator.Runner
-	jobs   JobScheduler
+	store   *toolcache.Store
+	layout  toolcache.Layout
+	run     orchestrator.Runner
+	jobs    JobScheduler
+	profile string
 }
 
 // New returns a Service for the tools that store holds in layout.
@@ -69,6 +66,14 @@ func New(store *toolcache.Store, layout toolcache.Layout, run orchestrator.Runne
 func (s *Service) WithStore(store *toolcache.Store) *Service {
 	c := *s
 	c.store = store
+	return &c
+}
+
+// WithProfile returns a copy of s whose tool commands use the credential
+// profile that setup signed in with. An empty profile adds no profile flag.
+func (s *Service) WithProfile(profile string) *Service {
+	c := *s
+	c.profile = profile
 	return &c
 }
 
@@ -86,7 +91,7 @@ type adapter struct {
 	tool    string
 	useCase string
 	steps   []step
-	status  func(ctx context.Context, s *Service) Status
+	status  func(ctx context.Context, s *Service, r toolcache.Receipt) Status
 }
 
 type step struct {
@@ -241,15 +246,18 @@ type Issue struct {
 
 const (
 	IssueToolMissing       = "TOOL_MISSING"
-	IssueToolStatusFailed  = "TOOL_STATUS_FAILED"
+	IssueToolTampered      = "TOOL_TAMPERED"
+	IssueSetupStepMissing  = "SETUP_STEP_MISSING"
 	IssuePerUserJobMissing = "PER_USER_JOB_MISSING"
 	IssueCloudOff          = "CLOUD_OFF"
 )
 
 const repairCommand = "safedep setup install"
 
-// Status runs the status command of tool. A tool that is missing or whose
-// status command fails gives StateBroken, not an error.
+// Status reports the use case of tool from local facts: the link, the
+// receipt and the OS scheduler. It runs no tool command, so it reads no
+// credential and makes no network call. A tool that is missing, or a link
+// that the receipt does not verify, gives StateBroken, not an error.
 func (s *Service) Status(ctx context.Context, tool string) (Status, error) {
 	a, err := find(tool)
 	if err != nil {
@@ -259,7 +267,14 @@ func (s *Service) Status(ctx context.Context, tool string) (Status, error) {
 	if _, err := os.Stat(bin); err != nil {
 		return a.statusOf(StateBroken, Issue{Code: IssueToolMissing, Detail: err.Error(), Fix: repairCommand}), nil
 	}
-	st := a.status(ctx, s)
+	if !s.store.Owns(tool, bin) {
+		return a.statusOf(StateBroken, Issue{Code: IssueToolTampered, Detail: bin + " is not the file that the CLI installed", Fix: repairCommand}), nil
+	}
+	r, err := s.store.Receipt(tool)
+	if err != nil {
+		return Status{}, err
+	}
+	st := a.status(ctx, s, r)
 	st.Tool, st.UseCase = a.tool, a.useCase
 	return st, nil
 }
@@ -279,11 +294,21 @@ func rank(s State) int {
 	return slices.Index([]State{StateReady, StateDegraded, StateBroken}, s)
 }
 
-func (s *Service) binary(tool string) string {
+func hasSetup(r toolcache.Receipt, args []string) bool {
+	return slices.ContainsFunc(r.Actions, func(a toolcache.Action) bool {
+		return a.Kind == toolcache.ActionSetup && slices.Equal(a.Args, args)
+	})
+}
+
+func (s *Service) fileName(tool string) string {
 	if s.layout.GOOS == "windows" {
-		tool += ".exe"
+		return tool + ".exe"
 	}
-	return filepath.Join(s.layout.Links, tool)
+	return tool
+}
+
+func (s *Service) binary(tool string) string {
+	return filepath.Join(s.layout.Links, s.fileName(tool))
 }
 
 // pmg writes the pmg that PATH finds into its shims, and a version folder goes away at the next update.
@@ -313,12 +338,17 @@ func (s *Service) runSetup(ctx context.Context, tool string, args ...string) err
 	return err
 }
 
-// A person can delete the link, and an uninstall that waits for it never finishes.
+// A person can delete the link or point it at another copy of the tool. The
+// undo runs the file of the receipt, and only while it has its digest.
+// Without it the undo is not done, so the receipt keeps the action.
 func (s *Service) runUndo(ctx context.Context, tool string, args ...string) error {
-	_, err := s.run.Run(ctx, s.setupCommand(tool, args...))
-	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
-		log.Warnf("toolsetup: %s is gone, so the CLI cannot run %s %s: %v", s.binary(tool), tool, strings.Join(args, " "), err)
-		return nil
+	bin, ok := s.store.VerifiedFile(tool, s.fileName(tool))
+	if !ok {
+		return fmt.Errorf("toolsetup: no copy of %s matches its receipt, so the CLI did not run %s %s: run safedep tool install %s, then uninstall again",
+			tool, tool, strings.Join(args, " "), tool)
 	}
+	cmd := s.setupCommand(tool, args...)
+	cmd.Path = bin
+	_, err := s.run.Run(ctx, cmd)
 	return err
 }

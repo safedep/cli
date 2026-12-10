@@ -6,6 +6,7 @@ import (
 	"github.com/safedep/dry/log"
 
 	"github.com/safedep/cli/internal/schedule"
+	"github.com/safedep/cli/internal/toolcache"
 )
 
 const inventoryJobID = "user-inventory"
@@ -17,7 +18,7 @@ var vetAdapter = adapter{
 		{
 			plan: "vet endpoint audit",
 			run: func(ctx context.Context, s *Service) (bool, string, error) {
-				return true, "", s.runSetup(ctx, "vet", "endpoint", "audit")
+				return true, "", s.runSetup(ctx, "vet", s.auditArgs()...)
 			},
 		},
 		{
@@ -40,18 +41,29 @@ var vetAdapter = adapter{
 	status: vetStatus,
 }
 
+// vet reads its own cloud.profile key and SAFEDEP_PROFILE before the default
+// profile, and a scheduler starts the job without the login shell. The flag
+// keeps each audit on the tenant that setup signed in with.
+func (s *Service) auditArgs() []string {
+	args := []string{"endpoint", "audit"}
+	if s.profile != "" {
+		args = append(args, "--profile", s.profile)
+	}
+	return args
+}
+
 // The job names vet through the user link folder, so a vet update needs no
 // change to the job.
 func (s *Service) inventoryJob() schedule.Job {
 	return schedule.Job{
 		ID:          inventoryJobID,
 		Description: "SafeDep endpoint inventory",
-		Command:     []string{s.binary("vet"), "endpoint", "audit"},
+		Command:     append([]string{s.binary("vet")}, s.auditArgs()...),
 	}
 }
 
 // setup status makes no network call, and vet doctor calls GitHub and SafeDep.
-func vetStatus(ctx context.Context, s *Service) Status {
+func vetStatus(ctx context.Context, s *Service, _ toolcache.Receipt) Status {
 	st := Status{State: StateReady}
 	job, err := s.jobs.Check(ctx, s.inventoryJob())
 	switch {

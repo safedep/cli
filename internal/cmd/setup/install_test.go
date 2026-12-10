@@ -91,8 +91,8 @@ type harness struct {
 	home  string
 }
 
-// newHarness builds the service over a temporary home folder with Claude
-// Code in it, a fake package host with pmg 0.38.0 and vet 2.1.0 in suite
+// newHarness builds the service for the profile work over a temporary home
+// folder with Claude Code in it, a fake package host with pmg 0.38.0 and vet 2.1.0 in suite
 // 26.12.1, and a fake control plane where acme has a subscription. The
 // keychain holds a complete sign-in of acme. The run has no terminal.
 func newHarness(t *testing.T, jobs toolsetup.JobScheduler) *harness {
@@ -166,6 +166,7 @@ func newHarness(t *testing.T, jobs toolsetup.JobScheduler) *harness {
 		confirm:    func(*installReport) (bool, error) { return false, errors.New("no person can answer") },
 		recordPath: setuprecord.Path(layout),
 		command:    "safedep setup install",
+		profile:    "work",
 	}
 	return &harness{svc: svc, host: h, cloud: fc, run: run, home: home}
 }
@@ -189,10 +190,12 @@ func readFile(t *testing.T, path string) string {
 	return string(data)
 }
 
+// expectDailyJob holds the daily audit job of the profile work.
 func expectDailyJob(t *testing.T) *mocks.JobSchedulerMock {
 	jobs := mocks.NewJobSchedulerMock(t)
-	jobs.EXPECT().Install(mock.Anything, mock.MatchedBy(func(j schedule.Job) bool { return j.ID == "user-inventory" })).
-		Return(schedule.State{}, nil)
+	jobs.EXPECT().Install(mock.Anything, mock.MatchedBy(func(j schedule.Job) bool {
+		return j.ID == "user-inventory" && slices.Equal(j.Command[1:], []string{"endpoint", "audit", "--profile", "work"})
+	})).Return(schedule.State{}, nil)
 	return jobs
 }
 
@@ -223,8 +226,8 @@ func TestSetupInstallSetsUpEachUseCaseAndASecondRunChangesNothing(t *testing.T) 
 		{"pmg", "config", "get", "cloud.enabled"},
 		{"pmg", "config", "set", "cloud.enabled", "true"},
 		{"pmg", "setup", "install"},
-		{"vet", "endpoint", "audit"},
-	}, h.run.calls)
+		{"vet", "endpoint", "audit", "--profile", "work"},
+	}, h.run.calls, "the first audit uses the profile that setup signed in with")
 	for _, tool := range []string{"pmg", "vet"} {
 		r, err := h.svc.inst.Store.Receipt(tool)
 		require.NoError(t, err)
@@ -242,6 +245,7 @@ func TestSetupInstallSetsUpEachUseCaseAndASecondRunChangesNothing(t *testing.T) 
 		Cloud:           account.CloudLinked,
 		MissingFeatures: []string{},
 		KeyStorage:      "keychain",
+		Profile:         "work",
 	}, rec)
 
 	before := map[string]string{}
@@ -571,7 +575,7 @@ func TestSetupInstallHoldsTheToolCacheLockWhileItSetsUpEachUseCase(t *testing.T)
 		"pmg config get cloud.enabled",
 		"pmg config set cloud.enabled true",
 		"pmg setup install",
-		"vet endpoint audit",
+		"vet endpoint audit --profile work",
 		"inject claude-code",
 	}, busy)
 }

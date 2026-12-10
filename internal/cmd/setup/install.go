@@ -56,6 +56,7 @@ func installCmd(a *app.App) *cobra.Command {
 				},
 				recordPath: setuprecord.Path(layout),
 				command:    cmd.CommandPath(),
+				profile:    a.Profile(),
 			}
 			rep, err := svc.run(cmd.Context(), in)
 			if rep != nil {

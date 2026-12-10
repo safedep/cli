@@ -16,5 +16,6 @@ func Register(root *cobra.Command, a *app.App) {
 			"Composes auth + MCP configuration so new users need only one command.",
 	}
 	mcp.Register(parent, a)
+	parent.AddCommand(uninstallCmd(a))
 	root.AddCommand(parent)
 }

@@ -171,6 +171,41 @@ func (s *Service) Undo(ctx context.Context, tool string) func(toolcache.Action) 
 	}
 }
 
+// Uninstall undoes the receipt of tool under the lock of the tool cache. It
+// undoes each setup action through Undo first, while the binary of the tool
+// is still there, then removes each path. It returns the receipt that it
+// undid, and toolcache.ErrNoReceipt when tool has no receipt. When a step
+// fails, the receipt keeps the actions that are not undone, so a second run
+// continues. busy runs when another run holds the lock.
+func (s *Service) Uninstall(ctx context.Context, tool string, busy func()) (toolcache.Receipt, toolcache.UninstallResult, error) {
+	store, unlock, err := s.store.Lock(ctx, busy)
+	if err != nil {
+		return toolcache.Receipt{}, toolcache.UninstallResult{}, err
+	}
+	defer unlock()
+	r, err := store.Receipt(tool)
+	if err != nil {
+		return toolcache.Receipt{}, toolcache.UninstallResult{}, err
+	}
+	res, err := store.Uninstall(tool, s.Undo(ctx, tool))
+	if err != nil {
+		return r, res, fmt.Errorf("uninstall %s: %w", tool, err)
+	}
+	return r, res, nil
+}
+
+// SetupActions returns the arguments of each setup action of r, in the order
+// that Uninstall undoes them.
+func SetupActions(r toolcache.Receipt) [][]string {
+	out := [][]string{}
+	for n := len(r.Actions) - 1; n >= 0; n-- {
+		if a := r.Actions[n]; a.Kind == toolcache.ActionSetup {
+			out = append(out, a.Args)
+		}
+	}
+	return out
+}
+
 // State is the state of a use case.
 type State string
 

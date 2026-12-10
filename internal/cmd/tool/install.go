@@ -182,15 +182,8 @@ func (i *installer) prepare(ctx context.Context, tools ...string) (*toolrelease.
 	return client, m, nil
 }
 
-// A copy in the link folder from another owner stops an install even when PATH lacks the folder.
 func (i *installer) owners() toolowner.Finder {
-	return linkFolderFinder(i.env, i.layout, i.store)
-}
-
-func linkFolderFinder(env toolowner.Env, layout toolcache.Layout, store *toolcache.Store) toolowner.Finder {
-	f := toolowner.Finder{Env: env, Receipts: store}
-	f.Env.PATH = strings.Join([]string{env.PATH, layout.Links}, pathListSeparator(env.GOOS))
-	return f
+	return toolowner.LinkFolderFinder(i.env, i.layout, i.store)
 }
 
 // accept decides under the lock of the tool cache, from the receipt of the
@@ -263,13 +256,6 @@ func (i *installer) place(ctx context.Context, client *toolrelease.Client, m sch
 
 func waitNotice() {
 	tui.Info("safedep waits for another safedep run to finish")
-}
-
-func pathListSeparator(goos string) string {
-	if goos == "windows" {
-		return ";"
-	}
-	return ":"
 }
 
 func (r *installResult) RenderJSON() ([]byte, error) {

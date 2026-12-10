@@ -92,6 +92,26 @@ func (s *Store) Receipt(tool string) (Receipt, error) {
 	return r, nil
 }
 
+// Tools returns the name of each tool that has a receipt, sorted. A tool
+// cache that does not exist has none.
+func (s *Store) Tools() ([]string, error) {
+	entries, err := os.ReadDir(s.layout.Tools)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var tools []string
+	for _, e := range entries {
+		if !e.IsDir() || checkTool(e.Name()) != nil || !exists(s.layout.receiptPath(e.Name())) {
+			continue
+		}
+		tools = append(tools, e.Name())
+	}
+	return tools, nil
+}
+
 // Install puts rel in its version folder, writes the receipt, and points the
 // user links at the new files. It reports whether it changed anything: a
 // second Install of the same release changes nothing on disk.

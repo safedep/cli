@@ -134,7 +134,7 @@ func (i *inspector) tool(m *schema.Manifest, name string) (toolState, error) {
 		return toolState{}, err
 	}
 
-	copies, err := linkFolderFinder(i.env, i.layout, i.store).Find(name)
+	copies, err := toolowner.LinkFolderFinder(i.env, i.layout, i.store).Find(name)
 	if err != nil {
 		return toolState{}, err
 	}

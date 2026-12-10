@@ -13,6 +13,7 @@ import (
 	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/cli/internal/toolcache"
 	"github.com/safedep/cli/internal/toolowner"
+	"github.com/safedep/cli/internal/toolsetup"
 	clitui "github.com/safedep/cli/internal/tui"
 )
 
@@ -66,41 +67,37 @@ func (i *installer) uninstall(ctx context.Context, tool string, check bool) (*un
 	if _, err := i.store.Receipt(tool); errors.Is(err, toolcache.ErrNoReceipt) {
 		return nil, i.notOwned(tool, err)
 	}
-	store := i.store
-	if !check {
-		// The receipt that the uninstall undoes is the one read under the lock.
-		locked, unlock, err := i.store.Lock(ctx, waitNotice)
+	if check {
+		r, err := i.store.Receipt(tool)
+		if errors.Is(err, toolcache.ErrNoReceipt) {
+			return nil, i.notOwned(tool, err)
+		}
 		if err != nil {
 			return nil, err
 		}
-		defer unlock()
-		store = locked
+		res := newUninstallResult(r, true)
+		for n := len(r.Actions) - 1; n >= 0; n-- {
+			if a := r.Actions[n]; a.Kind != toolcache.ActionSetup {
+				res.Removed = append(res.Removed, a.Path)
+			}
+		}
+		return res, nil
 	}
-	r, err := store.Receipt(tool)
+	r, out, err := i.setup.Uninstall(ctx, tool, waitNotice)
 	if errors.Is(err, toolcache.ErrNoReceipt) {
 		return nil, i.notOwned(tool, err)
 	}
 	if err != nil {
 		return nil, err
 	}
-	res := &uninstallResult{Tool: tool, Version: r.Version, Check: check, Removed: []string{}, Kept: []string{}, Setup: [][]string{}}
-	for n := len(r.Actions) - 1; n >= 0; n-- {
-		if a := r.Actions[n]; a.Kind == toolcache.ActionSetup {
-			res.Setup = append(res.Setup, a.Args)
-		} else if check {
-			res.Removed = append(res.Removed, a.Path)
-		}
-	}
-	if check {
-		return res, nil
-	}
-	out, err := store.Uninstall(tool, i.setup.Undo(ctx, tool))
-	if err != nil {
-		return nil, fmt.Errorf("uninstall %s: %w", tool, err)
-	}
+	res := newUninstallResult(r, false)
 	res.Removed = append(res.Removed, out.Removed...)
 	res.Kept = append(res.Kept, out.Kept...)
 	return res, nil
+}
+
+func newUninstallResult(r toolcache.Receipt, check bool) *uninstallResult {
+	return &uninstallResult{Tool: r.Tool, Version: r.Version, Check: check, Removed: []string{}, Kept: []string{}, Setup: toolsetup.SetupActions(r)}
 }
 
 func (i *installer) notOwned(tool string, cause error) error {

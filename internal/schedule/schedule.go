@@ -1,7 +1,6 @@
 // Package schedule installs a per-user job that the scheduler of the OS runs
-// once a day: a launchd agent on macOS, a systemd user timer on Linux, with a
-// crontab line where the user has no systemd manager, and a task of the user
-// in the Task Scheduler on Windows. The job runs as the user and needs no
+// once a day: a launchd agent on macOS, a systemd user timer on Linux and a
+// task of the user in the Task Scheduler on Windows. The job runs as the user and needs no
 // root and no admin.
 package schedule
 
@@ -37,7 +36,7 @@ type Job struct {
 
 // State is what a scheduler holds for one job.
 type State struct {
-	// Scheduler is "launchd", "systemd", "cron" or "task".
+	// Scheduler is "launchd", "systemd" or "task".
 	Scheduler string `json:"scheduler"`
 	// Installed is true when the scheduler holds the job as Job describes it.
 	Installed bool `json:"installed"`
@@ -113,8 +112,8 @@ func checkID(id string) error {
 	return nil
 }
 
-// The job text goes into unit files, a property list, task XML and a
-// crontab line. A control character could end a line or a field there and
+// The job text goes into unit files, a property list and task XML. A
+// control character could end a line or a field there and
 // add a command of its own.
 func (s *Scheduler) validate(job Job) error {
 	if err := checkID(job.ID); err != nil {
@@ -190,4 +189,13 @@ func removeJobFile(path string) (bool, error) {
 func isExitError(err error) bool {
 	var exitErr *orchestrator.ExitError
 	return errors.As(err, &exitErr)
+}
+
+var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_./:=@,+-]+$`)
+
+func shellQuote(s string) string {
+	if shellSafe.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

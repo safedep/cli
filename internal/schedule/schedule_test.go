@@ -183,14 +183,13 @@ func systemdScheduler(t *testing.T) (*Scheduler, *fakeRunner, string) {
 	dir := filepath.Join(t.TempDir(), ".config", "systemd", "user")
 	f := newFakeRunner()
 	f.replies["systemctl --user is-system-running"] = reply{stdout: "degraded\n", exitCode: 1}
-	return &Scheduler{b: &systemd{dir: dir, run: f, cron: &cron{run: f}}}, f, dir
+	return &Scheduler{b: &systemd{dir: dir, run: f}}, f, dir
 }
 
 // The daily audit on Linux is a systemd user timer. A degraded manager
 // still runs timers.
 func TestSystemdInstallWritesTheUnitsAndEnablesTheTimer(t *testing.T) {
 	s, f, dir := systemdScheduler(t)
-	f.crontab("")
 
 	st, err := s.Install(context.Background(), inventoryJob("/home/dev/.local/bin/vet"))
 
@@ -221,7 +220,6 @@ WantedBy=timers.target
 	assert.Equal(t, os.FileMode(0o644), fileMode(t, timer))
 	assert.Equal(t, []string{
 		"systemctl --user is-system-running",
-		"crontab -l",
 		"systemctl --user daemon-reload",
 		"systemctl --user enable --now safedep-user-inventory.timer",
 	}, f.lines())
@@ -229,7 +227,6 @@ WantedBy=timers.target
 
 func TestSystemdRemoveAfterInstallLeavesNothing(t *testing.T) {
 	s, f, dir := systemdScheduler(t)
-	f.crontab("")
 	job := inventoryJob("/home/dev/.local/bin/vet")
 	_, err := s.Install(context.Background(), job)
 	require.NoError(t, err)
@@ -248,7 +245,6 @@ func TestSystemdRemoveAfterInstallLeavesNothing(t *testing.T) {
 		"systemctl --user is-system-running",
 		"systemctl --user disable --now safedep-user-inventory.timer",
 		"systemctl --user daemon-reload",
-		"crontab -l",
 	}, f.lines())
 }
 
@@ -256,7 +252,6 @@ func TestSystemdRemoveAfterInstallLeavesNothing(t *testing.T) {
 // so setup status must report it, and setup install must start it again.
 func TestSystemdInstallStartsAStoppedTimerThatIsStillEnabled(t *testing.T) {
 	s, f, _ := systemdScheduler(t)
-	f.crontab("")
 	job := inventoryJob("/home/dev/.local/bin/vet")
 	_, err := s.Install(context.Background(), job)
 	require.NoError(t, err)
@@ -298,119 +293,25 @@ func TestSystemdInstallStartsAStoppedTimerThatIsStillEnabled(t *testing.T) {
 	assert.Contains(t, f.lines(), "systemctl --user daemon-reload")
 }
 
-// cron.deny can refuse the user. The crontab then holds no line of the job,
-// and the systemd job must still install and remove.
-func TestSystemdJobDoesNotDependOnAReadableCrontab(t *testing.T) {
-	s, f, dir := systemdScheduler(t)
-	f.replies["crontab -l"] = reply{exitCode: 1, stderr: "You (dev) are not allowed to use this program (crontab)"}
-	job := inventoryJob("/home/dev/.local/bin/vet")
-
-	st, err := s.Install(context.Background(), job)
-
-	require.NoError(t, err)
-	assert.True(t, st.Enabled)
-	assert.Contains(t, f.lines(), "systemctl --user enable --now safedep-user-inventory.timer")
-
-	_, err = s.Remove(context.Background(), job.ID)
-
-	require.NoError(t, err)
-	assert.Empty(t, fileTree(t, dir))
-}
-
-// WSL with systemd off has no user manager. The job then is a line in the
-// crontab of the user, between markers, and the other lines stay.
-func TestNoSystemdManagerPutsTheJobInTheCrontab(t *testing.T) {
+// WSL with systemd off has no user manager. setup install then reports the
+// job as not enabled and names the commands that enable it.
+func TestNoSystemdManagerLeavesTheUnitsAndNamesTheNextStep(t *testing.T) {
 	s, f, dir := systemdScheduler(t)
 	f.replies["systemctl --user is-system-running"] = reply{stdout: "offline\n", exitCode: 1, stderr: "Failed to connect to bus"}
-	original := "MAILTO=dev\n0 1 * * * /usr/local/bin/backup\n"
-	table := f.crontab(original)
-	job := inventoryJob("/home/dev/my tools/.local/bin/vet")
+	job := inventoryJob("/home/dev/.local/bin/vet")
 
 	st, err := s.Install(context.Background(), job)
 
 	require.NoError(t, err)
-	assert.Equal(t, State{Scheduler: "cron", Installed: true, Enabled: true, Changed: true}, st)
-	assert.Equal(t, `MAILTO=dev
-0 1 * * * /usr/local/bin/backup
-# >>> safedep safedep-user-inventory >>>
-# SafeDep endpoint inventory. safedep setup uninstall removes this block.
-0 12 * * * '/home/dev/my tools/.local/bin/vet' endpoint audit
-# <<< safedep safedep-user-inventory <<<
-`, *table)
-	assert.Empty(t, fileTree(t, dir))
-	checked, err := s.Check(context.Background(), job)
-	require.NoError(t, err)
-	assert.True(t, checked.Installed)
+	assert.True(t, st.Installed)
+	assert.False(t, st.Enabled)
+	assert.Equal(t, "systemctl --user daemon-reload && systemctl --user enable --now safedep-user-inventory.timer", st.Next)
+	assert.Equal(t, []string{"systemctl --user is-system-running"}, f.lines())
 
 	_, err = s.Remove(context.Background(), job.ID)
 
 	require.NoError(t, err)
-	assert.Equal(t, original, *table)
-}
-
-// A timer from a time with a systemd manager stays enabled for the next
-// login. The cron job must replace it, or the job runs twice a day.
-func TestNoSystemdManagerRemovesTheTimerOfAnEarlierInstall(t *testing.T) {
-	s, f, dir := systemdScheduler(t)
-	table := f.crontab("")
-	job := inventoryJob("/home/dev/.local/bin/vet")
-	_, err := s.Install(context.Background(), job)
-	require.NoError(t, err)
-	wants := filepath.Join(dir, "timers.target.wants")
-	require.NoError(t, os.MkdirAll(wants, 0o700))
-	require.NoError(t, os.Symlink(filepath.Join(dir, "safedep-user-inventory.timer"), filepath.Join(wants, "safedep-user-inventory.timer")))
-	f.replies["systemctl --user is-system-running"] = reply{stdout: "offline\n", exitCode: 1}
-
-	st, err := s.Install(context.Background(), job)
-
-	require.NoError(t, err)
-	assert.Equal(t, State{Scheduler: "cron", Installed: true, Enabled: true, Changed: true}, st)
 	assert.Empty(t, fileTree(t, dir))
-	assert.Contains(t, *table, "# >>> safedep safedep-user-inventory >>>")
-}
-
-// A crontab that held only the job goes away with it.
-func TestCrontabRemoveOfTheLastJobDeletesTheCrontab(t *testing.T) {
-	s, f, _ := systemdScheduler(t)
-	f.replies["systemctl --user is-system-running"] = reply{missing: true}
-	table := f.crontab("")
-	job := inventoryJob("/home/dev/.local/bin/vet")
-	_, err := s.Install(context.Background(), job)
-	require.NoError(t, err)
-	require.NotEmpty(t, *table)
-
-	_, err = s.Remove(context.Background(), job.ID)
-
-	require.NoError(t, err)
-	assert.Empty(t, *table)
-	assert.Contains(t, f.lines(), "crontab -r")
-}
-
-func TestCrontabIsNotWrittenAndTheJobIsNotRemovedWhenTheCrontabCannotBeRead(t *testing.T) {
-	cases := map[string]reply{
-		"unreadable":              {exitCode: 1, stderr: "crontab: permission denied"},
-		"broken block":            {stdout: "# >>> safedep safedep-user-inventory >>>\n0 12 * * * /bin/true\n"},
-		"cut by the output limit": {stdout: "0 1 * * * /usr/local/bin/backup\n", truncated: true},
-	}
-	for name, list := range cases {
-		t.Run(name, func(t *testing.T) {
-			s, f, _ := systemdScheduler(t)
-			f.replies["systemctl --user is-system-running"] = reply{stdout: "offline\n", exitCode: 1}
-			f.replies["crontab -l"] = list
-
-			_, err := s.Install(context.Background(), inventoryJob("/home/dev/.local/bin/vet"))
-
-			require.Error(t, err)
-
-			// With no systemd manager, cron is the scheduler. The error keeps
-			// the job in the receipt, so a second uninstall removes it.
-			_, err = s.Remove(context.Background(), "user-inventory")
-
-			require.Error(t, err)
-			assert.NotContains(t, f.lines(), "crontab -")
-			assert.NotContains(t, f.lines(), "crontab -r")
-		})
-	}
 }
 
 func windowsScheduler(t *testing.T) (*Scheduler, *fakeRunner, string) {
@@ -532,8 +433,8 @@ func TestTaskRemoveDeletesOnlyATaskThatExists(t *testing.T) {
 	assert.Equal(t, []string{`schtasks /Query /TN ` + testTask, `schtasks /Delete /F /TN ` + testTask}, f.lines())
 }
 
-// The job text goes into unit files, a property list, task XML and a
-// crontab line. A new line or a quote there could add a command.
+// The job text goes into unit files, a property list and task XML. A new
+// line or a quote there could add a command.
 func TestInstallRefusesAJobThatCouldAddACommand(t *testing.T) {
 	cases := map[string]struct {
 		s   func(t *testing.T) (*Scheduler, *fakeRunner, string)
@@ -566,7 +467,5 @@ func TestEachSchedulerQuotesTheCommandForItsOwnParser(t *testing.T) {
 	command := []string{"/home/a b/100%/$HOME/vet", "it's", `C:\x y\`}
 	assert.Equal(t, `"/home/a b/100%%/$HOME/vet" "it's" "C:\\x y\\"`, execStart(command))
 	assert.Equal(t, `/home/dev/vet "a $$HOME"`, execStart([]string{"/home/dev/vet", "a $HOME"}))
-	assert.Equal(t, `0 12 * * * '/home/a b/100\%/$HOME/vet' 'it'\''s' 'C:\x y\'`,
-		cronBlock(Job{ID: "user-inventory", Command: command})[2])
 	assert.Equal(t, `it's "C:\x y\\"`, taskArguments(command[1:]))
 }

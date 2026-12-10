@@ -19,11 +19,10 @@ type fakeRunner struct {
 }
 
 type reply struct {
-	stdout    string
-	exitCode  int
-	stderr    string
-	missing   bool
-	truncated bool
+	stdout   string
+	exitCode int
+	stderr   string
+	missing  bool
 }
 
 func newFakeRunner() *fakeRunner {
@@ -36,7 +35,7 @@ func (f *fakeRunner) Run(_ context.Context, c orchestrator.Command) (orchestrato
 		f.onRun(c)
 	}
 	r := f.replies[c.String()]
-	res := orchestrator.Result{Stdout: []byte(r.stdout), Stderr: []byte(r.stderr), Truncated: r.truncated}
+	res := orchestrator.Result{Stdout: []byte(r.stdout), Stderr: []byte(r.stderr)}
 	switch {
 	case r.missing:
 		return res, &exec.Error{Name: c.Path, Err: exec.ErrNotFound}
@@ -52,28 +51,4 @@ func (f *fakeRunner) lines() []string {
 		out = append(out, c.String())
 	}
 	return out
-}
-
-// crontab keeps the crontab that the fake crontab command reads and writes.
-func (f *fakeRunner) crontab(initial string) *string {
-	table := initial
-	prev := f.onRun
-	f.onRun = func(c orchestrator.Command) {
-		if prev != nil {
-			prev(c)
-		}
-		switch c.String() {
-		case "crontab -l":
-			if table == "" {
-				f.replies["crontab -l"] = reply{exitCode: 1, stderr: "no crontab for user"}
-			} else {
-				f.replies["crontab -l"] = reply{stdout: table}
-			}
-		case "crontab -":
-			table = string(c.Stdin)
-		case "crontab -r":
-			table = ""
-		}
-	}
-	return &table
 }

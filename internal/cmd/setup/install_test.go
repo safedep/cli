@@ -513,7 +513,7 @@ func TestSetupInstallStartsATrialWithoutATerminalOnlyWithStartTrial(t *testing.T
 // call the machine compliant. A later run that sets it up clears the failure.
 func TestSetupInstallRecordsAUseCaseThatFailedUntilARunSetsItUp(t *testing.T) {
 	jobs := mocks.NewJobSchedulerMock(t)
-	jobs.EXPECT().Install(mock.Anything, mock.Anything).Return(schedule.State{}, errors.New("crontab: permission denied")).Once()
+	jobs.EXPECT().Install(mock.Anything, mock.Anything).Return(schedule.State{}, errors.New("write the timer: permission denied")).Once()
 	h := newHarness(t, jobs)
 
 	rep, err := h.svc.run(context.Background(), installInput{Yes: true})

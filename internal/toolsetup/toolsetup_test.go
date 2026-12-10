@@ -2,6 +2,7 @@ package toolsetup
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -223,11 +224,12 @@ func TestAFailedStepStopsTheSetupAndRecordsOnlyWhatUndoNeeds(t *testing.T) {
 		// action is in the receipt before the install, and the undo
 		// removes what is there.
 		f := newFixture(t, "linux", "vet")
-		f.jobs.EXPECT().Install(mock.Anything, mock.Anything).Return(schedule.State{}, schedule.ErrBrokenBlock)
+		writeErr := errors.New("write the timer: permission denied")
+		f.jobs.EXPECT().Install(mock.Anything, mock.Anything).Return(schedule.State{}, writeErr)
 
 		_, err := f.svc.Setup(context.Background(), "vet")
 
-		require.ErrorIs(t, err, schedule.ErrBrokenBlock)
+		require.ErrorIs(t, err, writeErr)
 		assert.Equal(t, [][]string{{"safedep:job", "user-inventory"}}, f.setupActions(t, "vet"))
 		f.jobs.EXPECT().Remove(mock.Anything, "user-inventory").Return(schedule.State{}, nil)
 		_, err = f.store.Uninstall("vet", f.svc.Undo(context.Background(), "vet"))

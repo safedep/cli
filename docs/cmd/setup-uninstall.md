@@ -32,12 +32,10 @@ When a newer safedep CLI wrote the setup record, the command refuses with exit c
 
 Then it runs these steps in order:
 
-1. It uninstalls each tool that has a receipt, in the reverse order of `setup install`. A tool with
-   no setup, such as the CLI itself, goes last. Each tool goes through the same path as
-   `safedep tool uninstall`: the undo of each setup action first, such as the shims, the cloud
-   setting and the daily audit job, then the links or copies, the files and the receipt. When cron
-   holds the daily audit job, because the user has no systemd manager, a crontab that the command
-   cannot read or change fails the step. The receipt then keeps the job.
+1. It uninstalls each tool that has a receipt, except the CLI, in the reverse order of
+   `setup install`. Each tool goes through the same path as `safedep tool uninstall`: the undo of
+   each setup action first, such as the shims, the cloud setting and the daily audit job, then the
+   links or copies, the files and the receipt.
 2. It removes the PATH block from the shell startup files, or the entry from the Windows user PATH.
    This step runs only after every tool is uninstalled.
 3. It removes the MCP entries that the setup record names from the config files of AI agents. It
@@ -48,6 +46,8 @@ Then it runs these steps in order:
 4. It removes the setup record.
 5. With `--purge`, it clears the stored credential of the active profile, then removes the user cloud
    file. The user cloud file says where the credential is, so the credential goes first.
+6. It uninstalls the CLI itself. This step runs last, so a run that fails leaves a CLI to run the
+   command again.
 
 On Windows, a running program file cannot be deleted. When the command removes its own copy, it
 moves the copy aside in the same folder and tries to delete it. When the delete fails, the step

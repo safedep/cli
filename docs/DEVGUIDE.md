@@ -14,7 +14,7 @@ internal/
   tui/                        Renderable contract, Printer dispatcher, CLI theme
   version/                    build metadata
   orchestrator/               Runner: subprocesses of tools and of the OS
-  schedule/                   per-user daily job: launchd, systemd timer or crontab, Task Scheduler
+  schedule/                   per-user daily job: launchd, systemd timer, Task Scheduler
   toolsetup/                  adapter of each tool: setup steps, undo, status
   cmd/                        verb allow-list lives at cmd/verbs.go
     <domain>/                 one package per top-level noun

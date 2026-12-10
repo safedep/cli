@@ -22,8 +22,6 @@ type Command struct {
 	// Env holds KEY=VALUE pairs that replace the variables of the same name
 	// in the environment of the CLI. Nil keeps the environment of the CLI.
 	Env []string
-	// Stdin is the input of the program. Nil gives no input.
-	Stdin []byte
 }
 
 // String returns the command as one line for a message. It is not a shell
@@ -36,9 +34,6 @@ func (c Command) String() string {
 type Result struct {
 	Stdout []byte
 	Stderr []byte
-	// Truncated is true when the program wrote more than the output limit
-	// to Stdout or Stderr, and the end of that output is missing.
-	Truncated bool
 }
 
 // ExitError is returned for a program that exits with a code other than 0.
@@ -96,16 +91,13 @@ func (e Exec) Run(ctx context.Context, c Command) (Result, error) {
 		// exec keeps the last value of a name, so a pair of c.Env wins.
 		cmd.Env = append(os.Environ(), c.Env...)
 	}
-	if c.Stdin != nil {
-		cmd.Stdin = bytes.NewReader(c.Stdin)
-	}
 	stdout := &limitedBuffer{limit: outputLimit}
 	stderr := &limitedBuffer{limit: outputLimit}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	cmd.WaitDelay = waitDelay
 	err := cmd.Run()
-	res := Result{Stdout: stdout.buf.Bytes(), Stderr: stderr.buf.Bytes(), Truncated: stdout.dropped || stderr.dropped}
+	res := Result{Stdout: stdout.buf.Bytes(), Stderr: stderr.buf.Bytes()}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) && ctx.Err() == nil {
 		return res, &ExitError{Command: c.String(), ExitCode: exitErr.ExitCode(), Stderr: strings.TrimSpace(stderr.buf.String())}
@@ -121,14 +113,12 @@ func (e Exec) Run(ctx context.Context, c Command) (Result, error) {
 
 // No ReadFrom, so io.Copy goes through Write and a tool cannot fill the memory of the CLI.
 type limitedBuffer struct {
-	buf     bytes.Buffer
-	limit   int
-	dropped bool
+	buf   bytes.Buffer
+	limit int
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
 	room := max(b.limit-b.buf.Len(), 0)
 	b.buf.Write(p[:min(room, len(p))])
-	b.dropped = b.dropped || len(p) > room
 	return len(p), nil
 }

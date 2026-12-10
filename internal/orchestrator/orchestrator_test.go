@@ -26,8 +26,6 @@ func TestMain(m *testing.M) {
 		_, _ = io.WriteString(os.Stdout, "partial")
 		_, _ = io.WriteString(os.Stderr, "it broke\n")
 		os.Exit(7)
-	case "echo":
-		_, _ = io.Copy(os.Stdout, os.Stdin)
 	case "hang":
 		time.Sleep(time.Hour)
 	case "flood":
@@ -64,28 +62,12 @@ func TestRunReportsTheExitCodeAndKeepsTheOutput(t *testing.T) {
 	assert.Equal(t, "partial", string(res.Stdout))
 }
 
-// crontab reads the new table from its input.
-func TestRunPassesStdin(t *testing.T) {
-	c := helper("echo")
-	c.Stdin = []byte("line\n")
-
-	res, err := Exec{}.Run(context.Background(), c)
-
-	require.NoError(t, err)
-	assert.Equal(t, "line\n", string(res.Stdout))
-}
-
 // A tool that writes without end must not fill the memory of the CLI.
 func TestRunKeepsAtMostTheOutputLimit(t *testing.T) {
 	res, err := Exec{}.Run(context.Background(), helper("flood"))
 
 	require.NoError(t, err)
 	assert.Equal(t, outputLimit, len(res.Stdout))
-	assert.True(t, res.Truncated, "a caller that writes the output back must see that its end is missing")
-
-	res, err = Exec{}.Run(context.Background(), helper("echo"))
-	require.NoError(t, err)
-	assert.False(t, res.Truncated)
 }
 
 // An undo runs under the lock of the tool cache. A tool that hangs must
@@ -101,8 +83,8 @@ func TestRunStopsACommandAfterTheTimeout(t *testing.T) {
 	assert.Less(t, time.Since(start), 10*time.Second)
 }
 
-// A scheduler program can be missing, for example crontab on a minimal
-// Linux. The caller tells that case from a failure.
+// A scheduler program can be missing, for example systemctl in a container.
+// The caller tells that case from a failure.
 func TestRunReportsAMissingProgram(t *testing.T) {
 	_, err := Exec{}.Run(context.Background(), Command{Path: "safedep-no-such-program"})
 

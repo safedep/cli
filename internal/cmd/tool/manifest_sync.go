@@ -15,6 +15,7 @@ import (
 	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/cli/internal/cloudpolicy"
 	"github.com/safedep/cli/internal/toolcache"
+	"github.com/safedep/cli/internal/toolinstall"
 	clitui "github.com/safedep/cli/internal/tui"
 )
 
@@ -29,7 +30,7 @@ func manifestSyncCmd(a *app.App) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			client, err := newClient(cmd.Context(), layout)
+			client, err := toolinstall.NewClient(cmd.Context(), layout)
 			if err != nil {
 				return err
 			}

@@ -1,15 +1,9 @@
 package tool
 
 import (
-	"context"
-	"net/http"
-	"time"
-
 	"github.com/spf13/cobra"
 
 	"github.com/safedep/cli/internal/app"
-	"github.com/safedep/cli/internal/toolcache"
-	"github.com/safedep/cli/internal/toolrelease"
 )
 
 // Register adds the tool commands to root.
@@ -33,18 +27,4 @@ func Register(root *cobra.Command, a *app.App) {
 	suite.AddCommand(suiteShowCmd(a))
 	parent.AddCommand(manifest, suite, installCmd(a), updateCmd(a), uninstallCmd(a), listCmd(a), showCmd(a))
 	root.AddCommand(parent)
-}
-
-func newClient(ctx context.Context, layout toolcache.Layout) (*toolrelease.Client, error) {
-	dirs, err := toolrelease.UserDirs(layout)
-	if err != nil {
-		return nil, err
-	}
-	httpClient := &http.Client{Timeout: 10 * time.Minute}
-	v, err := toolrelease.NewVerifier(ctx, dirs.Cache, httpClient)
-	if err != nil {
-		return nil, err
-	}
-	fetcher := toolrelease.NewHTTPFetcher(httpClient)
-	return toolrelease.NewClient(toolrelease.DefaultBaseURL, fetcher, v, dirs), nil
 }

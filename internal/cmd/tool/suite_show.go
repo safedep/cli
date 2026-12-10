@@ -14,6 +14,7 @@ import (
 
 	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/cli/internal/cloudpolicy"
+	"github.com/safedep/cli/internal/toolinstall"
 	"github.com/safedep/cli/internal/toolrelease"
 	clitui "github.com/safedep/cli/internal/tui"
 )
@@ -22,12 +23,12 @@ import (
 const releaseReportURL = "https://github.com/safedep/packages/blob/main/releases/%s.md"
 
 const (
-	changeNone       = "none"
-	changeInstall    = "install"
-	changeUpdate     = "update"
-	changeDowngrade  = "downgrade"
-	changeOtherOwner = "other_owner"
-	changeNotInSuite = "not_in_suite"
+	changeNone       = toolinstall.ChangeNone
+	changeInstall    = toolinstall.ChangeInstall
+	changeUpdate     = toolinstall.ChangeUpdate
+	changeDowngrade  = toolinstall.ChangeDowngrade
+	changeOtherOwner = toolinstall.ChangeOtherOwner
+	changeNotInSuite = toolinstall.ChangeNotInSuite
 )
 
 func suiteShowCmd(a *app.App) *cobra.Command {

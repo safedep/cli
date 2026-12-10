@@ -30,7 +30,7 @@ func TestUninstallRefusesAToolOfAnotherOwner(t *testing.T) {
 			name: "external",
 			place: func(t *testing.T, inst *installer) string {
 				dir := t.TempDir()
-				inst.env.PATH = dir
+				inst.Env.PATH = dir
 				return placeForeign(t, dir, "pmg")
 			},
 			wantCode: toolowner.CodeOwnedByExternal,
@@ -42,7 +42,7 @@ func TestUninstallRefusesAToolOfAnotherOwner(t *testing.T) {
 				programFiles := t.TempDir()
 				dir := filepath.Join(programFiles, "safedep", "pmg")
 				require.NoError(t, os.MkdirAll(dir, 0o700))
-				inst.env = toolowner.Env{GOOS: "windows", Home: inst.layout.Home, PATH: dir, ProgramFiles: programFiles}
+				inst.Env = toolowner.Env{GOOS: "windows", Home: inst.Layout.Home, PATH: dir, ProgramFiles: programFiles}
 				p := filepath.Join(dir, "pmg.exe")
 				require.NoError(t, os.WriteFile(p, []byte("MZ"), 0o600))
 				return p
@@ -65,7 +65,7 @@ func TestUninstallRefusesAToolOfAnotherOwner(t *testing.T) {
 			assert.Equal(t, toolowner.ExitCodeRefused, exitCodeOf(t, err))
 			assert.Contains(t, owned.Help(), tc.wantStep)
 			assert.FileExists(t, copyPath)
-			assert.NoDirExists(t, inst.layout.Tools)
+			assert.NoDirExists(t, inst.Layout.Tools)
 			assert.Empty(t, h.Requests())
 		})
 	}
@@ -92,8 +92,8 @@ func TestUninstallRemovesTheLinkTheCopyAndTheReceipt(t *testing.T) {
 	inst := testInstaller(t, h, "zsh")
 	_, err := inst.install(context.Background(), installInput{Tool: "pmg"})
 	require.NoError(t, err)
-	link := filepath.Join(inst.layout.Links, "pmg")
-	file := filepath.Join(inst.layout.Tools, "pmg", "0.38.0", "pmg")
+	link := filepath.Join(inst.Layout.Links, "pmg")
+	file := filepath.Join(inst.Layout.Tools, "pmg", "0.38.0", "pmg")
 
 	plan, err := inst.uninstall(context.Background(), "pmg", true)
 
@@ -111,8 +111,8 @@ func TestUninstallRemovesTheLinkTheCopyAndTheReceipt(t *testing.T) {
 	assert.Contains(t, res.Removed, file)
 	assert.Empty(t, res.Kept)
 	assert.NoFileExists(t, link)
-	assert.NoDirExists(t, filepath.Join(inst.layout.Tools, "pmg"))
-	_, err = inst.store.Receipt("pmg")
+	assert.NoDirExists(t, filepath.Join(inst.Layout.Tools, "pmg"))
+	_, err = inst.Store.Receipt("pmg")
 	assert.ErrorIs(t, err, toolcache.ErrNoReceipt)
 }
 
@@ -132,17 +132,17 @@ func TestUninstallRunsTheUndoOfEachSetupAction(t *testing.T) {
 			inst := testInstaller(t, h, "zsh")
 			_, err := inst.install(context.Background(), installInput{Tool: "pmg"})
 			require.NoError(t, err)
-			require.NoError(t, inst.store.RecordSetup("pmg", []string{"setup", "install"}))
+			require.NoError(t, inst.Store.RecordSetup("pmg", []string{"setup", "install"}))
 			run := &fakeRunner{fail: tc.fail}
-			inst.setup = toolsetup.New(inst.store, inst.layout, run, nil)
-			link := filepath.Join(inst.layout.Links, "pmg")
+			inst.Setup = toolsetup.New(inst.Store, inst.Layout, run, nil)
+			link := filepath.Join(inst.Layout.Links, "pmg")
 
 			res, err := inst.uninstall(context.Background(), "pmg", false)
 
 			assert.Equal(t, [][]string{{"setup", "remove"}}, run.calls)
 			if tc.fail != nil {
 				require.ErrorContains(t, err, "setup remove")
-				r, rerr := inst.store.Receipt("pmg")
+				r, rerr := inst.Store.Receipt("pmg")
 				require.NoError(t, rerr, "the receipt keeps the actions that are not undone")
 				assert.Contains(t, r.Actions, toolcache.Action{Kind: toolcache.ActionSetup, Args: []string{"setup", "install"}})
 				assert.FileExists(t, link)

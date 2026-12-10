@@ -102,7 +102,7 @@ Without a terminal, as in a CI job or a provisioning script, set `SAFEDEP_API_KE
 sign in:
 
 - It checks the key with SafeDep Cloud. A key that SafeDep Cloud does not accept stops the command
-  with exit code 3 and the code `API_KEY_REJECTED`, before any write.
+  with exit code 3 and the code `API_KEY_REJECTED`, before it writes the user cloud file or the key.
 - It writes the tenant to the user cloud file.
 - It stores the key in the keychain of the profile, as
   [`safedep auth login --api-key`](./auth-login.md) does, so the daily audit job and the MCP server
@@ -120,4 +120,4 @@ command ignores the variables and signs you in. One variable alone does not skip
 |------|---------|
 | `0` | Each use case is set up, or `--check` printed the plan. |
 | `1` | A check, a download, a write or a use case failed, or a step after a new sign-in stopped the command. A new sign-in stays. |
-| `3` | The command refused and changed nothing: a managed endpoint, no OS keychain, a setup record of a newer CLI, a tool of another owner, a suite that the manifest does not allow, a plan with no `--yes` and no terminal, a plan that you did not accept, a sign-in that needs a terminal, or an API key that SafeDep Cloud does not accept. |
+| `3` | The command refused and changed nothing: a managed endpoint, no OS keychain, a setup record of a newer CLI, a tool of another owner, a suite that the manifest does not allow, a plan with no `--yes` and no terminal, a plan that you did not accept, a sign-in that needs a terminal, or an API key that SafeDep Cloud does not accept. A refresh of a stored sign-in token can still be saved. |

@@ -418,9 +418,12 @@ func foreignPMGAtATerminal(t *testing.T, h *harness) {
 
 // A person who does not want the inventory gets no vet and no daily job, and
 // a vet of another owner does not stop the run. The person who chose a
-// plaintext key file gets a user cloud file that sends pmg to that file.
+// plaintext key file gets a user cloud file that sends pmg to that file. The
+// daily job of an earlier run keeps its profile, so setup status checks that
+// job with the profile that it names.
 func TestSetupInstallWithoutInventoryRunsNoVetAndRecordsTheKeyStorage(t *testing.T) {
 	h := newHarness(t, mocks.NewJobSchedulerMock(t))
+	require.NoError(t, setuprecord.Write(h.svc.recordPath, setuprecord.Record{UseCases: []string{"inventory"}, Profile: "home"}))
 	h.svc.keyStorage = func() (cloud.KeyStorage, error) { return cloud.KeyStorageFile, nil }
 	brew := filepath.Join(h.home, "brew", "bin")
 	require.NoError(t, os.MkdirAll(brew, 0o700))
@@ -441,8 +444,9 @@ func TestSetupInstallWithoutInventoryRunsNoVetAndRecordsTheKeyStorage(t *testing
 	assert.Contains(t, h.cloudFile(t), "key_storage: file")
 	rec, err := setuprecord.Read(h.svc.recordPath)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"packages", "mcp"}, rec.UseCases)
+	assert.Equal(t, []string{"packages", "inventory", "mcp"}, rec.UseCases)
 	assert.Equal(t, "file", rec.KeyStorage)
+	assert.Equal(t, "home", rec.Profile)
 }
 
 // An unknown use case is a typing error, and the run must stop before it

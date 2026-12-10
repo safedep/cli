@@ -1,7 +1,9 @@
 package toolrelease
 
 import (
+	"cmp"
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/safedep/dry/release/schema"
@@ -157,4 +159,49 @@ func TestCompareSuitesReadsTheYearTheMonthAndTheSerialAsNumbers(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
+}
+
+// A suite comes from a flag, a receipt or a manifest. Any text must give a
+// suite error or an order that holds both ways and matches the numbers.
+func FuzzCompareSuites(f *testing.F) {
+	for _, seed := range [][2]string{
+		{"27.01.1", "26.12.9"},
+		{"26.12.10", "26.12.9"},
+		{"27.1.1", "27.01.1"},
+		{"26.12.0", "26.12.1"},
+		{"26.123.1", "26.12.1"},
+		{"26.12.9999999999999999999", "26.12.18446744073709551615"},
+		{"26.12.1\n", "26.12.1"},
+		{"\u0662\u0666.12.1", "26.12.1"},
+		{"latest", ""},
+	} {
+		f.Add(seed[0], seed[1])
+	}
+	f.Fuzz(func(t *testing.T, a, b string) {
+		got, err := CompareSuites(a, b)
+		if err != nil {
+			require.ErrorIs(t, err, ErrInvalidSuite)
+			return
+		}
+		back, err := CompareSuites(b, a)
+		require.NoError(t, err)
+		assert.Equal(t, -got, back)
+		assert.Equal(t, numericOrder(a, b), got)
+	})
+}
+
+// numericOrder compares each part of two valid suites by its digits without
+// leading zeros, so it needs no integer parse.
+func numericOrder(a, b string) int {
+	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
+	for i := range pa {
+		x, y := strings.TrimLeft(pa[i], "0"), strings.TrimLeft(pb[i], "0")
+		if c := cmp.Compare(len(x), len(y)); c != 0 {
+			return c
+		}
+		if c := strings.Compare(x, y); c != 0 {
+			return c
+		}
+	}
+	return 0
 }

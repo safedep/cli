@@ -38,6 +38,12 @@ func UseCases() []UseCase {
 	return out
 }
 
+// UsesProfile reports whether the commands of useCase name the credential
+// profile of setup.
+func UsesProfile(useCase string) bool {
+	return slices.ContainsFunc(adapters, func(a adapter) bool { return a.useCase == useCase && a.profiled })
+}
+
 // JobScheduler holds the per-user jobs of the OS. schedule.Scheduler is
 // one.
 type JobScheduler interface {
@@ -88,10 +94,11 @@ type SetupResult struct {
 }
 
 type adapter struct {
-	tool    string
-	useCase string
-	steps   []step
-	status  func(ctx context.Context, s *Service, r toolcache.Receipt) Status
+	tool     string
+	useCase  string
+	profiled bool
+	steps    []step
+	status   func(ctx context.Context, s *Service, r toolcache.Receipt) Status
 }
 
 type step struct {

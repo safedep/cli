@@ -70,8 +70,9 @@ type Record struct {
 	// KeyStorage is where the shared credential is: keychain or file. It is
 	// the value that setup install wrote into the user cloud file.
 	KeyStorage string `json:"key_storage"`
-	// Profile is the credential profile that setup install signed in with.
-	// The daily audit job names it, so setup status checks the job with it.
+	// Profile is the credential profile of the last setup install that set up
+	// the inventory. The daily audit job names it, so setup status checks the
+	// job with it.
 	Profile string `json:"profile,omitempty"`
 }
 

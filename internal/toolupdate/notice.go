@@ -90,8 +90,11 @@ func (n *Notice) Show() {
 	case <-time.After(refreshWait):
 	}
 	res, ok := n.checker.DueNotice(version.Version)
+	if !ok {
+		return
+	}
 	// A tool update that just moved the copy in the user tool cache still runs as the old version.
-	if !ok || n.cacheCopyIsLatest(res.LatestVersion) {
+	if runsFromCache(n.store) && n.cacheCopyIsLatest(res.LatestVersion) {
 		return
 	}
 	current := strings.TrimPrefix(res.CurrentVersion, "v")

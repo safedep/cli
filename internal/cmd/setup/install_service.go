@@ -338,6 +338,10 @@ func (s *installService) writeRecord(rep *installReport, storage cloud.KeyStorag
 			rec.UseCases = appendNew(rec.UseCases, row.ID)
 			rec.FailedUseCases = appendNew(rec.FailedUseCases, row.ID)
 		}
+		// A use case that this run skipped keeps the profile of the run that set it up.
+		if (row.Outcome == outcomeDone || row.Outcome == outcomeFailed) && toolsetup.UsesProfile(row.ID) {
+			rec.Profile = s.profile
+		}
 	}
 	order := useCaseIDs()
 	for _, ids := range [][]string{rec.UseCases, rec.FailedUseCases} {
@@ -354,7 +358,6 @@ func (s *installService) writeRecord(rep *installReport, storage cloud.KeyStorag
 		}
 	}
 	rec.KeyStorage = string(storage)
-	rec.Profile = s.profile
 	return setuprecord.Write(s.recordPath, rec)
 }
 

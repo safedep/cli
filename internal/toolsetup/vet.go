@@ -12,8 +12,9 @@ import (
 const inventoryJobID = "user-inventory"
 
 var vetAdapter = adapter{
-	tool:    "vet",
-	useCase: "inventory",
+	tool:     "vet",
+	useCase:  "inventory",
+	profiled: true,
 	steps: []step{
 		{
 			plan: "vet endpoint audit",

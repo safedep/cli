@@ -88,10 +88,15 @@ func offer(m schema.Manifest, tool, current string) *Update {
 }
 
 func cliCommand(store *toolcache.Store) string {
-	if exe, err := executable(); err == nil && store.Holds(cliTool, exe) {
+	if runsFromCache(store) {
 		return Command
 	}
 	return detectInstall().Command
+}
+
+func runsFromCache(store *toolcache.Store) bool {
+	exe, err := executable()
+	return err == nil && store.Holds(cliTool, exe)
 }
 
 // State is the update state of the running CLI or of one tool for a status

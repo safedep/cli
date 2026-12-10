@@ -120,6 +120,16 @@ func TestNoticeShowsANewCLIOnceADay(t *testing.T) {
 	assert.Empty(t, runCommand(t, false), "the second command of the day shows no notice")
 }
 
+// A copy of the CLI in the user tool cache does not update a copy from
+// Homebrew. The person who runs the Homebrew copy still needs its notice.
+func TestNoticeShowsANewCLIForACopyOutsideTheCache(t *testing.T) {
+	layout := machine(t, "v1.0.0")
+	syncManifest(t, layout)
+	installLocal(t, layout, "safedep", "1.1.0")
+
+	assert.Contains(t, runCommand(t, false), "SafeDep CLI 1.1.0 is available. You have 1.0.0. To update, run: "+brewCommand)
+}
+
 // An agent, a script or a managed endpoint must not get text on stderr that
 // it did not ask for, and a managed endpoint gets no new file in the home
 // folder. A check that fails must not show an offer it cannot back. The CLI
@@ -146,6 +156,13 @@ func TestNoticeStaysQuiet(t *testing.T) {
 			installLocal(t, layout, "safedep", "1.1.0")
 			link := filepath.Join(layout.Links, binName("safedep"))
 			set(t, &executable, func() (string, error) { return link, nil })
+		}},
+		{name: "in the CLI that tool update just replaced", setup: func(t *testing.T, layout toolcache.Layout) {
+			installLocal(t, layout, "safedep", "1.0.0")
+			installLocal(t, layout, "safedep", "1.1.0")
+			removed := filepath.Join(layout.Tools, "safedep", "1.0.0", binName("safedep"))
+			require.NoFileExists(t, removed)
+			set(t, &executable, func() (string, error) { return removed, nil })
 		}},
 	}
 	for _, tc := range tests {

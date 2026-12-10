@@ -587,12 +587,26 @@ func (s *Store) Owns(tool, path string) bool {
 }
 
 // Holds reports whether path is a file of tool in the user tool cache, or the
-// link or the copy that the receipt of tool names.
+// link or the copy that the receipt of tool names. A running CLI that an
+// update replaced runs from a file that the update removed, and
+// os.Executable still names that file. Holds accepts it in the tool folder.
 func (s *Store) Holds(tool, path string) bool {
 	if resolved, err := filepath.EvalSymlinks(path); err == nil && s.resolvesInToolDir(tool, resolved) {
 		return true
 	}
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) && s.namesToolDir(tool, path) {
+		return true
+	}
 	return s.Owns(tool, path)
+}
+
+func (s *Store) namesToolDir(tool, path string) bool {
+	dir := s.layout.toolDir(tool)
+	if safefile.Within(dir, filepath.Clean(path)) {
+		return true
+	}
+	root, err := filepath.EvalSymlinks(dir)
+	return err == nil && safefile.Within(root, filepath.Clean(path))
 }
 
 // samePath also accepts two paths that reach one directory entry, such as

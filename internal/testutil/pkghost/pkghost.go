@@ -47,6 +47,11 @@ func PMG(version string) Source {
 	return Source{"safedep/pmg", "951643407", ".github/workflows/goreleaser.yml", "refs/tags/v" + version}
 }
 
+// Vet returns the source of a stable vet release: release.yml at its tag.
+func Vet(version string) Source {
+	return Source{"safedep/vet", "583528771", ".github/workflows/release.yml", "refs/tags/v" + version}
+}
+
 // Host is one fake pkg.safedep.io.
 type Host struct {
 	t        testing.TB

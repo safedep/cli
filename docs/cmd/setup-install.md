@@ -1,0 +1,86 @@
+# safedep setup install
+
+Set up SafeDep for the current user in one command: sign in to SafeDep Cloud, install the tools of a
+suite, and set up each use case. The command needs no administrator rights. Run it again at any time
+to repair the setup.
+
+## Synopsis
+
+```
+safedep setup install [--suite <suite>] [--without <ids>] [--yes] [--start-trial] [--check] [flags]
+```
+
+| Flag | Meaning |
+|------|---------|
+| `--suite` | Install the tool versions of this suite, as in `26.12.1`. The default is the newest suite. |
+| `--without` | Skip one or more use cases, as in `--without inventory,mcp`. An unknown id is an error. |
+| `--yes` | Accept the plan without a prompt. Without a terminal, no trial starts and no tenant is created. |
+| `--start-trial` | Start the trial of a tenant with no subscription when no prompt can ask. |
+| `--check` | Print the plan and change nothing. |
+| `--company`, `--phone`, `--country`, `--state`, `--city`, `--postal`, `--line1`, `--line2`, `--tax-id` | The billing details of a new trial, as in [`safedep subscription customer create`](./subscription-customer-create.md). A prompt asks for the missing ones. |
+
+Inherits the root flags `--output` (`table`, `plain`, `json`) and `--insecure-keychain-fallback`.
+
+## Use cases
+
+| Id | What the command sets up |
+|----|--------------------------|
+| `packages` | Installs the package guard tool and turns on its cloud connection and its shims. |
+| `inventory` | Installs the inventory tool, runs the first audit and adds a daily audit job. |
+| `mcp` | Adds the SafeDep MCP server to the config file of each AI agent on the machine, as [`safedep setup mcp install`](./setup-mcp-install.md) does. |
+
+The plan names the tool of each use case. All use cases are on by default.
+
+## What it does
+
+1. On a managed endpoint it refuses with exit code 3 and the code `MANAGED_ENDPOINT`, before any
+   request or write.
+2. With no OS keychain, it refuses with exit code 3 and the code `NO_KEYCHAIN`. Run it again with
+   `--insecure-keychain-fallback` to keep the credential in a plaintext file that only you can read.
+   The user cloud file then records `cloud.key_storage: file`.
+3. A copy of a tool from another owner on PATH stops the command with the code `EXISTING_INSTALL`,
+   as [`safedep tool install`](./tool-install.md) does. The command changes no file.
+4. It fetches and verifies the tool manifest. Each tool version of the suite must be one that the
+   current manifest allows and does not revoke. Otherwise the command refuses with exit code 3 and
+   the code `SUITE_NOT_ALLOWED`.
+5. It prints the plan. With `--check` it stops here. Without a terminal and without `--yes`, as in
+   agent mode, it prints the plan and stops with exit code 3 and the code `CONFIRMATION_REQUIRED`.
+6. It signs you in. It uses the stored sign-in when it is complete. Otherwise it starts the device
+   code sign-in, which needs a terminal. A new account creates its tenant on the same page.
+7. A tenant with no subscription gets the trial when you accept the plan at a terminal. Without a
+   terminal, the trial starts only with `--start-trial` and the billing flags. A tenant whose trial
+   ended, or a person who is not an Owner, gets no trial. The next steps name the command to run.
+8. It writes the tenant and the key storage to the user cloud file, so each tool finds the tenant.
+9. It installs each tool of the suite and runs its setup steps. It then writes the MCP server
+   entries. A use case that fails does not stop the others. The command then exits with code 1.
+10. It writes the setup record `setup.json` next to the user tool cache. `safedep setup status` and
+    `safedep setup uninstall` read it with no network.
+
+The JSON output holds the plan or the result: the suite, the plan lines of the account, the account
+result, each use case with its tool, versions, action, steps, agents and outcome, the startup files
+that changed, and the next steps.
+
+A second run changes nothing that is in place. It repairs a link, PATH, a setup step or an MCP
+server entry that is missing.
+
+## Examples
+
+```bash
+safedep setup install
+safedep setup install --without inventory
+safedep setup install --check -o json
+safedep setup install --yes --start-trial --company Acme --phone "+1 555 0100" --country US \
+  --city "San Jose" --postal 95113 --line1 "1 Main St"
+```
+
+## Authentication
+
+The command signs you in when no complete sign-in is stored.
+
+## Exit codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | Each use case is set up, or `--check` printed the plan. |
+| `1` | A check, a download, a write or a use case failed. |
+| `3` | The command refused and changed nothing: a managed endpoint, no OS keychain, a tool of another owner, a suite that the manifest does not allow, a plan with no `--yes` and no terminal, a plan that you did not accept, or a sign-in that needs a terminal. |

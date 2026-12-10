@@ -21,7 +21,22 @@ into each one.
 
 ## Install
 
-Homebrew (macOS and Linux):
+macOS and Linux:
+
+```bash
+curl -fsSL https://pkg.safedep.io/cli | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://pkg.safedep.io/cli.ps1 | iex
+```
+
+The script checks the SHA-256 of the download and installs the CLI for the current user. It needs no
+root or administrator rights.
+
+If you cannot run the script, use Homebrew (macOS and Linux):
 
 ```bash
 brew install safedep/tap/cli
@@ -60,65 +75,24 @@ from [`safedep tool list -o json`](./docs/cmd/tool-list.md).
 
 ## Get started
 
+Set up SafeDep on your machine with one command:
+
 ```bash
-# Authenticate with SafeDep Cloud
-safedep auth login
-
-# Check your endpoint fleet
-safedep endpoint status
-
-# Query your security telemetry
-safedep query exec --sql "select name, version from packages limit 10"
-
-# Protect your AI coding agents
-safedep setup mcp install
+safedep setup install
 ```
 
-## What safedep can do
+The command shows a plan and asks before it changes anything. It needs no administrator rights. It:
 
-**Authentication and profiles**: `safedep auth`
-Log in to SafeDep Cloud, manage credential profiles, and switch between tenants.
+- Signs you in to SafeDep Cloud. A new account creates its tenant on the same sign-in page.
+- Starts the free trial for a new tenant.
+- Installs [pmg](https://github.com/safedep/pmg) and [vet](https://github.com/safedep/vet) for the
+  current user.
+- Turns on pmg for your package managers, so pmg checks each package before it installs.
+- Runs the first vet audit of the packages on your machine and syncs it to SafeDep Cloud. It also
+  adds a daily audit job.
+- Adds the SafeDep MCP server to each AI coding agent on your machine.
 
-**Endpoint fleet intelligence**: `safedep endpoint`
-Monitor the health of every endpoint reporting to your tenant, list active machines,
-and drill into package inventory and recent activity.
-
-**Policy management**: `safedep policy`
-Edit the one policy of your tenant: the policy base, policy overrides that select
-endpoints and projects by label, and package rules that trust or block packages.
-Review each policy change before you publish it, and roll back from any policy revision.
-See which rule made each decision of pmg and the pull request check, and where.
-
-**Projects and labels**: `safedep project`
-List projects by label selector, set `custom/` labels, and see which policy applies
-to a project and why.
-
-**Audit log**: `safedep audit`
-See who changed the policy, what, and when.
-
-**Workload identity**: `safedep workload`
-Let GitHub Actions jobs call SafeDep Cloud with no API key. Create the trust rules
-that say which repositories, refs and events get a credential, and see why a job
-got none.
-
-**Security telemetry queries**: `safedep query`
-Run SQL against SafeDep Cloud's query service. Inspect packages, events, and findings
-across your entire fleet.
-
-**On-demand package scanning**: `safedep package scan`
-Submit a package version (OSS library, editor extension, and more) for malware
-scanning via SafeDep Cloud, then track the verdict and read the full report.
-
-**Subscription and plan**: `safedep subscription`
-Check your plan status, start a free trial, subscribe, and manage on-demand
-(usage-based) billing. Low-level billing is handled in the hosted portal.
-
-**AI agent protection**: `safedep protect mcp`
-Inject or remove the SafeDep MCP server from detected AI coding agents. Supports
-Claude Code, Cursor, Gemini CLI, and more.
-
-**Integrations**: `safedep integration`
-Push SafeDep malware findings to external security tools. JFrog XRay is supported.
+Run `safedep setup status` to check the setup. Run `safedep setup install` again to repair it.
 
 ## Learn more
 

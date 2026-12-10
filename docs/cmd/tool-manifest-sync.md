@@ -28,7 +28,9 @@ macOS and `%LocalAppData%\safedep\cli` on Windows.
 The serial and the digest of the last verified manifest are in the floor record, next to the tool
 folders: `~/.local/share/safedep/manifest/stable.json` on Linux,
 `~/Library/Application Support/safedep/manifest/stable.json` on macOS and
-`%LocalAppData%\safedep\manifest\stable.json` on Windows. A purge of the cache keeps the floor. The
+`%LocalAppData%\safedep\manifest\stable.json` on Windows. A purge of the cache keeps the floor.
+Two commands that sync at the same time take turns on the lock file `stable.lock` in the same folder,
+so a sync never writes a serial below the serial that the other one stored. The
 command stops with an error when the floor record exists but is not valid. Remove it only when you
 trust the next manifest that the command fetches.
 

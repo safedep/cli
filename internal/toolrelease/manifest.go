@@ -7,9 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
+	"time"
 
+	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/release/schema"
 	"github.com/safedep/dry/release/verifier"
 	"github.com/safedep/dry/safefile"
@@ -41,6 +44,8 @@ type Client struct {
 	fetcher  *HTTPFetcher
 	verifier *verifier.Verifier
 	dirs     Dirs
+	// pauseAt is nil outside tests.
+	pauseAt func(step string)
 }
 
 // NewClient returns a client for baseURL. v holds the Sigstore trusted root.
@@ -92,9 +97,14 @@ func (c *Client) floorPath() string {
 // both, and stores them. The floor record is the floor of the serial: a
 // server that sends an older manifest, such as one that does not revoke a
 // version yet, fails the check.
+//
+// Two syncs can run at once. The fetch runs without a lock. The check
+// against the floor and the writes run under the floor lock, with the floor
+// read again, so a sync that fetched an older manifest cannot write its
+// serial over the floor that another sync stored meanwhile.
 func (c *Client) SyncManifest(ctx context.Context) (schema.Manifest, error) {
-	stored, err := c.floor()
-	if err != nil {
+	// A damaged floor record stops the sync before it fetches anything.
+	if _, err := c.floor(); err != nil {
 		return schema.Manifest{}, err
 	}
 	manifestURL := c.baseURL + "/manifest/" + channel + "/manifest.json"
@@ -110,10 +120,27 @@ func (c *Client) SyncManifest(ctx context.Context) (schema.Manifest, error) {
 	if err != nil {
 		return schema.Manifest{}, err
 	}
+	c.pause("fetched")
+	unlock, err := c.lockFloor(ctx)
+	if err != nil {
+		return schema.Manifest{}, err
+	}
+	defer unlock()
+	return c.store(data, bundle)
+}
+
+// store checks the manifest against the floor record and writes the floor
+// record and the cache. The caller holds the floor lock.
+func (c *Client) store(data, bundle []byte) (schema.Manifest, error) {
+	stored, err := c.floor()
+	if err != nil {
+		return schema.Manifest{}, err
+	}
 	m, err := c.verifier.VerifyManifest(data, bundle, verifier.ManifestPolicy{Channel: channel, Stored: stored})
 	if err != nil {
 		return schema.Manifest{}, fmt.Errorf("%w: %w", ErrManifestRejected, err)
 	}
+	c.pause("verified")
 	floor, err := json.Marshal(floorRecord{Channel: channel, Serial: m.Serial, Digest: verifier.SHA256Hex(data)})
 	if err != nil {
 		return schema.Manifest{}, err
@@ -129,6 +156,46 @@ func (c *Client) SyncManifest(ctx context.Context) (schema.Manifest, error) {
 		return schema.Manifest{}, fmt.Errorf("toolrelease: store the manifest: %w", err)
 	}
 	return m, nil
+}
+
+// pause runs the hook of a test that runs a second sync between two steps
+// of this one.
+func (c *Client) pause(step string) {
+	if c.pauseAt != nil {
+		c.pauseAt(step)
+	}
+}
+
+// lockFloor takes the OS lock in the folder of the floor record and returns
+// the function that releases it. The lock is shared by every process of
+// the user. It waits until ctx ends, and the holder keeps it only for the
+// local read, check and writes.
+func (c *Client) lockFloor(ctx context.Context) (func(), error) {
+	dir := filepath.Dir(c.floorPath())
+	if _, err := safefile.MkdirPrivate(dir); err != nil {
+		return nil, fmt.Errorf("toolrelease: floor lock: %w", err)
+	}
+	path := filepath.Join(dir, channel+".lock")
+	info, err := os.Lstat(path)
+	if err == nil && !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("toolrelease: floor lock %s: not a regular file", path)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("toolrelease: floor lock: %w", err)
+	}
+	lock := newFloorLock(path)
+	ok, err := lock.TryLockContext(ctx, 25*time.Millisecond)
+	if err != nil {
+		return nil, fmt.Errorf("toolrelease: floor lock %s: %w", path, err)
+	}
+	if !ok {
+		return nil, fmt.Errorf("toolrelease: floor lock %s: %w", path, ctx.Err())
+	}
+	return func() {
+		if err := lock.Close(); err != nil {
+			log.Warnf("toolrelease: release the floor lock %s: %v", path, err)
+		}
+	}, nil
 }
 
 // floor returns the floor record, or nil when the CLI has not verified a

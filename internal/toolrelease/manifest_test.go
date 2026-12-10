@@ -2,6 +2,7 @@ package toolrelease
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/safedep/dry/release/schema"
+	"github.com/safedep/dry/release/verifier"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -126,6 +128,76 @@ func TestSyncManifestRefusesAManifestOlderThanTheFloor(t *testing.T) {
 	_, err = c.SyncManifest(context.Background())
 	require.ErrorIs(t, err, ErrManifestRejected)
 	assert.Contains(t, err.Error(), "manifest serial 4 is below the stored serial 5")
+}
+
+// Two syncs can run at once, such as an install from a script while the
+// user runs another command. A sync that fetched an older manifest must not
+// write its serial over the newer floor of the other sync. The floor would
+// go down, and a later sync would accept a manifest that lacks a revocation
+// that the newer manifest holds.
+func TestSyncManifestNeverLowersTheFloorThatAnotherSyncStored(t *testing.T) {
+	tests := []struct {
+		name string
+		// step is where the older sync stops while the newer sync runs.
+		step       string
+		wantSerial uint64
+		olderErr   string
+		newerErr   error
+	}{
+		{
+			name:       "the newer sync stores its floor after the older sync fetched",
+			step:       "fetched",
+			wantSerial: 6,
+			olderErr:   "manifest serial 5 is below the stored serial 6",
+		},
+		{
+			name:       "the newer sync starts after the older sync checked its manifest",
+			step:       "verified",
+			wantSerial: 5,
+			newerErr:   context.DeadlineExceeded,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := pkghost.New(t)
+			dirs := Dirs{Cache: t.TempDir(), State: t.TempDir()}
+			older := NewClient(h.URL(), NewHTTPFetcher(h.Client()), h.Verifier(), dirs)
+			newer := NewClient(h.URL(), NewHTTPFetcher(h.Client()), h.Verifier(), dirs)
+			h.Publish(pmgManifest(h, 5))
+			var newerErr error
+			older.pauseAt = func(step string) {
+				if step != tc.step {
+					return
+				}
+				h.Publish(pmgManifest(h, 6))
+				ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+				defer cancel()
+				_, newerErr = newer.SyncManifest(ctx)
+			}
+
+			_, olderErr := older.SyncManifest(context.Background())
+
+			if tc.olderErr == "" {
+				require.NoError(t, olderErr)
+			} else {
+				require.ErrorIs(t, olderErr, ErrManifestRejected)
+				assert.Contains(t, olderErr.Error(), tc.olderErr)
+			}
+			if tc.newerErr == nil {
+				require.NoError(t, newerErr)
+			} else {
+				require.ErrorIs(t, newerErr, tc.newerErr)
+			}
+			stored, err := older.floor()
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantSerial, stored.Serial)
+			cached, err := os.ReadFile(older.cachePath())
+			require.NoError(t, err)
+			var c cachedManifest
+			require.NoError(t, json.Unmarshal(cached, &c))
+			assert.Equal(t, stored.Digest, verifier.SHA256Hex(c.Manifest), "the cache holds the manifest of the floor")
+		})
+	}
 }
 
 // A floor record that the CLI cannot read must not count as a first sync:

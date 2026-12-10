@@ -22,6 +22,10 @@ var (
 	maxEntries          = 1000
 )
 
+// maxTarTailBytes bounds the bytes after the end of a tar. GNU tar pads an
+// archive to a record of 10 KiB.
+const maxTarTailBytes = 1 << 20
+
 // ErrUnsafeArchive is returned for an archive entry that could write outside
 // the folder, an entry that is not a file or a folder, and an archive that
 // expands beyond the limits.
@@ -82,7 +86,7 @@ func (u *unpacker) tarGz(archive []byte) error {
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return nil
+			return readTail(gz)
 		}
 		if err != nil {
 			return fmt.Errorf("toolrelease: read the archive: %w", err)
@@ -99,6 +103,20 @@ func (u *unpacker) tarGz(archive []byte) error {
 			return err
 		}
 	}
+}
+
+// readTail reads the gzip stream to its end after the end of the tar. The
+// gzip reader checks the CRC and the size of the trailer only at the end,
+// so a damaged archive would pass without this read.
+func readTail(gz io.Reader) error {
+	n, err := io.Copy(io.Discard, io.LimitReader(gz, maxTarTailBytes+1))
+	if err != nil {
+		return fmt.Errorf("toolrelease: read the archive: %w", err)
+	}
+	if n > maxTarTailBytes {
+		return fmt.Errorf("%w: more than %d bytes after the end of the tar", ErrUnsafeArchive, maxTarTailBytes)
+	}
+	return nil
 }
 
 func (u *unpacker) zip(archive []byte) error {
@@ -170,7 +188,9 @@ func (u *unpacker) dir(name string) error {
 
 // file writes one regular file. O_EXCL fails on any existing path, and the
 // archive makes no link, so no write leaves dest. size is the size of a tar
-// header, checked before the write. The copy counts the bytes in any case.
+// header, checked before the write. The copy counts the bytes in any case,
+// and it writes no byte beyond the limit of the entry or the bytes that are
+// left of the total limit.
 func (u *unpacker) file(name string, size int64, r io.Reader) error {
 	path, err := u.entry(name)
 	if err != nil {
@@ -179,6 +199,10 @@ func (u *unpacker) file(name string, size int64, r io.Reader) error {
 	if size > maxEntryBytes {
 		return fmt.Errorf("%w: %s is larger than %d bytes", ErrUnsafeArchive, printable(name), maxEntryBytes)
 	}
+	left := maxTotalBytes - u.total
+	if size > left {
+		return fmt.Errorf("%w: the files are larger than %d bytes", ErrUnsafeArchive, maxTotalBytes)
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -186,19 +210,24 @@ func (u *unpacker) file(name string, size int64, r io.Reader) error {
 	if err != nil {
 		return err
 	}
-	n, err := io.Copy(f, io.LimitReader(r, maxEntryBytes+1))
+	n, err := io.Copy(f, io.LimitReader(r, min(maxEntryBytes, left)))
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
 		return fmt.Errorf("toolrelease: write %s: %w", printable(name), err)
 	}
-	if n > maxEntryBytes {
-		return fmt.Errorf("%w: %s is larger than %d bytes", ErrUnsafeArchive, printable(name), maxEntryBytes)
-	}
 	u.total += n
-	if u.total > maxTotalBytes {
+	// One more byte tells a file at the limit from a larger one.
+	var extra [1]byte
+	_, err = io.ReadFull(r, extra[:])
+	switch {
+	case err == nil && n == maxEntryBytes:
+		return fmt.Errorf("%w: %s is larger than %d bytes", ErrUnsafeArchive, printable(name), maxEntryBytes)
+	case err == nil:
 		return fmt.Errorf("%w: the files are larger than %d bytes", ErrUnsafeArchive, maxTotalBytes)
+	case !errors.Is(err, io.EOF):
+		return fmt.Errorf("toolrelease: read %s: %w", printable(name), err)
 	}
 	return nil
 }

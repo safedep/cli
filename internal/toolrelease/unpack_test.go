@@ -146,6 +146,14 @@ func TestUnpackRefusesAnEntryThatCouldLeaveTheFolder(t *testing.T) {
 				tarEntry{name: "a", typeflag: tar.TypeReg, body: strings.Repeat("x", 60)},
 				tarEntry{name: "b", typeflag: tar.TypeReg, body: strings.Repeat("x", 60)})
 		}, "a.tar.gz"},
+		{"a tar entry larger than what is left of the total limit", func(t *testing.T) []byte {
+			return tarGzOf(t,
+				tarEntry{name: "a", typeflag: tar.TypeReg, body: strings.Repeat("x", 60)},
+				tarEntry{name: "b", typeflag: tar.TypeReg, body: strings.Repeat("x", 50)})
+		}, "a.tar.gz"},
+		{"a zip entry larger than what is left of the total limit", func(t *testing.T) []byte {
+			return zipOf(t, zipEntry{"a", 0o644, strings.Repeat("x", 60)}, zipEntry{"b", 0o644, strings.Repeat("x", 50)})
+		}, "a.zip"},
 		{"more entries than the limit", func(t *testing.T) []byte {
 			var es []tarEntry
 			for _, n := range []string{"a", "b", "c", "d", "e"} {
@@ -165,8 +173,92 @@ func TestUnpackRefusesAnEntryThatCouldLeaveTheFolder(t *testing.T) {
 
 			require.ErrorIs(t, err, ErrUnsafeArchive)
 			assertOnlyDest(t, parent)
+			assert.LessOrEqual(t, bytesIn(t, dest), maxTotalBytes, "a refused archive never fills the disk beyond the total limit")
 		})
 	}
+}
+
+// The limits are inclusive: a release whose files fill them exactly must
+// install.
+func TestUnpackTakesFilesThatFillTheLimitsExactly(t *testing.T) {
+	limit(t, 64, 100, 4)
+	tests := []struct {
+		name    string
+		archive []byte
+		file    string
+	}{
+		{"tar.gz", tarGzOf(t,
+			tarEntry{name: "a", typeflag: tar.TypeReg, body: strings.Repeat("x", 64)},
+			tarEntry{name: "b", typeflag: tar.TypeReg, body: strings.Repeat("y", 36)}), "a.tar.gz"},
+		{"zip", zipOf(t, zipEntry{"a", 0o644, strings.Repeat("x", 64)}, zipEntry{"b", 0o644, strings.Repeat("y", 36)}), "a.zip"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dest := t.TempDir()
+
+			require.NoError(t, unpack(tc.archive, tc.file, dest))
+
+			got, err := os.ReadFile(filepath.Join(dest, "b"))
+			require.NoError(t, err)
+			assert.Equal(t, strings.Repeat("y", 36), string(got))
+			assert.Equal(t, int64(100), bytesIn(t, dest))
+		})
+	}
+}
+
+// The tar reader stops at the end of the tar, before the gzip trailer. The
+// signed digest covers the published bytes, but a damaged archive under that
+// digest must still fail, and the bytes after the tar must stay bounded.
+func TestUnpackReadsTheGzipStreamToItsEnd(t *testing.T) {
+	gzipOf := func(t *testing.T, tail int) []byte {
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		tw := tar.NewWriter(gz)
+		require.NoError(t, tw.WriteHeader(&tar.Header{Name: "pmg", Typeflag: tar.TypeReg, Size: 3, Mode: 0o755}))
+		_, err := tw.Write([]byte("bin"))
+		require.NoError(t, err)
+		require.NoError(t, tw.Close())
+		_, err = gz.Write(make([]byte, tail))
+		require.NoError(t, err)
+		require.NoError(t, gz.Close())
+		return buf.Bytes()
+	}
+
+	t.Run("a damaged checksum in the gzip trailer", func(t *testing.T) {
+		archive := gzipOf(t, 0)
+		archive[len(archive)-8] ^= 0xff
+
+		err := unpack(archive, "a.tar.gz", t.TempDir())
+
+		assert.ErrorIs(t, err, gzip.ErrChecksum)
+	})
+
+	t.Run("padding of a tar record after the end of the tar", func(t *testing.T) {
+		require.NoError(t, unpack(gzipOf(t, 10240), "a.tar.gz", t.TempDir()))
+	})
+
+	t.Run("more data after the end of the tar than the limit", func(t *testing.T) {
+		err := unpack(gzipOf(t, 2<<20), "a.tar.gz", t.TempDir())
+
+		assert.ErrorIs(t, err, ErrUnsafeArchive)
+	})
+}
+
+func bytesIn(t testing.TB, dir string) int64 {
+	t.Helper()
+	var total int64
+	require.NoError(t, filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		total += info.Size()
+		return nil
+	}))
+	return total
 }
 
 func TestUnpackWritesTheFilesAndFoldersOfBothFormats(t *testing.T) {
@@ -228,7 +320,8 @@ func assertOnlyDest(t testing.TB, parent string) {
 }
 
 // FuzzUnpack checks that no archive, valid or hostile, writes outside the
-// folder or leaves a link in it, and that the files stay within the limits.
+// folder or leaves a link in it, and that the files on disk stay within the
+// total limit, also when the unpack fails.
 func FuzzUnpack(f *testing.F) {
 	seeds := []struct {
 		archive []byte
@@ -264,20 +357,6 @@ func FuzzUnpack(f *testing.F) {
 		err := unpack(archive, name, dest)
 
 		assertOnlyDest(t, parent)
-		var total int64
-		require.NoError(t, filepath.WalkDir(dest, func(_ string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
-			}
-			info, err := d.Info()
-			if err != nil {
-				return err
-			}
-			total += info.Size()
-			return nil
-		}))
-		if err == nil {
-			assert.LessOrEqual(t, total, maxTotalBytes)
-		}
+		assert.LessOrEqual(t, bytesIn(t, dest), maxTotalBytes, "also when the unpack fails: %v", err)
 	})
 }

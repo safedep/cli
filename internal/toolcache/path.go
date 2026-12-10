@@ -89,12 +89,17 @@ func (s *Store) EnsurePath() (PathResult, error) {
 	return res, errors.Join(errs...)
 }
 
-// PathLine returns the line that puts the user link folder on PATH in a
-// POSIX shell. A caller shows it when EnsurePath returns ErrNoStartupFile.
+// PathLine returns the line that puts the user link folder on PATH in the
+// login shell of the layout. A caller shows it when EnsurePath returns
+// ErrNoStartupFile. csh and tcsh have no export, so they get setenv. Any
+// other shell gets the POSIX line.
 func (s *Store) PathLine() (string, error) {
 	dir, err := shellPath(s.layout.Home, s.layout.Links)
 	if err != nil {
 		return "", err
+	}
+	if s.layout.Shell == "csh" || s.layout.Shell == "tcsh" {
+		return `setenv PATH "` + dir + `:$PATH"`, nil
 	}
 	return `export PATH="` + dir + `:$PATH"`, nil
 }

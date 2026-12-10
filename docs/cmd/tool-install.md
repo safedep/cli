@@ -40,7 +40,8 @@ Inherits the root flag `--output` (`table`, `plain`, `json`).
    folder: `~/.local/bin` on macOS and Linux, a copy in `%LOCALAPPDATA%\safedep\bin` on Windows.
 8. It puts the link folder on PATH: a marked block in the startup files of zsh, bash and fish, or the
    user PATH on Windows. Open a new terminal to use the tool. When no startup file fits, the command
-   prints the line to add by hand.
+   prints the line to add by hand: a `setenv` line for csh and tcsh, an `export` line for any other
+   shell.
 
 Steps 1 and 2 need no network and write nothing. A refusal there leaves the machine as it was.
 

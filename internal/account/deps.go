@@ -14,17 +14,12 @@ import (
 
 // NewDeps builds the production Deps from App. stdin answers the email
 // verification retry of the device code sign-in. The caller sets
-// Prompts.Confirm, because the plan belongs to the caller.
+// Prompts.Confirm, because the plan belongs to the caller, and
+// WriteUserCloudFile, because the caller checked where the credential is.
 func NewDeps(a *app.App, stdin io.Reader) (Deps, error) {
 	// Open the keychain first. A machine with no usable keychain then fails
 	// before SafeDep Cloud creates a key that the flow could not store.
 	store, err := a.CredentialStore()
-	if err != nil {
-		return Deps{}, err
-	}
-	// The store chose its storage when it opened. The user cloud file must
-	// name the same storage, so that pmg and vet find the key there.
-	storage, err := cloudmode.KeyStorageInUse(a.InsecureKeychainFallback())
 	if err != nil {
 		return Deps{}, err
 	}
@@ -38,9 +33,6 @@ func NewDeps(a *app.App, stdin io.Reader) (Deps, error) {
 		},
 		ConnFor:        cliauth.DialControlPlane,
 		CheckUserScope: cloudmode.CheckUserScope,
-		WriteUserCloudFile: func(tenant string) error {
-			return cloudmode.WriteUserCloudFile(tenant, storage)
-		},
 		Prompts: Prompts{
 			SignUp: func(accessToken string) (*cliauth.RegistrationInput, error) {
 				return cliauth.NewRegistrationPrompter(accessToken)()

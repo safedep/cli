@@ -1,6 +1,8 @@
 package account
 
 import (
+	"github.com/safedep/cli/internal/toolowner"
+
 	errorv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/error/v1"
 	"github.com/safedep/dry/usefulerror"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -24,6 +26,12 @@ func (r *Refusal) Help() string           { return r.Fix }
 func (r *Refusal) AdditionalHelp() string { return "" }
 func (r *Refusal) ReferenceURL() string   { return "" }
 func (r *Refusal) Code() string           { return r.Issue }
+
+// ExitCode is the exit code that the command returns for this refusal.
+func (r *Refusal) ExitCode() int { return toolowner.ExitCodeRefused }
+
+// Refusal marks the error as a refusal of the CLI that changed nothing.
+func (r *Refusal) Refusal() {}
 
 // PlanIssue reads the refusal of SafeDep Cloud for a feature that the plan of
 // the tenant does not include: PERMISSION_DENIED with the reason

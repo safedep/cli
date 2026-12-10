@@ -153,6 +153,9 @@ func Ensure(ctx context.Context, in Input, deps Deps) (*Result, error) {
 	if deps.Prompts.Confirm == nil {
 		return nil, errors.New("account: no plan confirmation")
 	}
+	if deps.WriteUserCloudFile == nil {
+		return nil, errors.New("account: no writer of the user cloud file")
+	}
 
 	if err := deps.CheckUserScope(); err != nil {
 		return nil, err

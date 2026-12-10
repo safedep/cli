@@ -30,16 +30,7 @@ type customerForm struct {
 }
 
 func addCustomerFlags(cmd *cobra.Command, f *customerForm) {
-	fl := cmd.Flags()
-	fl.StringVar(&f.Name, "company", "", "company or customer name")
-	fl.StringVar(&f.Phone, "phone", "", "contact phone number")
-	fl.StringVar(&f.Country, "country", "", "billing country (ISO 3166-1 alpha-2, e.g. US)")
-	fl.StringVar(&f.State, "state", "", "billing state/region (ISO 3166-2, e.g. CA), empty if the country has no states")
-	fl.StringVar(&f.City, "city", "", "billing city")
-	fl.StringVar(&f.Postal, "postal", "", "billing postal code")
-	fl.StringVar(&f.Line1, "line1", "", "billing address line 1")
-	fl.StringVar(&f.Line2, "line2", "", "billing address line 2 (optional)")
-	fl.StringVar(&f.TaxID, "tax-id", "", "tax ID (optional)")
+	account.AddBillingFlags(cmd.Flags(), (*account.BillingDetails)(f))
 }
 
 // createCustomer creates the billing customer from the form. On a terminal

@@ -1,0 +1,260 @@
+// Package toolsetup is the thin adapter between the CLI and the setup and
+// status commands that each SafeDep tool has. Setup runs the commands of a
+// tool for its use case and records each change in the receipt of the tool,
+// so an uninstall undoes exactly what setup did. Each tool is one entry in
+// the adapter list, and a new tool adds one entry and changes no caller.
+package toolsetup
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/safedep/cli/internal/config"
+	"github.com/safedep/cli/internal/orchestrator"
+	"github.com/safedep/cli/internal/schedule"
+	"github.com/safedep/cli/internal/toolcache"
+)
+
+// ErrNoAdapter is returned for a tool that has no setup in the CLI.
+var ErrNoAdapter = errors.New("toolsetup: no setup for tool")
+
+// UseCase is a use case and the tool that serves it.
+type UseCase struct {
+	ID   string `json:"id"`
+	Tool string `json:"tool"`
+}
+
+// UseCases returns the use cases that a tool serves, in setup order.
+func UseCases() []UseCase {
+	out := make([]UseCase, 0, len(adapters))
+	for _, a := range adapters {
+		out = append(out, UseCase{ID: a.useCase, Tool: a.tool})
+	}
+	return out
+}
+
+// JobScheduler holds the per-user jobs of the OS. schedule.Scheduler is
+// one.
+type JobScheduler interface {
+	Install(ctx context.Context, job schedule.Job) (schedule.State, error)
+	Check(ctx context.Context, job schedule.Job) (schedule.State, error)
+	Remove(ctx context.Context, id string) (schedule.State, error)
+}
+
+// Service runs the setup, undo and status commands of the tools in the user
+// tool cache.
+type Service struct {
+	store  *toolcache.Store
+	layout toolcache.Layout
+	run    orchestrator.Runner
+	jobs   JobScheduler
+}
+
+// New returns a Service for the tools that store holds in layout.
+func New(store *toolcache.Store, layout toolcache.Layout, run orchestrator.Runner, jobs JobScheduler) *Service {
+	return &Service{store: store, layout: layout, run: run, jobs: jobs}
+}
+
+// SetupResult lists what Setup did for one tool.
+type SetupResult struct {
+	Tool string `json:"tool"`
+	// Done lists the steps that completed, in order.
+	Done []string `json:"done"`
+	// Next lists commands that a person runs to finish the setup, such as
+	// a scheduler command that the OS refused.
+	Next []string `json:"next,omitempty"`
+}
+
+type adapter struct {
+	tool    string
+	useCase string
+	steps   []step
+	status  func(ctx context.Context, s *Service) Status
+}
+
+type step struct {
+	plan string
+	// record is the setup action in the receipt. A step with no record
+	// changes nothing that an uninstall undoes.
+	record []string
+	// run reports done when it made the change, so the receipt records it.
+	run  func(ctx context.Context, s *Service) (done bool, next string, err error)
+	undo func(ctx context.Context, s *Service) error
+}
+
+var adapters = []adapter{pmgAdapter, vetAdapter}
+
+func find(tool string) (adapter, error) {
+	i := slices.IndexFunc(adapters, func(a adapter) bool { return a.tool == tool })
+	if i < 0 {
+		return adapter{}, fmt.Errorf("%w %q", ErrNoAdapter, tool)
+	}
+	return adapters[i], nil
+}
+
+// Plan returns one line for each step that Setup runs for tool.
+func Plan(tool string) ([]string, error) {
+	a, err := find(tool)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(a.steps))
+	for _, st := range a.steps {
+		out = append(out, st.plan)
+	}
+	return out, nil
+}
+
+// Setup runs the steps of tool in order and records each change after it
+// succeeds. It stops at the first step that fails. The receipt then names
+// only the changes that completed. The tool must have a receipt.
+func (s *Service) Setup(ctx context.Context, tool string) (SetupResult, error) {
+	res := SetupResult{Tool: tool, Done: []string{}}
+	a, err := find(tool)
+	if err != nil {
+		return res, err
+	}
+	if _, err := s.store.Receipt(tool); err != nil {
+		return res, err
+	}
+	for _, st := range a.steps {
+		done, next, err := st.run(ctx, s)
+		if err != nil {
+			return res, fmt.Errorf("toolsetup: %s: %w", st.plan, err)
+		}
+		if done && st.record != nil {
+			if err := s.store.RecordSetup(tool, st.record); err != nil {
+				return res, err
+			}
+		}
+		res.Done = append(res.Done, st.plan)
+		if next != "" {
+			res.Next = append(res.Next, next)
+		}
+	}
+	return res, nil
+}
+
+// Undo returns the function that toolcache.Store.Uninstall calls for each
+// setup action in the receipt of tool. An action that the adapter does not
+// know is an error, so the receipt keeps it.
+func (s *Service) Undo(ctx context.Context, tool string) func(toolcache.Action) error {
+	return func(action toolcache.Action) error {
+		a, err := find(tool)
+		if err != nil {
+			return err
+		}
+		for _, st := range a.steps {
+			if st.record != nil && slices.Equal(st.record, action.Args) {
+				return st.undo(ctx, s)
+			}
+		}
+		return fmt.Errorf("toolsetup: %s has no undo for %q", tool, action.Args)
+	}
+}
+
+// State is the state of a use case.
+type State string
+
+const (
+	StateReady    State = "ready"
+	StateDegraded State = "degraded"
+	StateBroken   State = "broken"
+)
+
+// Status is the state of the use case of one tool, for setup status.
+type Status struct {
+	Tool    string  `json:"tool"`
+	UseCase string  `json:"use_case"`
+	State   State   `json:"state"`
+	Issues  []Issue `json:"issues,omitempty"`
+}
+
+// Issue is one problem. Code is an issue code of the CLI, such as
+// PER_USER_JOB_MISSING, or the id of a check of the tool.
+type Issue struct {
+	Code   string `json:"code"`
+	Detail string `json:"detail"`
+	Fix    string `json:"fix,omitempty"`
+}
+
+const (
+	IssueToolMissing       = "TOOL_MISSING"
+	IssueToolStatusFailed  = "TOOL_STATUS_FAILED"
+	IssuePerUserJobMissing = "PER_USER_JOB_MISSING"
+	IssueCloudOff          = "CLOUD_OFF"
+)
+
+const repairCommand = "safedep setup install"
+
+// Status runs the status command of tool. A tool that is missing or whose
+// status command fails gives StateBroken, not an error.
+func (s *Service) Status(ctx context.Context, tool string) (Status, error) {
+	a, err := find(tool)
+	if err != nil {
+		return Status{}, err
+	}
+	bin := s.binary(tool)
+	if _, err := os.Stat(bin); err != nil {
+		return a.statusOf(StateBroken, Issue{Code: IssueToolMissing, Detail: err.Error(), Fix: repairCommand}), nil
+	}
+	st := a.status(ctx, s)
+	st.Tool, st.UseCase = a.tool, a.useCase
+	return st, nil
+}
+
+func (a adapter) statusOf(state State, issues ...Issue) Status {
+	return Status{Tool: a.tool, UseCase: a.useCase, State: state, Issues: issues}
+}
+
+func (st *Status) add(state State, issue Issue) {
+	st.Issues = append(st.Issues, issue)
+	if rank(state) > rank(st.State) {
+		st.State = state
+	}
+}
+
+func rank(s State) int {
+	return slices.Index([]State{StateReady, StateDegraded, StateBroken}, s)
+}
+
+func (s *Service) binary(tool string) string {
+	if s.layout.GOOS == "windows" {
+		tool += ".exe"
+	}
+	return filepath.Join(s.layout.Links, tool)
+}
+
+// setupCommand runs the tool in the user link folder, with that folder first
+// on PATH. pmg looks itself up on PATH for the path that its shims name, and
+// a version folder of the tool cache goes away at the next update.
+func (s *Service) setupCommand(tool string, args ...string) orchestrator.Command {
+	return orchestrator.Command{Path: s.binary(tool), Args: args, Env: []string{"PATH=" + s.setupPath()}}
+}
+
+func (s *Service) setupPath() string {
+	sep, same := ":", func(a, b string) bool { return filepath.Clean(a) == filepath.Clean(b) }
+	if s.layout.GOOS == "windows" {
+		sep = ";"
+		same = func(a, b string) bool {
+			return strings.EqualFold(strings.TrimRight(a, `\/`), strings.TrimRight(b, `\/`))
+		}
+	}
+	entries := []string{s.layout.Links}
+	for e := range strings.SplitSeq(config.EnvVar("PATH"), sep) {
+		if e != "" && !same(e, s.layout.Links) {
+			entries = append(entries, e)
+		}
+	}
+	return strings.Join(entries, sep)
+}
+
+func (s *Service) runSetup(ctx context.Context, tool string, args ...string) error {
+	_, err := s.run.Run(ctx, s.setupCommand(tool, args...))
+	return err
+}

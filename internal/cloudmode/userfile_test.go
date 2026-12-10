@@ -21,10 +21,11 @@ import (
 // the tools refuse.
 func TestWriteUserCloudFile(t *testing.T) {
 	tests := []struct {
-		name     string
-		existing string // empty means no user cloud file
-		managed  bool
-		storage  cloud.KeyStorage
+		name        string
+		existing    string // empty means no user cloud file
+		managed     bool
+		noConfigDir bool
+		storage     cloud.KeyStorage
 
 		wantContent string
 		wantCode    string
@@ -115,6 +116,11 @@ func TestWriteUserCloudFile(t *testing.T) {
 			marker:      "sk-pasted-key-1234",
 		},
 		{
+			name:        "no user config folder names the cause",
+			noConfigDir: true,
+			storage:     cloud.KeyStorageKeychain,
+		},
+		{
 			name:     "a managed endpoint gets no file",
 			managed:  true,
 			storage:  cloud.KeyStorageKeychain,
@@ -132,9 +138,20 @@ func TestWriteUserCloudFile(t *testing.T) {
 			if tc.existing != "" {
 				writeFile(t, path, tc.existing)
 			}
+			if tc.noConfigDir {
+				t.Setenv("HOME", "")
+				t.Setenv("XDG_CONFIG_HOME", "")
+				t.Setenv("APPDATA", "")
+			}
 
 			err := WriteUserCloudFile("acme.safedep.io", tc.storage)
 
+			if tc.noConfigDir {
+				_, cause := os.UserConfigDir()
+				require.Error(t, cause)
+				assert.ErrorContains(t, err, cause.Error())
+				return
+			}
 			if tc.wantCode != "" {
 				if tc.marker != "" {
 					assert.NotContains(t, err.Error(), tc.marker)

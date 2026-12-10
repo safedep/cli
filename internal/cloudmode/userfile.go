@@ -105,7 +105,10 @@ func WriteUserCloudFile(tenant string, storage cloud.KeyStorage) error {
 	}
 	path := current.Path
 	if path == "" {
-		return errors.New("cloudmode: no user config folder for the user cloud file")
+		if _, err := cloud.UserCloudFilePath(); err != nil {
+			return err
+		}
+		return errors.New("cloudmode: no path for the user cloud file")
 	}
 	existing, err := readLimited(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {

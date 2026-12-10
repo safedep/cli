@@ -202,18 +202,27 @@ func readFloor(path string) (*verifier.Stored, error) {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidFloor, err)
 	}
 	var r floorRecord
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&r); err != nil {
+	if err := decodeStrict(data, &r); err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrInvalidFloor, path, err)
-	}
-	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("%w: %s: data after the record", ErrInvalidFloor, path)
 	}
 	if r.Channel != channel || r.Serial == 0 || !digestPattern.MatchString(r.Digest) {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidFloor, path)
 	}
 	return &verifier.Stored{Serial: r.Serial, Digest: r.Digest}, nil
+}
+
+// The CLI writes the floor record and the cache, so a field it does not
+// know or data after the value means that someone else changed the file.
+func decodeStrict(data []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return errors.New("data after the value")
+	}
+	return nil
 }
 
 func writePrivate(name string, data []byte) error {

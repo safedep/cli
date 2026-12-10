@@ -284,6 +284,18 @@ func TestSystemdInstallStartsAStoppedTimerThatIsStillEnabled(t *testing.T) {
 	assert.True(t, st.Enabled)
 	assert.False(t, st.Changed)
 	assert.NotContains(t, f.lines(), "systemctl --user enable --now safedep-user-inventory.timer")
+
+	// A daemon-reload that failed leaves the manager on the old command.
+	f.replies["systemctl --user show --property=NeedDaemonReload --value safedep-user-inventory.service"] = reply{stdout: "yes\n"}
+	checked, err = s.Check(context.Background(), job)
+	require.NoError(t, err)
+	assert.False(t, checked.Enabled)
+	f.calls = nil
+	st, err = s.Install(context.Background(), job)
+
+	require.NoError(t, err)
+	assert.True(t, st.Enabled)
+	assert.Contains(t, f.lines(), "systemctl --user daemon-reload")
 }
 
 // cron.deny can refuse the user. The crontab then holds no line of the job,

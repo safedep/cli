@@ -60,7 +60,7 @@ func (s *systemd) install(ctx context.Context, job Job) (State, error) {
 	if s.removeCronJob(ctx, job.ID) {
 		st.Changed = true
 	}
-	if !st.Changed && s.enabled(ctx, timer) {
+	if !st.Changed && s.enabled(ctx, timer) && !s.reloadPending(ctx, job.ID) {
 		st.Enabled = true
 		return st, nil
 	}
@@ -94,7 +94,7 @@ func (s *systemd) check(ctx context.Context, job Job) (State, error) {
 		st.Installed = st.Installed && matches
 	}
 	slices.Sort(st.Paths)
-	st.Enabled = s.enabled(ctx, timer)
+	st.Enabled = s.enabled(ctx, timer) && !s.reloadPending(ctx, job.ID)
 	return st, nil
 }
 
@@ -178,6 +178,19 @@ func (s *systemd) managerRuns(ctx context.Context) bool {
 // A timer that a person stopped stays enabled, and it does not run until the next login.
 func (s *systemd) enabled(ctx context.Context, timer string) bool {
 	return s.query(ctx, "is-enabled", timer) == "enabled" && s.query(ctx, "is-active", timer) == "active"
+}
+
+// A failed daemon-reload leaves the manager on the old units, while the
+// files on disk already match the job.
+func (s *systemd) reloadPending(ctx context.Context, id string) bool {
+	timer, service, _, _, _ := s.paths(id)
+	for _, unit := range []string{service, timer} {
+		res, err := s.run.Run(ctx, orchestrator.Command{Path: systemctl, Args: []string{"--user", "show", "--property=NeedDaemonReload", "--value", unit}})
+		if err == nil && strings.TrimSpace(string(res.Stdout)) == "yes" {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *systemd) query(ctx context.Context, verb, timer string) string {

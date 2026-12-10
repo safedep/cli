@@ -63,6 +63,12 @@ func TestShowReportsTheIntegrityOfTheInstalledBinary(t *testing.T) {
 			want: "tampered",
 		},
 		{
+			// On Windows the link folder holds a copy, which stays when the cached binary goes.
+			name:   "cached binary removed",
+			change: func(t *testing.T, file, _ string) { require.NoError(t, os.Remove(file)) },
+			want:   "missing",
+		},
+		{
 			name:   "link removed",
 			change: func(t *testing.T, _, link string) { require.NoError(t, os.Remove(link)) },
 			want:   "missing",

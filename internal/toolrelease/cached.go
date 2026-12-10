@@ -1,9 +1,7 @@
 package toolrelease
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -50,9 +48,7 @@ func CachedManifest(ctx context.Context, dirs Dirs) (schema.Manifest, error) {
 		return schema.Manifest{}, fmt.Errorf("toolrelease: read the cached manifest: %w", err)
 	}
 	var cached cachedManifest
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&cached); err != nil {
+	if err := decodeStrict(data, &cached); err != nil {
 		return schema.Manifest{}, fmt.Errorf("%w: %s: %w", ErrNoCachedManifest, dirs.cachePath(), err)
 	}
 	if verifier.SHA256Hex(cached.Manifest) != floor.Digest {

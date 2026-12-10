@@ -549,6 +549,30 @@ func (s *Store) VerifiedFile(tool, name string) (string, bool) {
 	return "", false
 }
 
+// CheckFiles reports whether each file of the receipt of tool is in its
+// version folder, and whether each one has the digest of the receipt. On
+// Windows the link folder holds a copy, so the copy alone does not show that
+// the cached file is there.
+func (s *Store) CheckFiles(tool string) (present, intact bool) {
+	r, err := s.Receipt(tool)
+	if err != nil {
+		return false, false
+	}
+	present, intact = true, true
+	for _, a := range r.Actions {
+		if a.Kind != ActionFile {
+			continue
+		}
+		if _, err := os.Lstat(a.Path); err != nil {
+			present = false
+		}
+		if owns, err := s.ownsFile(tool, a); err != nil || !owns {
+			intact = false
+		}
+	}
+	return present, intact
+}
+
 // Owns reports whether path, an entry that PATH names, is the link or the
 // copy that the receipt of tool names, whether a link still points at the
 // file of the receipt, and whether that file still has the digest of the

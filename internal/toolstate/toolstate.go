@@ -187,7 +187,8 @@ func (i *Inspector) Tool(m *schema.Manifest, name string) (Tool, error) {
 
 	switch {
 	case s.receipt != nil:
-		s.Integrity = Integrity(*s.receipt, copies)
+		present, intact := i.Store.CheckFiles(name)
+		s.Integrity = Integrity(*s.receipt, copies, present, intact)
 	case len(copies) > 0:
 		s.Owner, s.Path = string(copies[0].Owner), copies[0].Path
 	}
@@ -241,10 +242,14 @@ func LinkPath(r toolcache.Receipt) string {
 	return ""
 }
 
-// Integrity compares the receipt of a tool with the copies on PATH and in
-// the link folder.
-func Integrity(r toolcache.Receipt, copies []toolowner.Copy) string {
+// Integrity compares the receipt of a tool with its cached files and with
+// the copies on PATH and in the link folder.
+func Integrity(r toolcache.Receipt, copies []toolowner.Copy, present, intact bool) string {
 	switch {
+	case !present:
+		return IntegrityMissing
+	case !intact:
+		return IntegrityTampered
 	case slices.ContainsFunc(copies, func(c toolowner.Copy) bool { return c.Owner == toolowner.OwnerSafedep }):
 		return IntegrityVerified
 	case slices.ContainsFunc(copies, func(c toolowner.Copy) bool { return c.Path == LinkPath(r) }):

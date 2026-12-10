@@ -206,6 +206,9 @@ Push SafeDep malware findings to external security tools. JFrog XRay is supporte
 | [`safedep integration jfrog cursor remove`](./docs/cmd/integration-jfrog-cursor-remove.md) | Remove the saved JFrog feed cursor for the active profile |
 | [`safedep tool install`](./docs/cmd/tool-install.md) | Install safedep, pmg or vet for the current user |
 | [`safedep tool manifest sync`](./docs/cmd/tool-manifest-sync.md) | Fetch and verify the signed tool manifest |
+| [`safedep tool list`](./docs/cmd/tool-list.md) | List the SafeDep tools and their install state |
+| [`safedep tool show`](./docs/cmd/tool-show.md) | Show the install state of one SafeDep tool |
+| [`safedep tool suite show`](./docs/cmd/tool-suite-show.md) | Show the tool versions of the suite |
 | [`safedep setup mcp install`](./docs/cmd/setup-mcp-install.md) | Guided onboarding: authenticate and configure AI agents |
 | [`safedep version`](./docs/cmd/version.md) | Print CLI version |
 

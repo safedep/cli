@@ -86,12 +86,20 @@ type floorRecord struct {
 
 var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+func (d Dirs) cachePath() string {
+	return filepath.Join(d.Cache, "manifest", channel+".json")
+}
+
+func (d Dirs) floorPath() string {
+	return filepath.Join(d.State, "manifest", channel+".json")
+}
+
 func (c *Client) cachePath() string {
-	return filepath.Join(c.dirs.Cache, "manifest", channel+".json")
+	return c.dirs.cachePath()
 }
 
 func (c *Client) floorPath() string {
-	return filepath.Join(c.dirs.State, "manifest", channel+".json")
+	return c.dirs.floorPath()
 }
 
 // SyncManifest fetches, verifies and stores the manifest of the channel. A
@@ -169,9 +177,13 @@ func (c *Client) lockFloor(ctx context.Context) (func(), error) {
 	return unlock, nil
 }
 
-// A nil record means that the CLI has not verified a manifest of the channel yet.
 func (c *Client) floor() (*verifier.Stored, error) {
-	data, err := safefile.ReadRegular(c.floorPath())
+	return readFloor(c.floorPath())
+}
+
+// A nil record means that the CLI has not verified a manifest of the channel yet.
+func readFloor(path string) (*verifier.Stored, error) {
+	data, err := safefile.ReadRegular(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -182,13 +194,13 @@ func (c *Client) floor() (*verifier.Stored, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&r); err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrInvalidFloor, c.floorPath(), err)
+		return nil, fmt.Errorf("%w: %s: %w", ErrInvalidFloor, path, err)
 	}
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("%w: %s: data after the record", ErrInvalidFloor, c.floorPath())
+		return nil, fmt.Errorf("%w: %s: data after the record", ErrInvalidFloor, path)
 	}
 	if r.Channel != channel || r.Serial == 0 || !digestPattern.MatchString(r.Digest) {
-		return nil, fmt.Errorf("%w: %s", ErrInvalidFloor, c.floorPath())
+		return nil, fmt.Errorf("%w: %s", ErrInvalidFloor, path)
 	}
 	return &verifier.Stored{Serial: r.Serial, Digest: r.Digest}, nil
 }

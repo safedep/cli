@@ -227,3 +227,111 @@ func writeFloor(content string) func(t *testing.T, path string) {
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	}
 }
+
+// A report from the cache must show the manifest that the floor record names, never an older one.
+func TestCachedManifestReturnsOnlyTheManifestOfTheFloorRecord(t *testing.T) {
+	tests := []struct {
+		name    string
+		change  func(t *testing.T, c *Client, h *pkghost.Host)
+		wantErr bool
+	}{
+		{name: "the stored manifest", change: func(*testing.T, *Client, *pkghost.Host) {}},
+		{name: "a purged cache", change: func(t *testing.T, c *Client, _ *pkghost.Host) {
+			require.NoError(t, os.RemoveAll(c.dirs.Cache))
+		}, wantErr: true},
+		{name: "a cache that a newer sync did not replace", change: func(t *testing.T, c *Client, h *pkghost.Host) {
+			cached, err := os.ReadFile(c.cachePath())
+			require.NoError(t, err)
+			h.Publish(pmgManifest(h, 8))
+			_, err = c.SyncManifest(context.Background())
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(c.cachePath(), cached, 0o600)) //nolint:gosec // the path is in a temporary folder of the test
+		}, wantErr: true},
+		{name: "a cache that is not JSON", change: func(t *testing.T, c *Client, _ *pkghost.Host) {
+			require.NoError(t, os.WriteFile(c.cachePath(), []byte("{"), 0o600))
+		}, wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := pkghost.New(t)
+			h.Publish(pmgManifest(h, 7))
+			c := newTestClient(t, h)
+			_, err := c.SyncManifest(context.Background())
+			require.NoError(t, err)
+			tc.change(t, c, h)
+
+			m, err := CachedManifest(context.Background(), c.dirs)
+
+			if tc.wantErr {
+				require.ErrorIs(t, err, ErrNoCachedManifest)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, uint64(7), m.Serial)
+			assert.Contains(t, m.Tools, "pmg")
+		})
+	}
+}
+
+func TestCachedManifestWithoutASyncWritesNothing(t *testing.T) {
+	dirs := Dirs{Cache: t.TempDir(), State: t.TempDir()}
+
+	_, err := CachedManifest(context.Background(), dirs)
+
+	require.ErrorIs(t, err, ErrNoCachedManifest)
+	entries, err := os.ReadDir(dirs.State)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+}
+
+// tool list and tool show report this state for the installed version.
+func TestStateOfFollowsTheChecksOfAnInstall(t *testing.T) {
+	m := schema.Manifest{
+		Revoked: map[string][]string{"pmg": {"0.38.0", "0.35.0"}},
+		Tools: map[string]schema.ManifestTool{"pmg": {
+			Version: "0.38.0", MinVersion: "0.36.0",
+			Allowed: []schema.AllowedVersion{{Version: "0.38.0"}, {Version: "0.37.0"}, {Version: "0.35.0"}},
+		}},
+	}
+	tests := []struct {
+		version string
+		want    VersionState
+	}{
+		{version: "0.38.0", want: VersionRevoked},
+		{version: "0.37.0", want: VersionAllowed},
+		{version: "v0.37.0", want: VersionAllowed},
+		{version: "0.36.5", want: VersionNotAllowed},
+		{version: "0.35.0", want: VersionRevoked},
+		{version: "0.34.0", want: VersionBelowMin},
+	}
+	for _, tc := range tests {
+		t.Run(tc.version, func(t *testing.T) {
+			got, ok := StateOf(m, "pmg", tc.version)
+			require.True(t, ok)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+	m.Revoked = nil
+	got, _ := StateOf(m, "pmg", "0.38.0")
+	assert.Equal(t, VersionCurrent, got)
+	_, ok := StateOf(m, "vet", "1.0.0")
+	assert.False(t, ok)
+}
+
+// A sync writes the floor record before the cache, so a read between the two writes would fail.
+func TestCachedManifestWaitsForASyncThatHoldsTheFloorLock(t *testing.T) {
+	h := pkghost.New(t)
+	h.Publish(pmgManifest(h, 7))
+	c := newTestClient(t, h)
+	_, err := c.SyncManifest(context.Background())
+	require.NoError(t, err)
+	unlock, err := c.lockFloor(context.Background())
+	require.NoError(t, err)
+	defer unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	_, err = CachedManifest(ctx, c.dirs)
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}

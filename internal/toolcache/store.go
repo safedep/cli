@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/safedep/dry/safefile"
 )
@@ -547,3 +548,22 @@ var fileDigest = safefile.SHA256
 // removeIn removes one file or link in a folder. A test replaces it to fail
 // a removal, which Windows does when a program holds the file open.
 var removeIn = safefile.RemoveIn
+
+// InstallTime returns the time when the CLI last wrote a file in the version
+// folder of r, or the zero time when the folder does not exist.
+func (s *Store) InstallTime(r Receipt) (time.Time, error) {
+	if err := checkTool(r.Tool); err != nil {
+		return time.Time{}, err
+	}
+	if err := checkName("version", r.Version, versionPattern); err != nil {
+		return time.Time{}, err
+	}
+	info, err := os.Lstat(s.layout.versionDir(r.Tool, r.Version))
+	if errors.Is(err, fs.ErrNotExist) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	return info.ModTime(), nil
+}

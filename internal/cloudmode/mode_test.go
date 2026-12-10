@@ -1,7 +1,9 @@
 package cloudmode
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -35,6 +37,22 @@ func useMode(t *testing.T, st managed.Status, err error) {
 	t.Cleanup(func() { detect = old })
 }
 
+// skipOnManagedHost skips a test that needs the real detect of dry on a
+// machine that is not managed. On a managed host the check refuses before
+// it reads the user cloud file.
+func skipOnManagedHost(t *testing.T) {
+	t.Helper()
+	sources, err := managed.Sources()
+	if err != nil {
+		t.Skipf("the managed sources of this host cannot be found: %v", err)
+	}
+	for _, source := range sources {
+		if _, err := os.Lstat(source); !errors.Is(err, fs.ErrNotExist) {
+			t.Skipf("this host has the managed source %s, so the check refuses before it reads the user cloud file", source)
+		}
+	}
+}
+
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -51,6 +69,9 @@ func TestCheckUserScope(t *testing.T) {
 		name string
 		st   managed.Status
 		err  error
+		// userFile, when set, is the user cloud file of a machine with the
+		// real detect of dry in place of a stand-in mode.
+		userFile string
 
 		wantSource  string
 		wantInvalid bool
@@ -70,12 +91,22 @@ func TestCheckUserScope(t *testing.T) {
 			err:         fmt.Errorf("%w: %s is not valid YAML", cloud.ErrInvalidUserCloudFile, userPath),
 			wantInvalid: true,
 		},
+		{
+			name:        "a real invalid user cloud file names itself",
+			userFile:    "cloud:\n  key_storage: vault\n",
+			wantInvalid: true,
+		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			path := useUserConfigDir(t)
-			useMode(t, tc.st, tc.err)
+			if tc.userFile == "" {
+				useMode(t, tc.st, tc.err)
+			} else {
+				skipOnManagedHost(t)
+				writeFile(t, path, tc.userFile)
+			}
 
 			err := CheckUserScope()
 

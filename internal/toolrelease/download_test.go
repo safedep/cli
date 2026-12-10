@@ -153,6 +153,64 @@ func TestDownloadTakesTheCurrentVersionOfTheManifestByDefault(t *testing.T) {
 	assert.Equal(t, "0.38.0", rel.Version)
 }
 
+// A release record may name some platforms only. With no version named,
+// the install takes the newest allowed version that has an archive for the
+// machine. A version that the user names stays exact, and a record that
+// fails its digest stops the choice.
+func TestDownloadByDefaultSkipsAVersionWithNoReleaseForThePlatform(t *testing.T) {
+	newHost := func(t *testing.T) (*pkghost.Host, schema.Manifest) {
+		h := pkghost.New(t)
+		release := func(v, platform string) map[string]schema.ManifestArtifact {
+			return map[string]schema.ManifestArtifact{
+				platform: h.Release("pmg", v, platform, pkghost.PMG(v), map[string]string{"pmg": "pmg " + v}),
+			}
+		}
+		m := h.Manifest(3, map[string]schema.ManifestTool{
+			"pmg": pkghost.Tool("0.39.0", "0.37.0", release("0.39.0", "linux/amd64"),
+				h.Older("pmg", "0.38.0", release("0.38.0", "linux/arm64")),
+				h.Older("pmg", "0.37.0", release("0.37.0", "linux/amd64"))),
+		})
+		m.Revoked = map[string][]string{"pmg": {"0.39.0"}}
+		return h, m
+	}
+
+	t.Run("no version named", func(t *testing.T) {
+		h, m := newHost(t)
+
+		rel, err := newTestClient(t, h).Download(context.Background(), m, "pmg", "", "linux/amd64", t.TempDir())
+
+		require.NoError(t, err)
+		assert.Equal(t, "0.37.0", rel.Version)
+	})
+
+	t.Run("a named version with no release for the platform", func(t *testing.T) {
+		h, m := newHost(t)
+
+		_, err := newTestClient(t, h).Download(context.Background(), m, "pmg", "0.38.0", "linux/amd64", t.TempDir())
+
+		assert.EqualError(t, err, "pmg 0.38.0 has no release for linux/amd64")
+	})
+
+	t.Run("no allowed version with a release for the platform", func(t *testing.T) {
+		h, m := newHost(t)
+
+		_, err := newTestClient(t, h).Download(context.Background(), m, "pmg", "", "windows/amd64", t.TempDir())
+
+		assert.EqualError(t, err, "pmg: no version that the manifest allows has a release for windows/amd64")
+	})
+
+	t.Run("a release record that fails its digest", func(t *testing.T) {
+		h, m := newHost(t)
+		h.Serve("/pmg/0.38.0/release.json", []byte(`{}`))
+
+		_, err := newTestClient(t, h).Download(context.Background(), m, "pmg", "", "linux/amd64", t.TempDir())
+
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "pmg 0.38.0: the release record has digest")
+		assert.NotContains(t, h.Requests(), "/pmg/0.37.0/release.json", "a failed record stops the choice")
+	})
+}
+
 // Each step after the manifest check binds the archive to the release
 // workflow of the tool: the pin, the signature of checksums.txt, the
 // archive digest and the file digests. A failure leaves no file to install.
@@ -214,6 +272,14 @@ func TestDownloadRefusesAnArchiveThatFailsVerification(t *testing.T) {
 				a.Files["aux.txt"] = strings.Repeat("a", 64)
 			},
 			want: `the manifest names the file "aux.txt"`,
+		},
+		{
+			name: "a file name that the tool cache does not take",
+			change: func(h *pkghost.Host, a *schema.ManifestArtifact) {
+				*a = h.Release("pmg", "0.38.0", "linux/amd64", pkghost.PMG("0.38.0"),
+					map[string]string{"pmg": "pmg-bin", ".license": "license"})
+			},
+			want: `the manifest names the file ".license"`,
 		},
 		{
 			name: "a file of the manifest that the archive lacks",

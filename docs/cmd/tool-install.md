@@ -11,7 +11,9 @@ safedep tool install <tool> [version] [flags]
 
 With no version, the command installs the current version of the tool manifest. When the manifest
 revokes the current version, the command installs the newest allowed version that passes each check.
-A version may start with `v`, as in `v0.38.0`.
+A version with no archive for this platform is skipped, and the next allowed version is tried. A
+version that you name must have an archive for this platform. A version may start with `v`, as in
+`v0.38.0`.
 
 Inherits the root flag `--output` (`table`, `plain`, `json`).
 
@@ -32,7 +34,8 @@ Inherits the root flag `--output` (`table`, `plain`, `json`).
    manifest.
 6. It unpacks the archive. It refuses an entry with an absolute path, a `..` part, a link of any
    kind, a size above the limit, a Windows device name such as `CON` or `nul.txt`, or a trailing dot
-   or space. Each file must have the digest that the manifest names.
+   or space. Each file must have the digest that the manifest names, and a name that starts with a
+   letter or a digit.
 7. It puts the files in the user tool cache, writes a receipt, and links the binary in the user link
    folder: `~/.local/bin` on macOS and Linux, a copy in `%LOCALAPPDATA%\safedep\bin` on Windows.
 8. It puts the link folder on PATH: a marked block in the startup files of zsh, bash and fish, or the

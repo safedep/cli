@@ -57,12 +57,12 @@ func (r Release) check() error {
 	}
 	seen := map[string]bool{}
 	for _, f := range r.Files {
-		if err := checkName("file", f.Name, filePattern); err != nil {
+		if err := CheckFileName(f.Name); err != nil {
 			return err
 		}
 		// Windows folds case, so two names that differ only in case are one file.
 		key := strings.ToLower(f.Name)
-		if seen[key] || f.Name == receiptFile {
+		if seen[key] {
 			return fmt.Errorf("%w: file %q", ErrInvalidName, f.Name)
 		}
 		seen[key] = true

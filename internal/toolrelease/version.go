@@ -24,44 +24,47 @@ var (
 	ErrNoVersion = errors.New("the tool manifest gives no version to install")
 )
 
-// resolveVersion returns the version of tool to install. An empty requested
-// version takes the current version of the manifest, so the CLI follows the
-// suite also when SafeDep moves it back to an older release. When the
-// current version fails a check, it takes the newest allowed version that
-// passes. A requested version must pass the checks: not revoked, at or above
-// min_version, and in the allowed list. A leading v is accepted, as in a
-// tag. Each refusal is a *RefusalError.
-func resolveVersion(m schema.Manifest, tool, requested string) (string, error) {
+// resolveVersions returns the versions of tool that the install may take,
+// in the order to try them. A requested version must pass the checks: not
+// revoked, at or above min_version, and in the allowed list. A leading v is
+// accepted, as in a tag. It is the only version.
+//
+// An empty requested version gives the current version of the manifest
+// first, so the CLI follows the suite also when SafeDep moves it back to an
+// older release. Each other allowed version that passes the checks follows,
+// newest first. The caller takes the first one with an archive for its
+// platform. Each refusal is a *RefusalError.
+func resolveVersions(m schema.Manifest, tool, requested string) ([]string, error) {
 	t, ok := m.Tools[tool]
 	if !ok {
-		return "", refusal(fmt.Errorf("%s: %w", tool, ErrNoVersion))
+		return nil, refusal(fmt.Errorf("%s: %w", tool, ErrNoVersion))
 	}
 	if requested != "" {
 		v := strings.TrimPrefix(requested, "v")
 		if !semver.IsValid("v" + v) {
-			return "", refusal(fmt.Errorf("%s %s: not a semantic version", tool, requested))
+			return nil, refusal(fmt.Errorf("%s %s: not a semantic version", tool, requested))
 		}
 		if err := checkVersion(m, t, tool, v); err != nil {
-			return "", refusal(err)
+			return nil, refusal(err)
 		}
-		return v, nil
+		return []string{v}, nil
 	}
-	if checkVersion(m, t, tool, t.Version) == nil {
-		return t.Version, nil
-	}
-	var newest string
+	var older []string
 	for _, a := range t.Allowed {
-		if checkVersion(m, t, tool, a.Version) != nil {
-			continue
-		}
-		if newest == "" || semver.Compare("v"+a.Version, "v"+newest) > 0 {
-			newest = a.Version
+		if a.Version != t.Version && !slices.Contains(older, a.Version) && checkVersion(m, t, tool, a.Version) == nil {
+			older = append(older, a.Version)
 		}
 	}
-	if newest == "" {
-		return "", refusal(fmt.Errorf("%s: %w", tool, ErrNoVersion))
+	slices.SortFunc(older, func(a, b string) int { return semver.Compare("v"+b, "v"+a) })
+	var versions []string
+	if checkVersion(m, t, tool, t.Version) == nil {
+		versions = append(versions, t.Version)
 	}
-	return newest, nil
+	versions = append(versions, older...)
+	if len(versions) == 0 {
+		return nil, refusal(fmt.Errorf("%s: %w", tool, ErrNoVersion))
+	}
+	return versions, nil
 }
 
 func checkVersion(m schema.Manifest, t schema.ManifestTool, tool, v string) error {

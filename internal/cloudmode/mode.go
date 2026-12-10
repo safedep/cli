@@ -10,6 +10,8 @@
 package cloudmode
 
 import (
+	"errors"
+
 	"github.com/safedep/dry/cloud/managed"
 )
 
@@ -17,7 +19,8 @@ import (
 // A managed source is a machine file that a test cannot create.
 var detect = managed.Detect
 
-// CheckUserScope returns a *ManagedEndpointError on a managed endpoint. A
+// CheckUserScope returns a *ManagedEndpointError on a managed endpoint, and
+// an *UntrustedManagedSourceError when a user can change a managed source. A
 // command that installs or sets up SafeDep for the user calls it before it
 // changes anything.
 //
@@ -28,6 +31,9 @@ func CheckUserScope() error {
 	st, err := detect()
 	if st.Mode == managed.ModeManaged {
 		return &ManagedEndpointError{Source: st.Source}
+	}
+	if errors.Is(err, managed.ErrUntrustedSource) {
+		return &UntrustedManagedSourceError{Err: err}
 	}
 	if err != nil {
 		return UserCloudFileError(err)

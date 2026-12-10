@@ -61,8 +61,10 @@ func writeFile(t *testing.T, path, content string) {
 
 // A user-scope command that writes on a managed endpoint fights the setup
 // of IT. The refusal names the managed source and exits with 3, so that an
-// agent stops. On a machine that is not managed, a broken user cloud file
-// names itself and tells the person how to fix it.
+// agent stops. A managed source that a user can change also stops the
+// command with exit 3, and its code does not blame the user cloud file. On
+// a machine that is not managed, a broken user cloud file names itself and
+// tells the person how to fix it.
 func TestCheckUserScope(t *testing.T) {
 	const userPath = "/home/a/.config/safedep/cloud.yml"
 	tests := []struct {
@@ -73,8 +75,9 @@ func TestCheckUserScope(t *testing.T) {
 		// real detect of dry in place of a stand-in mode.
 		userFile string
 
-		wantSource  string
-		wantInvalid bool
+		wantSource    string
+		wantInvalid   bool
+		wantUntrusted bool
 	}{
 		{
 			name:       "a managed endpoint refuses",
@@ -86,6 +89,11 @@ func TestCheckUserScope(t *testing.T) {
 			st:   managed.Status{Mode: managed.ModeUser, Source: userPath, Tenant: "acme.safedep.io"},
 		},
 		{name: "an unconfigured machine goes on", st: managed.Status{Mode: managed.ModeUnconfigured}},
+		{
+			name:          "a managed source that a user can change refuses with its own code",
+			err:           fmt.Errorf("%w: /etc/safedep/cloud.yml: owned by uid 1000. Make root the owner", managed.ErrUntrustedSource),
+			wantUntrusted: true,
+		},
 		{
 			name:        "an invalid user cloud file names itself",
 			err:         fmt.Errorf("%w: %s is not valid YAML", cloud.ErrInvalidUserCloudFile, userPath),
@@ -110,6 +118,16 @@ func TestCheckUserScope(t *testing.T) {
 
 			err := CheckUserScope()
 
+			if tc.wantUntrusted {
+				var refusal *UntrustedManagedSourceError
+				require.ErrorAs(t, err, &refusal)
+				assert.ErrorIs(t, err, managed.ErrUntrustedSource)
+				assert.NotErrorIs(t, err, cloud.ErrInvalidUserCloudFile)
+				assert.Equal(t, CodeUntrustedManagedSource, refusal.Code())
+				assert.Equal(t, 3, refusal.ExitCode())
+				assert.Contains(t, refusal.HumanError(), "/etc/safedep/cloud.yml")
+				return
+			}
 			if tc.wantInvalid {
 				require.ErrorIs(t, err, cloud.ErrInvalidUserCloudFile)
 				uerr, ok := usefulerror.AsUsefulError(err)

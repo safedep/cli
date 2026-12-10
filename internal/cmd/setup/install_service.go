@@ -15,6 +15,7 @@ import (
 
 	"github.com/safedep/cli/internal/account"
 	"github.com/safedep/cli/internal/agent"
+	cliauth "github.com/safedep/cli/internal/auth"
 	"github.com/safedep/cli/internal/cloudmode"
 	"github.com/safedep/cli/internal/endpoint"
 	"github.com/safedep/cli/internal/setuprecord"
@@ -59,6 +60,7 @@ type installInput struct {
 	StartTrial bool
 	Check      bool
 	Billing    account.BillingDetails
+	APIKey     *cliauth.APIKeyInput
 }
 
 type installService struct {
@@ -161,7 +163,7 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 		return s.confirm(rep)
 	}
 	acct, err := account.Ensure(ctx, account.Input{
-		Interactive: s.interactive, Yes: in.Yes, StartTrial: in.StartTrial, Billing: in.Billing,
+		Interactive: s.interactive, Yes: in.Yes, StartTrial: in.StartTrial, Billing: in.Billing, APIKey: in.APIKey,
 	}, deps)
 	if errors.Is(err, account.ErrDeclined) {
 		return nil, planDeclined()

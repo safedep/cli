@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	cliauth "github.com/safedep/cli/internal/auth"
 	"github.com/safedep/cli/internal/cloudmode"
 	"github.com/safedep/cli/internal/config"
 )
@@ -66,6 +67,31 @@ func TestAccessorsNameAnInvalidUserCloudFile(t *testing.T) {
 			require.True(t, ok)
 			assert.Equal(t, cloudmode.CodeInvalidUserCloudFile, uerr.Code())
 			assert.Contains(t, uerr.HumanError(), path)
+		})
+	}
+}
+
+// Only the complete pair skips the sign-in of setup install. One variable
+// alone leaves the run on the stored sign-in, whose refusal names both
+// variables, so a typo does not link a tenant that the person did not name.
+func TestEnvAPIKeyReadsOnlyTheCompletePair(t *testing.T) {
+	tests := []struct {
+		name   string
+		key    string
+		tenant string
+		want   *cliauth.APIKeyInput
+	}{
+		{name: "both", key: "sk-ci", tenant: "ci.safedep.io", want: &cliauth.APIKeyInput{APIKey: "sk-ci", Tenant: "ci.safedep.io"}},
+		{name: "the key alone", key: "sk-ci"},
+		{name: "the tenant alone", tenant: "ci.safedep.io"},
+		{name: "neither"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("SAFEDEP_API_KEY", tc.key)
+			t.Setenv("SAFEDEP_TENANT_ID", tc.tenant)
+
+			assert.Equal(t, tc.want, EnvAPIKey())
 		})
 	}
 }

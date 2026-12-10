@@ -32,6 +32,9 @@ const (
 	CloudLinked     = "linked"
 	CloudActivating = "activating"
 	CloudNotInPlan  = "not-in-plan"
+	// CloudPlanUnchecked is the state of a tenant that the flow linked with
+	// an API key. The key cannot read the plan of the tenant.
+	CloudPlanUnchecked = "plan-unchecked"
 )
 
 const (
@@ -60,6 +63,12 @@ type Input struct {
 	// Billing holds the billing details from flags. A prompt asks for the
 	// missing ones.
 	Billing BillingDetails
+	// APIKey holds SAFEDEP_API_KEY and SAFEDEP_TENANT_ID. Without a terminal,
+	// the flow stores this key and links its tenant instead of a sign-in. The
+	// daily audit job and the MCP server entries do not get the environment
+	// of this run. The control plane does not accept an API key, so the flow
+	// does not read the plan and starts no trial.
+	APIKey *cliauth.APIKeyInput
 }
 
 // Deps holds what the flow reaches outside the process. NewDeps fills it
@@ -128,8 +137,8 @@ type Result struct {
 	// Subscription is the status of the account, as in "active-trial".
 	Subscription string `json:"subscription"`
 	TrialStarted bool   `json:"trial_started"`
-	// Cloud is the state of the cloud link: CloudLinked, CloudActivating or
-	// CloudNotInPlan.
+	// Cloud is the state of the cloud link: CloudLinked, CloudActivating,
+	// CloudNotInPlan or CloudPlanUnchecked.
 	Cloud  string  `json:"cloud"`
 	Issues []Issue `json:"issues"`
 }
@@ -167,6 +176,9 @@ func Ensure(ctx context.Context, in Input, deps Deps) (*Result, error) {
 	if err := deps.CheckUserScope(); err != nil {
 		return nil, err
 	}
+	if !in.Interactive && in.APIKey != nil {
+		return linkAPIKey(ctx, deps, *in.APIKey)
+	}
 
 	sess, hint, err := storedSession(ctx, deps)
 	if err != nil {
@@ -176,7 +188,11 @@ func Ensure(ctx context.Context, in Input, deps Deps) (*Result, error) {
 		return linkTenant(ctx, in, deps, sess)
 	}
 	if !in.Interactive {
-		return nil, signInRefusal("No complete SafeDep sign-in is stored for this profile, and the device code sign-in needs a terminal")
+		return nil, &Refusal{
+			Issue:   IssueSignInRequired,
+			Message: "No complete SafeDep sign-in is stored for this profile, and the device code sign-in needs a terminal",
+			Fix:     "Run `safedep auth login` in a terminal, or set SAFEDEP_API_KEY and SAFEDEP_TENANT_ID, then run the command again",
+		}
 	}
 	accepted, err := deps.Prompts.Confirm([]string{SignInPlanLine})
 	if err != nil {

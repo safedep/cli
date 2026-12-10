@@ -20,6 +20,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/safedep/cli/internal/account"
 	"github.com/safedep/cli/internal/agent"
@@ -360,6 +362,22 @@ func TestSetupInstallRefusesAndChangesNothing(t *testing.T) {
 			in:       installInput{Check: true},
 			wantCode: toolowner.CodeExistingInstall,
 		},
+		{
+			name: "an API key of the environment that SafeDep Cloud rejects",
+			prepare: func(_ *testing.T, h *harness) {
+				deps := h.svc.accountDeps
+				h.svc.accountDeps = func() (account.Deps, error) {
+					d, err := deps()
+					d.VerifyAPIKey = func(context.Context, cliauth.APIKeyInput) error {
+						return status.Error(codes.Unauthenticated, "invalid API key")
+					}
+					return d, err
+				}
+			},
+			in:       installInput{Yes: true, APIKey: &cliauth.APIKeyInput{APIKey: "sk-revoked", Tenant: "ci.safedep.io"}},
+			wantCode: account.IssueAPIKeyRejected,
+			wantHelp: "SAFEDEP_API_KEY",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -400,6 +418,83 @@ func TestSetupInstallRefusesAndChangesNothing(t *testing.T) {
 			assert.NoFileExists(t, filepath.Join(h.home, ".claude.json"))
 			assert.NoFileExists(t, h.svc.recordPath)
 			assert.Empty(t, h.cloudFile(t))
+		})
+	}
+}
+
+// A CI job or a provisioning script has no person to sign in. With the API
+// key and the tenant in the environment, setup links that tenant and stores
+// the key, so the daily audit job and the MCP server reach it without the
+// environment. At a terminal, the stored sign-in wins, because it can read
+// the plan and start a trial.
+func TestSetupInstallLinksTheTenantOfTheEnvironmentKeyOnlyWithoutATerminal(t *testing.T) {
+	const ci = "ci.safedep.io"
+	envKey := &cliauth.APIKeyInput{APIKey: "sk-ci", Tenant: ci}
+	tests := []struct {
+		name         string
+		interactive  bool
+		wantAccount  *account.Result
+		wantPlan     []string
+		wantVerified []cliauth.APIKeyInput
+		wantKey      string
+		wantCPCalls  bool
+	}{
+		{
+			name:         "without a terminal",
+			wantAccount:  &account.Result{Tenant: ci, Cloud: account.CloudPlanUnchecked, Issues: []account.Issue{}},
+			wantPlan:     []string{"Store the API key of SAFEDEP_API_KEY for tenant " + ci},
+			wantVerified: []cliauth.APIKeyInput{*envKey},
+			wantKey:      "sk-ci",
+		},
+		{
+			name:        "at a terminal",
+			interactive: true,
+			wantAccount: &account.Result{Tenant: acme, Owner: true, Subscription: "active",
+				Cloud: account.CloudLinked, Issues: []account.Issue{}},
+			wantPlan:     nil,
+			wantVerified: []cliauth.APIKeyInput{{APIKey: "sk-acme", Tenant: acme}},
+			wantKey:      "sk-acme",
+			wantCPCalls:  true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, expectDailyJob(t))
+			h.svc.interactive = tc.interactive
+			var verified []cliauth.APIKeyInput
+			deps := h.svc.accountDeps
+			h.svc.accountDeps = func() (account.Deps, error) {
+				d, err := deps()
+				d.VerifyAPIKey = func(_ context.Context, in cliauth.APIKeyInput) error {
+					verified = append(verified, in)
+					return nil
+				}
+				return d, err
+			}
+
+			rep, err := h.svc.run(context.Background(), installInput{Yes: true, APIKey: envKey})
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantAccount, rep.Account)
+			assert.Equal(t, tc.wantPlan, rep.AccountPlan)
+			assert.Equal(t, tc.wantVerified, verified)
+			assert.Contains(t, h.cloudFile(t), "tenant: "+tc.wantAccount.Tenant)
+			d, err := deps()
+			require.NoError(t, err)
+			stored, err := d.StoredAPIKey()
+			require.NoError(t, err)
+			key, err := stored.GetAPIKey()
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantKey, key)
+			tenant, err := stored.GetTenantDomain()
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantAccount.Tenant, tenant)
+			assert.Contains(t, readFile(t, filepath.Join(h.home, ".claude.json")), "Bearer "+tc.wantKey)
+			rec, err := setuprecord.Read(h.svc.recordPath)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantAccount.Cloud, rec.Cloud)
+			assert.Equal(t, tc.wantCPCalls, h.cloud.Calls > 0, "requests to the control plane")
+			assert.Empty(t, h.cloud.TrialsStarted)
 		})
 	}
 }

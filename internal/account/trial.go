@@ -191,11 +191,13 @@ func applyPlanScope(res *Result, st *accountState, cloudState string) {
 			continue
 		}
 		res.Cloud = CloudNotInPlan
-		res.Issues = append(res.Issues, planFeatureIssue(featureToken(f)))
+		res.Issues = append(res.Issues, PlanFeatureIssue(featureToken(f)))
 	}
 }
 
-func planFeatureIssue(feature string) Issue {
+// PlanFeatureIssue is the issue of a SafeDep Cloud feature that the plan of the
+// tenant does not include. feature is empty when the reply names none.
+func PlanFeatureIssue(feature string) Issue {
 	msg := "The plan of the tenant does not include a SafeDep Cloud feature. The tools keep their baseline protection"
 	if feature != "" {
 		msg = fmt.Sprintf("The plan of the tenant does not include %s. The tools keep their baseline protection", feature)

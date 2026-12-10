@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/safedep/cli/internal/toolcache"
+	"github.com/safedep/cli/internal/toolstate"
 )
 
 // A person who asks why a tool runs an old or a changed binary reads tool show.
@@ -26,7 +27,7 @@ func TestShowReportsTheReceiptAndTheManifestStateOfTheVersion(t *testing.T) {
 	link := filepath.Join(layout.Links, binName("pmg"))
 	assert.Equal(t, "safedep", res.Owner)
 	assert.Equal(t, "0.36.0", res.Version)
-	assert.Equal(t, &toolManifest{Latest: "0.38.0", State: "revoked"}, res.Manifest)
+	assert.Equal(t, &toolstate.ManifestState{Latest: "0.38.0", State: "revoked"}, res.Manifest)
 	assert.True(t, res.Outdated)
 	require.NotNil(t, res.Receipt)
 	assert.Equal(t, toolcache.ReceiptFormat, res.Receipt.Format)

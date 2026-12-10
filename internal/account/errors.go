@@ -51,5 +51,5 @@ func PlanIssue(err error) (Issue, bool) {
 			feature = featureTokenOf(name)
 		}
 	}
-	return planFeatureIssue(feature), true
+	return PlanFeatureIssue(feature), true
 }

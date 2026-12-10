@@ -19,6 +19,7 @@ import (
 	"github.com/safedep/cli/internal/toolinstall"
 	"github.com/safedep/cli/internal/toolowner"
 	"github.com/safedep/cli/internal/toolrelease"
+	"github.com/safedep/cli/internal/toolstate"
 	clitui "github.com/safedep/cli/internal/tui"
 )
 
@@ -202,7 +203,7 @@ func (i *installer) owned() ([]toolPlan, []string, string, error) {
 		}
 		if err == nil {
 			p.Owner, p.From = string(toolowner.OwnerSafedep), r.Version
-			p.missing = integrity(r, copies) == integrityMissing
+			p.missing = toolstate.Integrity(r, copies) == toolstate.IntegrityMissing
 			owned = append(owned, name)
 			if r.Suite != "" && (base == "" || toolrelease.Older(base, r.Suite)) {
 				base = r.Suite

@@ -22,6 +22,7 @@ import (
 	"github.com/safedep/cli/internal/testutil/pkghost"
 	"github.com/safedep/cli/internal/toolcache"
 	"github.com/safedep/cli/internal/toolrelease"
+	"github.com/safedep/cli/internal/toolstate"
 	"github.com/safedep/cli/internal/toolupdate"
 	clitui "github.com/safedep/cli/internal/tui"
 	"github.com/safedep/cli/internal/version"
@@ -115,7 +116,7 @@ func runJSON(t *testing.T, newCmd func(*app.App) *cobra.Command, out any, args .
 	return nil
 }
 
-func toolByName(t *testing.T, tools []toolState, name string) toolState {
+func toolByName(t *testing.T, tools []listTool, name string) listTool {
 	t.Helper()
 	for _, s := range tools {
 		if s.Name == name {
@@ -123,7 +124,7 @@ func toolByName(t *testing.T, tools []toolState, name string) toolState {
 		}
 	}
 	require.Failf(t, "tool missing", "no %s in %v", name, tools)
-	return toolState{}
+	return listTool{}
 }
 
 // An agent reads tool list -o json to learn what to install and what another owner holds.
@@ -140,7 +141,7 @@ func TestListReportsTheOwnerVersionAndManifestStateOfEachTool(t *testing.T) {
 
 	assert.Equal(t, "26.11.2", res.BaseSuite, "the base suite comes from the receipts, not from the manifest")
 	require.NotNil(t, res.Manifest)
-	assert.Equal(t, manifestInfo{Channel: "stable", Serial: 9, Suite: m.Suite, IssuedAt: m.IssuedAt, ExpiresAt: m.ExpiresAt}, *res.Manifest)
+	assert.Equal(t, toolstate.ManifestInfo{Channel: "stable", Serial: 9, Suite: m.Suite, IssuedAt: m.IssuedAt, ExpiresAt: m.ExpiresAt}, *res.Manifest)
 	require.Len(t, res.Tools, 3)
 
 	link := filepath.Join(layout.Links, binName("pmg"))
@@ -150,7 +151,7 @@ func TestListReportsTheOwnerVersionAndManifestStateOfEachTool(t *testing.T) {
 	assert.Equal(t, "26.11.2", pmg.Suite)
 	assert.Equal(t, link, pmg.Path)
 	assert.Equal(t, "verified", pmg.Integrity)
-	assert.Equal(t, &toolManifest{Latest: "0.38.0", State: "allowed"}, pmg.Manifest)
+	assert.Equal(t, &toolstate.ManifestState{Latest: "0.38.0", State: "allowed"}, pmg.Manifest)
 	assert.True(t, pmg.Outdated)
 	require.Len(t, pmg.Copies, 2)
 	assert.Equal(t, shadow, pmg.Copies[0].Path)
@@ -165,7 +166,7 @@ func TestListReportsTheOwnerVersionAndManifestStateOfEachTool(t *testing.T) {
 	assert.Equal(t, foreignVet, vet.Path)
 	assert.Empty(t, vet.Version, "the CLI does not run a copy of another owner to learn its version")
 	assert.Empty(t, vet.Integrity)
-	assert.Equal(t, &toolManifest{Latest: "1.0.0"}, vet.Manifest)
+	assert.Equal(t, &toolstate.ManifestState{Latest: "1.0.0"}, vet.Manifest)
 	assert.False(t, vet.Outdated)
 	require.Len(t, vet.Copies, 1)
 	assert.False(t, vet.Copies[0].Shadow)
@@ -174,7 +175,7 @@ func TestListReportsTheOwnerVersionAndManifestStateOfEachTool(t *testing.T) {
 	assert.Empty(t, safedep.Owner)
 	assert.Empty(t, safedep.Path)
 	assert.Empty(t, safedep.Copies)
-	assert.Equal(t, &toolManifest{Latest: "1.0.0"}, safedep.Manifest)
+	assert.Equal(t, &toolstate.ManifestState{Latest: "1.0.0"}, safedep.Manifest)
 }
 
 // An agent learns from tool list -o json which copy is old and which command

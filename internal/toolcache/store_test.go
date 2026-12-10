@@ -1,11 +1,14 @@
 package toolcache
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -398,7 +401,11 @@ func TestInstallRefusesALinkPathOfAnotherOwner(t *testing.T) {
 
 			require.ErrorIs(t, err, ErrNotOwned)
 			assert.Equal(t, before, snapshot(t, s.layout.Links))
-			assert.NoDirExists(t, s.layout.Tools)
+			// The lock file of the cache is the only file that the refusal leaves.
+			entries, err := os.ReadDir(s.layout.Tools)
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
+			assert.Equal(t, s.layout.lockPath(), filepath.Join(s.layout.Tools, entries[0].Name()))
 		})
 	}
 }
@@ -919,4 +926,108 @@ func TestInstallPutsBackACopyThatAnotherOwnerWroteDuringTheInstall(t *testing.T)
 	matches, err := filepath.Glob(filepath.Join(s.layout.Links, ".pmg*"))
 	require.NoError(t, err)
 	assert.Empty(t, matches)
+}
+
+func TestConcurrentInstallsLeaveAReceiptThatNamesTheLinkedVersion(t *testing.T) {
+	// When the receipt names one version and the link runs the other, every
+	// later install refuses the link as another owner's.
+	for _, goos := range []string{"linux", "windows"} {
+		t.Run(goos, func(t *testing.T) {
+			for range 20 {
+				first, _ := testStore(t, goos)
+				second := &Store{layout: first.layout, env: first.env}
+				releases := []Release{pmgRelease(t, "1.2.0", "pmg-1.2.0"), pmgRelease(t, "1.3.0", "pmg-1.3.0")}
+				errs := make([]error, len(releases))
+				var wg sync.WaitGroup
+				for i, s := range []*Store{first, second} {
+					wg.Go(func() { _, errs[i] = s.Install(releases[i]) })
+				}
+				wg.Wait()
+				require.NoError(t, errors.Join(errs...))
+
+				r, err := first.Receipt("pmg")
+				require.NoError(t, err)
+				assert.Equal(t, "pmg-"+r.Version, readString(t, filepath.Join(first.layout.Links, "pmg")))
+				_, err = first.Install(pmgRelease(t, "1.4.0", "pmg-1.4.0"))
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestLockKeepsOtherRunsOutUntilItsHolderIsDone(t *testing.T) {
+	// Two runs that change one receipt, link or startup file at once can
+	// leave a receipt that misses a change.
+	s, _ := testStore(t, "linux")
+	other := &Store{layout: s.layout, env: s.env}
+	busy := 0
+	_, unlock, err := s.Lock(t.Context(), func() { busy++ })
+	require.NoError(t, err)
+	assert.Zero(t, busy, "a free lock is taken with no wait")
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_, _, err = other.Lock(ctx, func() { busy++ })
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Equal(t, 1, busy, "a held lock calls busy once before the wait")
+	unlock()
+
+	next := pmgRelease(t, "1.3.0", "pmg-1.3.0")
+	tests := []struct {
+		name      string
+		pathFirst bool
+		change    func(s *Store) error
+	}{
+		{name: "Install", change: func(s *Store) error {
+			_, err := s.Install(next)
+			return err
+		}},
+		{name: "RecordSetup", change: func(s *Store) error {
+			return s.RecordSetup("pmg", []string{"setup", "install"})
+		}},
+		{name: "Uninstall", change: func(s *Store) error {
+			_, err := s.Uninstall("pmg", nil)
+			return err
+		}},
+		{name: "EnsurePath", change: func(s *Store) error {
+			_, err := s.EnsurePath()
+			return err
+		}},
+		{name: "RemovePath", pathFirst: true, change: func(s *Store) error {
+			_, err := s.RemovePath()
+			return err
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := testStore(t, "linux")
+			if tc.pathFirst {
+				_, err := s.EnsurePath()
+				require.NoError(t, err)
+			}
+			held, unlock, err := s.Lock(t.Context(), nil)
+			require.NoError(t, err)
+			_, err = held.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
+			require.NoError(t, err)
+			before := snapshot(t, s.layout.Home)
+
+			done := make(chan error, 1)
+			go func() { done <- tc.change(&Store{layout: s.layout, env: s.env}) }()
+			select {
+			case err := <-done:
+				unlock()
+				require.Failf(t, tc.name+" ran while another Store held the lock", "error: %v", err)
+			case <-time.After(100 * time.Millisecond):
+			}
+			assert.Equal(t, before, snapshot(t, s.layout.Home), "nothing changes while the lock is held")
+
+			unlock()
+			select {
+			case err := <-done:
+				require.NoError(t, err)
+			case <-time.After(5 * time.Second):
+				require.Fail(t, tc.name+" did not run after the lock was released")
+			}
+			assert.NotEqual(t, before, snapshot(t, s.layout.Home), "the change lands after the release")
+		})
+	}
 }

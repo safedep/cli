@@ -92,6 +92,11 @@ func (l Layout) receiptPath(tool string) string {
 	return filepath.Join(l.Tools, tool, receiptFile)
 }
 
+// A tool name has no dot, so this file never meets a tool folder.
+func (l Layout) lockPath() string {
+	return filepath.Join(l.Tools, "tools.lock")
+}
+
 // pathReceiptPath is the receipt of the PATH entry. It is shared by every
 // tool, so removing one tool keeps the link folder on PATH for the others.
 // A tool name has no dot, so the file never meets a tool folder.

@@ -1,0 +1,18 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+const cacheHomeRelative = "safedep/" + configToolName
+
+// CacheDir returns the folder for state that the CLI can fetch again.
+func CacheDir() (string, error) {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return "", fmt.Errorf("config: user cache dir: %w", err)
+	}
+	return filepath.Join(base, cacheHomeRelative), nil
+}

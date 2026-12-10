@@ -446,16 +446,30 @@ func TestEnsurePathWritesIntoALinkedConfigFolder(t *testing.T) {
 }
 
 func TestEnsurePathNamesAShellWithNoStartupFile(t *testing.T) {
-	// With tcsh and no zsh, bash or fish file, nothing puts the link folder
-	// on PATH. The caller must learn that, to print the line to add.
-	s, _ := testStore(t, "linux")
-	s.layout.Shell = "tcsh"
+	// The caller must learn that nothing puts the link folder on PATH, to print the line to add.
+	tests := []struct {
+		shell string
+		want  string
+	}{
+		{shell: "tcsh", want: `setenv PATH "$HOME/.local/bin:$PATH"`},
+		{shell: "csh", want: `setenv PATH "$HOME/.local/bin:$PATH"`},
+		{shell: "ksh", want: `export PATH="$HOME/.local/bin:$PATH"`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.shell, func(t *testing.T) {
+			s, _ := testStore(t, "linux")
+			s.layout.Shell = tc.shell
 
-	res, err := s.EnsurePath()
+			res, err := s.EnsurePath()
 
-	require.ErrorIs(t, err, ErrNoStartupFile)
-	assert.Equal(t, PathResult{}, res)
-	assert.NoFileExists(t, s.layout.pathReceiptPath())
+			require.ErrorIs(t, err, ErrNoStartupFile)
+			assert.Equal(t, PathResult{}, res)
+			assert.NoFileExists(t, s.layout.pathReceiptPath())
+			line, err := s.PathLine()
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, line)
+		})
+	}
 }
 
 func TestEnsurePathReportsAStartupFileItCannotInspect(t *testing.T) {

@@ -91,6 +91,17 @@ var (
 	digestPattern  = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
+// CheckFileName returns ErrInvalidName for a file name that a release may not hold.
+func CheckFileName(name string) error {
+	if err := checkName("file", name, filePattern); err != nil {
+		return err
+	}
+	if name == receiptFile {
+		return fmt.Errorf("%w: file %q", ErrInvalidName, name)
+	}
+	return nil
+}
+
 func checkName(kind, name string, pattern *regexp.Regexp) error {
 	if !pattern.MatchString(name) {
 		return fmt.Errorf("%w: %s %q", ErrInvalidName, kind, name)

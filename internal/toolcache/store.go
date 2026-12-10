@@ -19,6 +19,7 @@ import (
 type Store struct {
 	layout Layout
 	env    userEnv
+	locked bool
 }
 
 // New returns a Store over layout. On Windows it edits the user PATH in the
@@ -57,12 +58,12 @@ func (r Release) check() error {
 	}
 	seen := map[string]bool{}
 	for _, f := range r.Files {
-		if err := checkName("file", f.Name, filePattern); err != nil {
+		if err := CheckFileName(f.Name); err != nil {
 			return err
 		}
 		// Windows folds case, so two names that differ only in case are one file.
 		key := strings.ToLower(f.Name)
-		if seen[key] || f.Name == receiptFile {
+		if seen[key] {
 			return fmt.Errorf("%w: file %q", ErrInvalidName, f.Name)
 		}
 		seen[key] = true
@@ -92,11 +93,16 @@ func (s *Store) Receipt(tool string) (Receipt, error) {
 // The receipt is written before the links, so a crash leaves a receipt that
 // names every path that exists. Files of an earlier version go after the
 // links switch. A link path that holds a file of another owner stops the
-// install before it writes anything, with ErrNotOwned.
+// install with ErrNotOwned before it writes a tool file, a receipt or a link.
 func (s *Store) Install(rel Release) (bool, error) {
 	if err := rel.check(); err != nil {
 		return false, err
 	}
+	unlock, err := s.lock()
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
 	old, err := s.Receipt(rel.Tool)
 	if err != nil && !errors.Is(err, ErrNoReceipt) {
 		return false, err
@@ -222,6 +228,11 @@ func (s *Store) RecordSetup(tool string, args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("toolcache: record setup of %s: no arguments", tool)
 	}
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	r, err := s.Receipt(tool)
 	if err != nil {
 		return err
@@ -247,7 +258,15 @@ type UninstallResult struct {
 // action to undoSetup first, while the tool binary is still there. When an
 // action fails, the receipt keeps the actions not yet undone, so a second
 // run continues. It returns ErrNoReceipt when tool has no receipt.
+//
+// undoSetup runs under the lock of the tool cache. It must not take the lock
+// again or run a safedep tool command, or it waits forever.
 func (s *Store) Uninstall(tool string, undoSetup func(Action) error) (UninstallResult, error) {
+	unlock, err := s.lock()
+	if err != nil {
+		return UninstallResult{}, err
+	}
+	defer unlock()
 	r, err := s.Receipt(tool)
 	if err != nil {
 		return UninstallResult{}, err

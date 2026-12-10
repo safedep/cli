@@ -15,6 +15,7 @@ import (
 	"github.com/safedep/cli/internal/cmd"
 	"github.com/safedep/cli/internal/config"
 	"github.com/safedep/cli/internal/toolowner"
+	"github.com/safedep/cli/internal/toolrelease"
 	"github.com/safedep/cli/internal/tui"
 )
 
@@ -36,6 +37,10 @@ func exitCode(err error) int {
 	var existing *toolowner.ExistingInstallError
 	if errors.As(err, &existing) {
 		return existing.ExitCode()
+	}
+	var refused *toolrelease.RefusalError
+	if errors.As(err, &refused) {
+		return refused.ExitCode()
 	}
 	return 1
 }

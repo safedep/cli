@@ -33,6 +33,11 @@ type PathResult struct {
 // the registry on Windows. A shell that runs already keeps its PATH. It
 // edits every startup file that it can, and joins the errors of the others.
 func (s *Store) EnsurePath() (PathResult, error) {
+	unlock, err := s.lock()
+	if err != nil {
+		return PathResult{}, err
+	}
+	defer unlock()
 	r, err := s.pathReceipt()
 	if err != nil {
 		return PathResult{}, err
@@ -87,6 +92,19 @@ func (s *Store) EnsurePath() (PathResult, error) {
 		errs = append(errs, err)
 	}
 	return res, errors.Join(errs...)
+}
+
+// PathLine returns the line that puts the link folder on PATH in the login
+// shell. A caller shows it when EnsurePath returns ErrNoStartupFile.
+func (s *Store) PathLine() (string, error) {
+	dir, err := shellPath(s.layout.Home, s.layout.Links)
+	if err != nil {
+		return "", err
+	}
+	if s.layout.Shell == "csh" || s.layout.Shell == "tcsh" {
+		return `setenv PATH "` + dir + `:$PATH"`, nil
+	}
+	return `export PATH="` + dir + `:$PATH"`, nil
 }
 
 func (s *Store) ensureUserPath(r Receipt) (PathResult, error) {
@@ -153,6 +171,11 @@ func (s *Store) forgetUserPath(r Receipt, recorded bool) error {
 // is kept, and the receipt goes, because a later run cannot edit it either.
 // After any other error the receipt keeps the changes not yet undone.
 func (s *Store) RemovePath() (PathResult, error) {
+	unlock, err := s.lock()
+	if err != nil {
+		return PathResult{}, err
+	}
+	defer unlock()
 	r, err := s.pathReceipt()
 	if err != nil {
 		return PathResult{}, err

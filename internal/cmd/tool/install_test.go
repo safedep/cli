@@ -174,10 +174,11 @@ func TestInstallSucceedsWhenNoStartupFileTakesThePathBlock(t *testing.T) {
 	assert.FileExists(t, res.Link)
 }
 
-// The install script runs the command on a new machine. A refusal must
-// change nothing there: the command checks the tool and the owners of the
-// copies on PATH before it fetches the Sigstore trusted root, which writes
-// the CLI cache. The exit code 3 tells the script that nothing changed.
+// The install script runs the command on a new machine. A refusal of the
+// tool or of a copy on PATH must change nothing there: the command checks
+// the tool and the owners of the copies on PATH before it fetches the
+// Sigstore trusted root, which writes the CLI cache. The exit code 3 tells
+// the script that the command refused.
 func TestInstallCommandRefusesBeforeItFetchesOrWrites(t *testing.T) {
 	tests := []struct {
 		name    string

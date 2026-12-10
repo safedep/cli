@@ -11,8 +11,9 @@ import (
 // belongs to another owner.
 const CodeExistingInstall = "EXISTING_INSTALL"
 
-// ExitCodeRefused is the exit code of a command that refused and changed
-// nothing.
+// ExitCodeRefused is the exit code of a command that refused. The command
+// installed nothing. A refusal of a version comes after the manifest sync,
+// so the verified manifest and its floor record can be newer.
 const ExitCodeRefused = 3
 
 // ExistingInstallError is the refusal of an install while a copy of another

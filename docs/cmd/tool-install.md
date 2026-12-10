@@ -67,4 +67,4 @@ None. The releases are public.
 |------|---------|
 | `0` | The tool is installed. |
 | `1` | A check, a download or a write failed. A failed check installs nothing. A manifest that fails verification gives this code. |
-| `3` | The command refused and changed nothing: a copy of the tool from another owner is on PATH or in the link folder, the tool is not `safedep`, `pmg` or `vet`, or the manifest revokes the version, the version is below the minimum version of the manifest, or the allowed list of the manifest does not name it. |
+| `3` | The command refused and installed nothing. A copy of the tool from another owner is on PATH or in the link folder, or the tool is not `safedep`, `pmg` or `vet`: the command changed nothing. The manifest revokes the version, the version is below the minimum version of the manifest, or the allowed list of the manifest does not name it: the command synced the manifest first, so the cache and the floor record can hold a newer verified manifest. The CLI never lowers the floor record. |

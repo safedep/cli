@@ -53,4 +53,4 @@ None. The manifest is public.
 | Code | Meaning |
 |------|---------|
 | `0` | The manifest passed each check. |
-| `1` | A check failed, a download failed, or the floor record is not valid. The cache and the floor record keep the last verified manifest. |
+| `1` | A check failed, a download failed, the floor record is not valid, or a write failed. After a failed check or download, the cache and the floor record keep the last verified manifest. When the write of the floor record succeeds and the write of the cache fails, the floor record holds the new manifest and the cache holds the earlier one. The next sync writes the cache again. The CLI never lowers the floor record. |

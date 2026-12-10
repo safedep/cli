@@ -24,8 +24,8 @@ func main() {
 	}
 }
 
-// exitCode returns 3 for a refusal of the CLI that changed nothing, and 1
-// for any other error. A script reads the code to tell a refusal from a
+// exitCode returns 3 for a refusal of the CLI, which installs nothing, and
+// 1 for any other error. A script reads the code to tell a refusal from a
 // failure. Only the refusal types of the CLI count: an *exec.ExitError of
 // an editor also has an ExitCode method, and its code must not leak out.
 func exitCode(err error) int {

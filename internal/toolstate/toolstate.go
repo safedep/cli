@@ -8,6 +8,7 @@ package toolstate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -209,14 +210,24 @@ func (i *Inspector) Tool(m *schema.Manifest, name string) (Tool, error) {
 
 // BaseSuite is the newest suite that a receipt names. A receipt names the
 // suite that installed its version, so the receipts can name older suites.
-func BaseSuite(tools []Tool) string {
+func BaseSuite(tools []Tool) (string, error) {
 	base := ""
 	for _, t := range tools {
-		if t.Suite != "" && (base == "" || toolrelease.Older(base, t.Suite)) {
-			base = t.Suite
+		if t.Suite == "" {
+			continue
 		}
+		if base != "" {
+			cmp, err := toolrelease.CompareSuites(t.Suite, base)
+			if err != nil {
+				return "", fmt.Errorf("receipt of %s: %w", t.Name, err)
+			}
+			if cmp <= 0 {
+				continue
+			}
+		}
+		base = t.Suite
 	}
-	return base
+	return base, nil
 }
 
 // LinkPath returns the user link of the tool that r names. During an update

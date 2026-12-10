@@ -197,7 +197,6 @@ func encodeReceipt(r Receipt) ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
-// readReceipt returns ErrNoReceipt when the file does not exist.
 func readReceipt(path string) (Receipt, error) {
 	data, err := safefile.ReadRegular(path)
 	if errors.Is(err, fs.ErrNotExist) {

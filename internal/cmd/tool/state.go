@@ -1,13 +1,7 @@
 package tool
 
 import (
-	"errors"
-	"fmt"
-	"strings"
-
 	"github.com/safedep/dry/usefulerror"
-
-	"github.com/safedep/cli/internal/toolrelease"
 )
 
 func noManifestError(err error) error {
@@ -23,11 +17,4 @@ func baseSuiteLabel(suite string) string {
 		return "none"
 	}
 	return suite
-}
-
-func checkCatalogTool(tool string) error {
-	if errors.Is(toolrelease.CheckTool(tool), toolrelease.ErrUnknownTool) {
-		return fmt.Errorf("%w %q: the CLI knows %s", toolrelease.ErrUnknownTool, tool, strings.Join(toolrelease.Tools(), ", "))
-	}
-	return nil
 }

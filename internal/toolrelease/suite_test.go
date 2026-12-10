@@ -128,3 +128,33 @@ func TestSuiteVersionsRefusesAVersionThatTheManifestDoesNotAllow(t *testing.T) {
 		})
 	}
 }
+
+// The base suite stops a replayed old manifest. A month with a leading zero
+// is not a semantic version, so the compare must read the numbers.
+func TestCompareSuitesReadsTheYearTheMonthAndTheSerialAsNumbers(t *testing.T) {
+	tests := []struct {
+		name    string
+		a, b    string
+		want    int
+		wantErr bool
+	}{
+		{name: "a zero-padded month of the next year is newer", a: "27.01.1", b: "26.12.9", want: 1},
+		{name: "an older year is older than a zero-padded month", a: "26.12.9", b: "27.01.1", want: -1},
+		{name: "a higher serial in the same month is newer", a: "26.12.10", b: "26.12.9", want: 1},
+		{name: "the same suite", a: "27.01.1", b: "27.1.1", want: 0},
+		{name: "a name that is not a suite", a: "latest", b: "26.12.9", wantErr: true},
+		{name: "a semantic version is not a suite", a: "26.12.9", b: "v1.2.3-rc.1", wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := CompareSuites(tc.a, tc.b)
+
+			if tc.wantErr {
+				require.ErrorIs(t, err, ErrInvalidSuite)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}

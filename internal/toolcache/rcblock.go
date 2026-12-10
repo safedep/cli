@@ -149,7 +149,6 @@ func fishBlock(dir string) []string {
 	}
 }
 
-// blockSpan is the byte range of one block, its end line included.
 type blockSpan struct {
 	start, end int
 	lines      []string
@@ -213,7 +212,6 @@ func withBlock(content []byte, lines []string) ([]byte, error) {
 	return out, nil
 }
 
-// withoutBlock returns content with no block.
 func withoutBlock(content []byte) ([]byte, error) {
 	spans, err := findBlocks(content)
 	if err != nil {

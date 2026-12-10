@@ -178,6 +178,41 @@ func TestListReportsTheOwnerVersionAndManifestStateOfEachTool(t *testing.T) {
 	assert.Equal(t, &toolstate.ManifestState{Latest: "1.0.0"}, safedep.Manifest)
 }
 
+// The base suite is the floor that tool update holds a manifest to. A month
+// with a leading zero is not a semantic version, and a receipt suite that is
+// not a suite name must not drop out of the compare.
+func TestListBaseSuiteIsTheNewestSuiteOfTheReceipts(t *testing.T) {
+	tests := []struct {
+		name    string
+		suites  map[string]string
+		want    string
+		wantErr bool
+	}{
+		{name: "a zero-padded month of the next year", suites: map[string]string{"pmg": "26.12.9", "safedep": "27.01.1"}, want: "27.01.1"},
+		{name: "an older year after a zero-padded month", suites: map[string]string{"pmg": "27.01.1", "safedep": "26.12.9"}, want: "27.01.1"},
+		{name: "a receipt suite that is not a suite name", suites: map[string]string{"pmg": "26.12.9", "safedep": "1.2"}, wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			layout, _ := userHome(t)
+			for tool, suite := range tc.suites {
+				installLocal(t, layout, tool, "1.0.0")
+				require.NoError(t, toolcache.New(layout).RecordSuite(tool, "1.0.0", suite))
+			}
+
+			var res listResult
+			err := runJSON(t, listCmd, &res)
+
+			if tc.wantErr {
+				require.ErrorIs(t, err, toolrelease.ErrInvalidSuite)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, res.BaseSuite)
+		})
+	}
+}
+
 // An agent learns from tool list -o json which copy is old and which command
 // updates it. A field that is there only when an update exists keeps the
 // agent from acting on a current copy.

@@ -66,7 +66,11 @@ func list(ctx context.Context, i *toolstate.Inspector, outdated bool) (*listResu
 	if err != nil {
 		return nil, err
 	}
-	res := &listResult{Manifest: toolstate.NewManifestInfo(m), BaseSuite: toolstate.BaseSuite(tools), Tools: []listTool{}}
+	base, err := toolstate.BaseSuite(tools)
+	if err != nil {
+		return nil, err
+	}
+	res := &listResult{Manifest: toolstate.NewManifestInfo(m), BaseSuite: base, Tools: []listTool{}}
 	updates := toolupdate.Updates{}
 	if m != nil {
 		if updates, err = toolupdate.Find(*m, i.Store); err != nil {

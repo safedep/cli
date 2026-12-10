@@ -23,20 +23,11 @@ import (
 // The report is text from outside the CLI, so the command prints its link and not its content.
 const releaseReportURL = "https://github.com/safedep/packages/blob/main/releases/%s.md"
 
-const (
-	changeNone       = toolinstall.ChangeNone
-	changeInstall    = toolinstall.ChangeInstall
-	changeUpdate     = toolinstall.ChangeUpdate
-	changeDowngrade  = toolinstall.ChangeDowngrade
-	changeOtherOwner = toolinstall.ChangeOtherOwner
-	changeNotInSuite = toolinstall.ChangeNotInSuite
-)
-
 func suiteShowCmd(a *app.App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "show",
 		Short: "Show the tool versions of the suite",
-		Long:  "Show the suite of the cached tool manifest: the version of each tool and the change from the installed versions. The command reads local files only.",
+		Long:  "Show the tool versions of the cached suite and the change from the installed versions.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			insp, err := toolstate.NewInspector()
@@ -80,9 +71,13 @@ func suite(ctx context.Context, i *toolstate.Inspector) (*suiteResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	base, err := toolstate.BaseSuite(states)
+	if err != nil {
+		return nil, err
+	}
 	res := &suiteResult{
 		ManifestInfo:  *toolstate.NewManifestInfo(m),
-		BaseSuite:     toolstate.BaseSuite(states),
+		BaseSuite:     base,
 		ReleaseReport: fmt.Sprintf(releaseReportURL, m.Suite),
 		Tools:         make([]suiteTool, 0, len(states)),
 	}
@@ -92,14 +87,10 @@ func suite(ctx context.Context, i *toolstate.Inspector) (*suiteResult, error) {
 			t.Version = mt.Version
 			t.Revoked = slices.Contains(m.Revoked[s.Name], mt.Version)
 		}
-		t.Change = suiteChange(t)
+		t.Change = toolinstall.PlanChange(t.Owner, t.Installed, t.Version)
 		res.Tools = append(res.Tools, t)
 	}
 	return res, nil
-}
-
-func suiteChange(t suiteTool) string {
-	return planChange(t.Owner, t.Installed, t.Version)
 }
 
 func (r *suiteResult) RenderJSON() ([]byte, error) {

@@ -6,10 +6,14 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/cli/internal/toolcache"
+	"github.com/safedep/cli/internal/toolowner"
+	"github.com/safedep/cli/internal/toolrelease"
 	"github.com/safedep/cli/internal/toolstate"
 )
 
@@ -79,13 +83,26 @@ func TestShowReportsTheIntegrityOfTheInstalledBinary(t *testing.T) {
 	}
 }
 
-func TestShowRefusesAToolOutsideTheCatalog(t *testing.T) {
-	userHome(t)
+// A script reads one exit code for a tool name that the CLI does not know, whatever the command.
+func TestCommandsRefuseAToolOutsideTheCatalog(t *testing.T) {
+	tests := []struct {
+		name   string
+		newCmd func(*app.App) *cobra.Command
+	}{
+		{name: "tool show", newCmd: showCmd},
+		{name: "tool uninstall", newCmd: uninstallCmd},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			userHome(t)
 
-	err := runJSON(t, showCmd, &showResult{}, "gryph")
+			err := runJSON(t, tc.newCmd, &struct{}{}, "gryph")
 
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `unknown tool "gryph"`)
+			require.ErrorIs(t, err, toolrelease.ErrUnknownTool)
+			assert.Contains(t, err.Error(), `unknown tool "gryph"`)
+			assert.Equal(t, toolowner.ExitCodeRefused, exitCodeOf(t, err))
+		})
+	}
 }
 
 // A person compares the suite with the installed versions before tool update.

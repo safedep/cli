@@ -2,6 +2,7 @@ package tool
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -153,4 +154,39 @@ func TestUninstallRunsTheUndoOfEachSetupAction(t *testing.T) {
 			assert.NoFileExists(t, link)
 		})
 	}
+}
+
+// The check shows the setup step that the uninstall undoes. It must not
+// read as the command that the undo runs.
+func TestUninstallCheckNamesTheSetupStepThatItUndoes(t *testing.T) {
+	h := pkghost.New(t)
+	publishPMG(h)
+	inst := testInstaller(t, h, "zsh")
+	_, err := inst.install(context.Background(), installInput{Tool: "pmg"})
+	require.NoError(t, err)
+	require.NoError(t, inst.Store.RecordSetup("pmg", []string{"setup", "install"}))
+
+	plan, err := inst.uninstall(context.Background(), "pmg", true)
+
+	require.NoError(t, err)
+	assert.Contains(t, plan.RenderTable(), "Undo the setup step: pmg setup install")
+}
+
+// On Windows a copy of the running CLI can stay under another name. A person
+// must learn its path to delete it after safedep exits.
+func TestUninstallReportsTheCopiesThatStayWhileTheCLIRuns(t *testing.T) {
+	r := toolcache.Receipt{Tool: "safedep", Version: "1.0.0"}
+	aside := `C:\Users\me\AppData\Local\safedep\bin\.safedep.exe.old-ABC`
+
+	res := uninstalled(r, toolcache.UninstallResult{Removed: []string{`C:\Users\me\AppData\Local\safedep\bin\safedep.exe`}, Leftover: []string{aside}})
+
+	data, err := res.RenderJSON()
+	require.NoError(t, err)
+	var got struct {
+		Leftover []string `json:"leftover"`
+	}
+	require.NoError(t, json.Unmarshal(data, &got))
+	assert.Equal(t, []string{aside}, got.Leftover)
+	assert.Contains(t, res.RenderTable(), "Delete them after safedep exits: "+aside)
+	assert.Contains(t, res.RenderPlain(), "leftover\t"+aside)
 }

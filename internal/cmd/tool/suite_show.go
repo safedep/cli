@@ -16,6 +16,7 @@ import (
 	"github.com/safedep/cli/internal/cloudpolicy"
 	"github.com/safedep/cli/internal/toolinstall"
 	"github.com/safedep/cli/internal/toolrelease"
+	"github.com/safedep/cli/internal/toolstate"
 	clitui "github.com/safedep/cli/internal/tui"
 )
 
@@ -38,11 +39,11 @@ func suiteShowCmd(a *app.App) *cobra.Command {
 		Long:  "Show the suite of the cached tool manifest: the version of each tool and the change from the installed versions. The command reads local files only.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			insp, err := newInspector()
+			insp, err := toolstate.NewInspector()
 			if err != nil {
 				return err
 			}
-			res, err := insp.suite(cmd.Context())
+			res, err := suite(cmd.Context(), insp)
 			if err != nil {
 				return err
 			}
@@ -52,7 +53,7 @@ func suiteShowCmd(a *app.App) *cobra.Command {
 }
 
 type suiteResult struct {
-	manifestInfo
+	toolstate.ManifestInfo
 	BaseSuite     string      `json:"base_suite"`
 	ReleaseReport string      `json:"release_report"`
 	Tools         []suiteTool `json:"tools"`
@@ -67,21 +68,21 @@ type suiteTool struct {
 	Change    string `json:"change"`
 }
 
-func (i *inspector) suite(ctx context.Context) (*suiteResult, error) {
-	m, err := i.manifest(ctx)
+func suite(ctx context.Context, i *toolstate.Inspector) (*suiteResult, error) {
+	m, err := i.Manifest(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if m == nil {
 		return nil, noManifestError(toolrelease.ErrNoCachedManifest)
 	}
-	states, err := i.tools(m)
+	states, err := i.Tools(m)
 	if err != nil {
 		return nil, err
 	}
 	res := &suiteResult{
-		manifestInfo:  *newManifestInfo(m),
-		BaseSuite:     baseSuite(states),
+		ManifestInfo:  *toolstate.NewManifestInfo(m),
+		BaseSuite:     toolstate.BaseSuite(states),
 		ReleaseReport: fmt.Sprintf(releaseReportURL, m.Suite),
 		Tools:         make([]suiteTool, 0, len(states)),
 	}

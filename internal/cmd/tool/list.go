@@ -14,6 +14,7 @@ import (
 	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/cli/internal/cloudpolicy"
 	"github.com/safedep/cli/internal/toolrelease"
+	"github.com/safedep/cli/internal/toolstate"
 	"github.com/safedep/cli/internal/toolupdate"
 	clitui "github.com/safedep/cli/internal/tui"
 )
@@ -26,11 +27,11 @@ func listCmd(a *app.App) *cobra.Command {
 		Long:  "List each SafeDep tool with its version, owner and path for the current user. The command reads local files only.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			insp, err := newInspector()
+			insp, err := toolstate.NewInspector()
 			if err != nil {
 				return err
 			}
-			res, err := insp.list(cmd.Context(), outdated)
+			res, err := list(cmd.Context(), insp, outdated)
 			if err != nil {
 				return err
 			}
@@ -42,38 +43,40 @@ func listCmd(a *app.App) *cobra.Command {
 }
 
 type listResult struct {
-	Manifest  *manifestInfo      `json:"manifest"`
-	BaseSuite string             `json:"base_suite"`
-	CLIUpdate *toolupdate.Update `json:"cli_update,omitempty"`
-	Tools     []toolState        `json:"tools"`
+	Manifest  *toolstate.ManifestInfo `json:"manifest"`
+	BaseSuite string                  `json:"base_suite"`
+	CLIUpdate *toolupdate.Update      `json:"cli_update,omitempty"`
+	Tools     []listTool              `json:"tools"`
 }
 
-func (i *inspector) list(ctx context.Context, outdated bool) (*listResult, error) {
-	m, err := i.manifest(ctx)
+type listTool struct {
+	toolstate.Tool
+	Update *toolupdate.Update `json:"update,omitempty"`
+}
+
+func list(ctx context.Context, i *toolstate.Inspector, outdated bool) (*listResult, error) {
+	m, err := i.Manifest(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if outdated && m == nil {
 		return nil, noManifestError(toolrelease.ErrNoCachedManifest)
 	}
-	tools, err := i.tools(m)
+	tools, err := i.Tools(m)
 	if err != nil {
 		return nil, err
 	}
-	res := &listResult{Manifest: newManifestInfo(m), BaseSuite: baseSuite(tools), Tools: []toolState{}}
+	res := &listResult{Manifest: toolstate.NewManifestInfo(m), BaseSuite: toolstate.BaseSuite(tools), Tools: []listTool{}}
+	updates := toolupdate.Updates{}
 	if m != nil {
-		updates, err := toolupdate.Find(*m, i.store)
-		if err != nil {
+		if updates, err = toolupdate.Find(*m, i.Store); err != nil {
 			return nil, err
 		}
 		res.CLIUpdate = updates.CLI
-		for n := range tools {
-			tools[n].Update = updates.Tools[tools[n].Name]
-		}
 	}
 	for _, t := range tools {
 		if !outdated || t.Outdated {
-			res.Tools = append(res.Tools, t)
+			res.Tools = append(res.Tools, listTool{Tool: t, Update: updates.Tools[t.Name]})
 		}
 	}
 	return res, nil
@@ -88,7 +91,7 @@ func (r *listResult) RenderTable() string {
 	var others []string
 	for _, t := range r.Tools {
 		rows = append(rows, []string{t.Name, cloudpolicy.EmptyDash(t.Version), ownerLabel(t.Owner),
-			cloudpolicy.EmptyDash(t.Integrity), cloudpolicy.EmptyDash(t.latest()), cloudpolicy.EmptyDash(t.state()),
+			cloudpolicy.EmptyDash(t.Integrity), cloudpolicy.EmptyDash(t.LatestVersion()), cloudpolicy.EmptyDash(t.VersionState()),
 			cloudpolicy.EmptyDash(t.Path)})
 		for _, c := range t.Copies {
 			if c.Path != t.Path {
@@ -114,23 +117,9 @@ func (r *listResult) RenderPlain() string {
 	b.WriteString(clitui.PlainRow("base_suite", r.BaseSuite) + "\n")
 	b.WriteString("tool\tversion\towner\tintegrity\tlatest\tmanifest\toutdated\tpath")
 	for _, t := range r.Tools {
-		b.WriteString("\n" + clitui.PlainRow(t.Name, t.Version, t.Owner, t.Integrity, t.latest(), t.state(), fmt.Sprint(t.Outdated), t.Path))
+		b.WriteString("\n" + clitui.PlainRow(t.Name, t.Version, t.Owner, t.Integrity, t.LatestVersion(), t.VersionState(), fmt.Sprint(t.Outdated), t.Path))
 	}
 	return b.String()
-}
-
-func (t toolState) latest() string {
-	if t.Manifest == nil {
-		return ""
-	}
-	return t.Manifest.Latest
-}
-
-func (t toolState) state() string {
-	if t.Manifest == nil {
-		return ""
-	}
-	return t.Manifest.State
 }
 
 func ownerLabel(owner string) string {
@@ -140,14 +129,14 @@ func ownerLabel(owner string) string {
 	return owner
 }
 
-func shadowNote(c copyState) string {
+func shadowNote(c toolstate.Copy) string {
 	if c.Shadow {
 		return ", comes first on PATH"
 	}
 	return ""
 }
 
-func manifestFooter(m *manifestInfo) string {
+func manifestFooter(m *toolstate.ManifestInfo) string {
 	if m == nil {
 		return "No verified tool manifest is in the cache. Run safedep tool manifest sync to see the latest versions."
 	}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/cli/internal/toolcache"
+	"github.com/safedep/cli/internal/toolstate"
 	clitui "github.com/safedep/cli/internal/tui"
 )
 
@@ -27,11 +28,11 @@ func showCmd(a *app.App) *cobra.Command {
 			if err := checkCatalogTool(args[0]); err != nil {
 				return err
 			}
-			insp, err := newInspector()
+			insp, err := toolstate.NewInspector()
 			if err != nil {
 				return err
 			}
-			res, err := insp.show(cmd.Context(), args[0])
+			res, err := show(cmd.Context(), insp, args[0])
 			if err != nil {
 				return err
 			}
@@ -41,7 +42,7 @@ func showCmd(a *app.App) *cobra.Command {
 }
 
 type showResult struct {
-	toolState
+	toolstate.Tool
 	Receipt *receiptView `json:"receipt"`
 }
 
@@ -64,24 +65,24 @@ type linkView struct {
 	Target string `json:"target,omitempty"`
 }
 
-func (i *inspector) show(ctx context.Context, tool string) (*showResult, error) {
-	m, err := i.manifest(ctx)
+func show(ctx context.Context, i *toolstate.Inspector, tool string) (*showResult, error) {
+	m, err := i.Manifest(ctx)
 	if err != nil {
 		return nil, err
 	}
-	s, err := i.tool(m, tool)
+	s, err := i.Tool(m, tool)
 	if err != nil {
 		return nil, err
 	}
-	res := &showResult{toolState: s}
-	if s.receipt == nil {
+	res := &showResult{Tool: s}
+	if s.Receipt() == nil {
 		return res, nil
 	}
-	installed, err := i.store.InstallTime(*s.receipt)
+	installed, err := i.Store.InstallTime(*s.Receipt())
 	if err != nil {
 		return nil, err
 	}
-	res.Receipt = newReceiptView(*s.receipt, installed)
+	res.Receipt = newReceiptView(*s.Receipt(), installed)
 	return res, nil
 }
 
@@ -115,8 +116,8 @@ func (r *showResult) RenderTable() string {
 		FieldIf(r.Version != "", "Version", e(r.Version)).
 		FieldIf(r.Path != "", "Path", e(r.Path)).
 		FieldIf(r.Integrity != "", "Integrity", e(r.Integrity)).
-		FieldIf(r.latest() != "", "Latest", e(r.latest())).
-		FieldIf(r.state() != "", "Manifest", e(r.state()))
+		FieldIf(r.LatestVersion() != "", "Latest", e(r.LatestVersion())).
+		FieldIf(r.VersionState() != "", "Manifest", e(r.VersionState()))
 	if r.Receipt != nil && r.Receipt.InstalledAt != nil {
 		p.Field("Installed", humanize.Time(*r.Receipt.InstalledAt, now))
 	}
@@ -157,8 +158,8 @@ func (r *showResult) RenderPlain() string {
 		{"version", r.Version},
 		{"path", r.Path},
 		{"integrity", r.Integrity},
-		{"latest", r.latest()},
-		{"manifest", r.state()},
+		{"latest", r.LatestVersion()},
+		{"manifest", r.VersionState()},
 		{"outdated", fmt.Sprint(r.Outdated)},
 	}
 	if rc := r.Receipt; rc != nil {
@@ -185,7 +186,7 @@ func (r *showResult) RenderPlain() string {
 	return strings.Join(lines, "\n")
 }
 
-func shadowWord(c copyState) string {
+func shadowWord(c toolstate.Copy) string {
 	if c.Shadow {
 		return "shadow"
 	}

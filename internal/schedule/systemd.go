@@ -35,7 +35,15 @@ func (s *systemd) paths(id string) (timer, service, timerPath, servicePath, want
 
 func (s *systemd) install(ctx context.Context, job Job) (State, error) {
 	if !s.managerRuns(ctx) {
-		return s.cron.install(ctx, job)
+		// A job lives in one scheduler. An enabled timer from a time with a
+		// systemd manager goes, so the job does not run twice a day.
+		removed, err := s.removeUnitFiles(job.ID)
+		if err != nil {
+			return State{}, err
+		}
+		st, err := s.cron.install(ctx, job)
+		st.Changed = st.Changed || len(removed) > 0
+		return st, err
 	}
 	timer, _, timerPath, servicePath, _ := s.paths(job.ID)
 	wroteService, err := writeJobFile(servicePath, []byte(renderService(job)))
@@ -91,7 +99,7 @@ func (s *systemd) check(ctx context.Context, job Job) (State, error) {
 }
 
 func (s *systemd) remove(ctx context.Context, id string) (State, error) {
-	timer, _, timerPath, servicePath, wantsPath := s.paths(id)
+	timer, _, timerPath, _, _ := s.paths(id)
 	st := State{Scheduler: "systemd"}
 	manager := s.managerRuns(ctx)
 	if manager && exists(timerPath) {
@@ -100,17 +108,11 @@ func (s *systemd) remove(ctx context.Context, id string) (State, error) {
 			st.Next = systemctl + " --user stop " + timer
 		}
 	}
-	// disable removes the link of an enabled timer. It stays when the user
-	// had no systemd manager at the time of the remove.
-	for _, path := range []string{wantsPath, timerPath, servicePath} {
-		removed, err := removeJobFile(path)
-		if err != nil {
-			return st, err
-		}
-		if removed {
-			st.Changed = true
-			st.Paths = append(st.Paths, path)
-		}
+	removed, err := s.removeUnitFiles(id)
+	st.Paths = removed
+	st.Changed = len(removed) > 0
+	if err != nil {
+		return st, err
 	}
 	if manager && st.Changed {
 		if err := s.systemctl(ctx, "daemon-reload"); err != nil {
@@ -130,6 +132,23 @@ func (s *systemd) remove(ctx context.Context, id string) (State, error) {
 		st.Changed = true
 	}
 	return st, nil
+}
+
+// disable removes the link of an enabled timer. The link stays when the user
+// has no systemd manager, so the removal of the link disables the timer.
+func (s *systemd) removeUnitFiles(id string) ([]string, error) {
+	_, _, timerPath, servicePath, wantsPath := s.paths(id)
+	var removed []string
+	for _, path := range []string{wantsPath, timerPath, servicePath} {
+		ok, err := removeJobFile(path)
+		if err != nil {
+			return removed, err
+		}
+		if ok {
+			removed = append(removed, path)
+		}
+	}
+	return removed, nil
 }
 
 // A crontab that the CLI cannot read, such as under cron.deny, must not

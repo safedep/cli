@@ -258,6 +258,33 @@ func TestSetupUninstallKeepsTheReceiptOfARefusedUndoAndASecondRunFinishes(t *tes
 	assert.Equal(t, "alias ll='ls -l'\n", f.zshrc(t))
 }
 
+// A run that fails must leave the CLI, or the person has no CLI to run the
+// uninstall again.
+func TestSetupUninstallRemovesTheCLIAfterEveryOtherStep(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "pmg")
+	src := filepath.Join(t.TempDir(), "safedep")
+	require.NoError(t, os.WriteFile(src, []byte("#!/bin/sh\n"), 0o600))
+	_, err := f.store.Install(toolcache.Release{Tool: "safedep", Version: "1.0.0", Files: []toolcache.File{{Name: "safedep", Source: src, Link: true}}})
+	require.NoError(t, err)
+	f.u.agents = []agent.Agent{&fakeAgent{name: "claude-code", stuck: true}}
+	require.NoError(t, setuprecord.Write(f.u.recordPath, setuprecord.Record{
+		MCPEntries: map[string]string{"claude-code": "/home/me/.claude-code.json"},
+	}))
+
+	res, err := f.u.run(context.Background(), uninstallInput{Yes: true})
+
+	require.ErrorContains(t, err, `"remove the MCP entries"`)
+	assert.Equal(t, []string{
+		"done uninstall pmg 0.38.0",
+		"done remove the PATH block",
+		"failed remove the MCP entries",
+		"not_run remove the setup record",
+		"not_run uninstall safedep 1.0.0",
+	}, stepNames(res))
+	assert.FileExists(t, filepath.Join(f.layout.Links, "safedep"))
+}
+
 // The CLI never deletes a copy of another owner. It names the owner's commands instead.
 func TestSetupUninstallLeavesACopyOfAnotherOwner(t *testing.T) {
 	f := newFixture(t)

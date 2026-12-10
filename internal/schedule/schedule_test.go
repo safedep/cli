@@ -336,6 +336,27 @@ func TestNoSystemdManagerPutsTheJobInTheCrontab(t *testing.T) {
 	assert.Equal(t, original, *table)
 }
 
+// A timer from a time with a systemd manager stays enabled for the next
+// login. The cron job must replace it, or the job runs twice a day.
+func TestNoSystemdManagerRemovesTheTimerOfAnEarlierInstall(t *testing.T) {
+	s, f, dir := systemdScheduler(t)
+	table := f.crontab("")
+	job := inventoryJob("/home/dev/.local/bin/vet")
+	_, err := s.Install(context.Background(), job)
+	require.NoError(t, err)
+	wants := filepath.Join(dir, "timers.target.wants")
+	require.NoError(t, os.MkdirAll(wants, 0o700))
+	require.NoError(t, os.Symlink(filepath.Join(dir, "safedep-user-inventory.timer"), filepath.Join(wants, "safedep-user-inventory.timer")))
+	f.replies["systemctl --user is-system-running"] = reply{stdout: "offline\n", exitCode: 1}
+
+	st, err := s.Install(context.Background(), job)
+
+	require.NoError(t, err)
+	assert.Equal(t, State{Scheduler: "cron", Installed: true, Enabled: true, Changed: true}, st)
+	assert.Empty(t, fileTree(t, dir))
+	assert.Contains(t, *table, "# >>> safedep safedep-user-inventory >>>")
+}
+
 // A crontab that held only the job goes away with it.
 func TestCrontabRemoveOfTheLastJobDeletesTheCrontab(t *testing.T) {
 	s, f, _ := systemdScheduler(t)

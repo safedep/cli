@@ -114,6 +114,8 @@ func (u *uninstaller) plan(store *toolcache.Store, purge bool) (*uninstallResult
 	if err != nil {
 		return nil, err
 	}
+	// The CLI goes after every other step, so a run that fails leaves the CLI to run again.
+	var cli []step
 	for _, tool := range uninstallOrder(tools) {
 		r, err := store.Receipt(tool)
 		if err != nil {
@@ -124,6 +126,10 @@ func (u *uninstaller) plan(store *toolcache.Store, purge bool) (*uninstallResult
 			if a := r.Actions[n]; a.Kind != toolcache.ActionSetup {
 				st.Paths = append(st.Paths, a.Path)
 			}
+		}
+		if useCaseRank(tool) < 0 {
+			cli = append(cli, st)
+			continue
 		}
 		res.Steps = append(res.Steps, st)
 	}
@@ -157,6 +163,7 @@ func (u *uninstaller) plan(store *toolcache.Store, purge bool) (*uninstallResult
 			step{Name: "clear the stored credential", Kind: stepCredential, Paths: []string{}},
 			step{Name: "remove the user cloud file", Kind: stepCloudFile, Paths: []string{file}})
 	}
+	res.Steps = append(res.Steps, cli...)
 	for i := range res.Steps {
 		res.Steps[i].State = statePlanned
 	}
@@ -172,15 +179,14 @@ func (u *uninstaller) plan(store *toolcache.Store, purge bool) (*uninstallResult
 	return res, nil
 }
 
-// The CLI itself goes last, so a run that fails before the end leaves the CLI to run again.
 func uninstallOrder(tools []string) []string {
-	useCases := toolsetup.UseCases()
-	rank := func(tool string) int {
-		return slices.IndexFunc(useCases, func(c toolsetup.UseCase) bool { return c.Tool == tool })
-	}
 	out := slices.Clone(tools)
-	slices.SortStableFunc(out, func(a, b string) int { return cmp.Compare(rank(b), rank(a)) })
+	slices.SortStableFunc(out, func(a, b string) int { return cmp.Compare(useCaseRank(b), useCaseRank(a)) })
 	return out
+}
+
+func useCaseRank(tool string) int {
+	return slices.IndexFunc(toolsetup.UseCases(), func(c toolsetup.UseCase) bool { return c.Tool == tool })
 }
 
 // The plan runs again under the lock, so the steps undo each receipt that is there now.

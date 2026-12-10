@@ -2,6 +2,7 @@ package toolsetup
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,10 @@ type reply struct {
 
 func (f *fakeRunner) Run(_ context.Context, c orchestrator.Command) (orchestrator.Result, error) {
 	f.calls = append(f.calls, c)
+	// os/exec fails this way for a program path that does not exist.
+	if _, err := os.Stat(c.Path); err != nil {
+		return orchestrator.Result{}, &fs.PathError{Op: "fork/exec", Path: c.Path, Err: fs.ErrNotExist}
+	}
 	r := f.replies[key(c)]
 	res := orchestrator.Result{Stdout: []byte(r.stdout)}
 	if r.exitCode != 0 {
@@ -173,7 +178,7 @@ func TestPmgSetupDoesNotRecordACloudConnectionThatWasOn(t *testing.T) {
 
 // An uninstall reads the receipt. A record of a step that failed would
 // make it undo a change that setup never made.
-func TestAFailedStepRecordsNothingAndStopsTheSetup(t *testing.T) {
+func TestAFailedStepStopsTheSetupAndRecordsOnlyWhatUndoNeeds(t *testing.T) {
 	t.Run("pmg", func(t *testing.T) {
 		f := newFixture(t, "linux", "pmg")
 		f.run.replies["pmg setup install"] = reply{exitCode: 1}
@@ -195,13 +200,19 @@ func TestAFailedStepRecordsNothingAndStopsTheSetup(t *testing.T) {
 		f.jobs.AssertNotCalled(t, "Install", mock.Anything, mock.Anything)
 	})
 	t.Run("vet job", func(t *testing.T) {
+		// A job install can fail after it wrote a part of the job. The
+		// action is in the receipt before the install, and the undo
+		// removes what is there.
 		f := newFixture(t, "linux", "vet")
 		f.jobs.EXPECT().Install(mock.Anything, mock.Anything).Return(schedule.State{}, schedule.ErrBrokenBlock)
 
 		_, err := f.svc.Setup(context.Background(), "vet")
 
 		require.ErrorIs(t, err, schedule.ErrBrokenBlock)
-		assert.Empty(t, f.setupActions(t, "vet"))
+		assert.Equal(t, [][]string{{"safedep:job", "user-inventory"}}, f.setupActions(t, "vet"))
+		f.jobs.EXPECT().Remove(mock.Anything, "user-inventory").Return(schedule.State{}, nil)
+		_, err = f.store.Uninstall("vet", f.svc.Undo(context.Background(), "vet"))
+		require.NoError(t, err)
 	})
 }
 
@@ -284,34 +295,55 @@ func TestStatusOfAMissingToolIsBroken(t *testing.T) {
 	assert.Empty(t, f.run.calls)
 }
 
-// vet doctor exits 1 when a check fails, and still prints each check.
-func TestVetStatusReportsTheJobAndTheChecksOfVet(t *testing.T) {
-	f := newFixture(t, "linux", "vet")
-	f.jobs.EXPECT().Check(mock.Anything, mock.Anything).Return(schedule.State{Scheduler: "systemd"}, nil)
-	f.run.replies["vet doctor -o json"] = reply{exitCode: 1, stdout: `[
-		{"id": "vet.version", "status": "pass", "message": "vet v2"},
-		{"id": "state.mode", "status": "fail", "message": "mode 0755", "fix": "vet doctor --fix"},
-		{"id": "github.token", "status": "warn", "message": "no token"}]`}
+// setup status makes no network call, so the inventory state comes from
+// the daily job alone.
+func TestVetStatusComesFromTheDailyJob(t *testing.T) {
+	cases := map[string]struct {
+		job  schedule.State
+		want Status
+	}{
+		"in place": {
+			job:  schedule.State{Scheduler: "systemd", Installed: true, Enabled: true},
+			want: Status{Tool: "vet", UseCase: "inventory", State: StateReady},
+		},
+		"missing": {
+			job: schedule.State{Scheduler: "systemd"},
+			want: Status{Tool: "vet", UseCase: "inventory", State: StateDegraded, Issues: []Issue{
+				{Code: IssuePerUserJobMissing, Detail: "the daily audit job is not in the systemd scheduler", Fix: "safedep setup install"},
+			}},
+		},
+		"not loaded": {
+			job: schedule.State{Scheduler: "launchd", Installed: true},
+			want: Status{Tool: "vet", UseCase: "inventory", State: StateDegraded, Issues: []Issue{
+				{Code: IssuePerUserJobMissing, Detail: "the launchd scheduler does not run the daily audit job", Fix: "safedep setup install"},
+			}},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, "linux", "vet")
+			f.jobs.EXPECT().Check(mock.Anything, mock.Anything).Return(tc.job, nil)
 
-	st, err := f.svc.Status(context.Background(), "vet")
+			st, err := f.svc.Status(context.Background(), "vet")
 
-	require.NoError(t, err)
-	assert.Equal(t, Status{Tool: "vet", UseCase: "inventory", State: StateDegraded, Issues: []Issue{
-		{Code: IssuePerUserJobMissing, Detail: "the daily audit job is not in the systemd scheduler", Fix: "safedep setup install"},
-		{Code: "state.mode", Detail: "mode 0755", Fix: "vet doctor --fix"},
-		{Code: "github.token", Detail: "no token"},
-	}}, st)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, st)
+			assert.Empty(t, f.run.calls, "status runs no vet command")
+		})
+	}
 }
 
-func TestVetStatusIsBrokenWhenDoctorFails(t *testing.T) {
-	f := newFixture(t, "linux", "vet")
-	f.jobs.EXPECT().Check(mock.Anything, mock.Anything).Return(schedule.State{Scheduler: "systemd", Installed: true, Enabled: true}, nil)
-	f.run.replies["vet doctor -o json"] = reply{exitCode: 3}
+// A person can delete the pmg link before the uninstall. The uninstall
+// must still finish and remove the receipt.
+func TestPmgUninstallFinishesWhenTheLinkIsGone(t *testing.T) {
+	f := newFixture(t, "linux", "pmg")
+	_, err := f.svc.Setup(context.Background(), "pmg")
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(filepath.Join(f.layout.Links, "pmg")))
 
-	st, err := f.svc.Status(context.Background(), "vet")
+	_, err = f.store.Uninstall("pmg", f.svc.Undo(context.Background(), "pmg"))
 
 	require.NoError(t, err)
-	assert.Equal(t, StateBroken, st.State)
-	require.Len(t, st.Issues, 1)
-	assert.Equal(t, IssueToolStatusFailed, st.Issues[0].Code)
+	_, err = f.store.Receipt("pmg")
+	assert.ErrorIs(t, err, toolcache.ErrNoReceipt)
 }

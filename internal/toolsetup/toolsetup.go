@@ -9,10 +9,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/safedep/dry/log"
 
 	"github.com/safedep/cli/internal/config"
 	"github.com/safedep/cli/internal/orchestrator"
@@ -82,6 +86,9 @@ type step struct {
 	// record is the setup action in the receipt. A step with no record
 	// changes nothing that an uninstall undoes.
 	record []string
+	// recordFirst records the action before the step runs, for a step that
+	// can fail half way and whose undo is safe when nothing is there.
+	recordFirst bool
 	// run reports done when it made the change, so the receipt records it.
 	run  func(ctx context.Context, s *Service) (done bool, next string, err error)
 	undo func(ctx context.Context, s *Service) error
@@ -112,7 +119,8 @@ func Plan(tool string) ([]string, error) {
 
 // Setup runs the steps of tool in order and records each change after it
 // succeeds. It stops at the first step that fails. The receipt then names
-// only the changes that completed. The tool must have a receipt.
+// the changes that completed, and the daily job also when its install
+// failed half way. The tool must have a receipt.
 func (s *Service) Setup(ctx context.Context, tool string) (SetupResult, error) {
 	res := SetupResult{Tool: tool, Done: []string{}}
 	a, err := find(tool)
@@ -123,11 +131,16 @@ func (s *Service) Setup(ctx context.Context, tool string) (SetupResult, error) {
 		return res, err
 	}
 	for _, st := range a.steps {
+		if st.recordFirst {
+			if err := s.store.RecordSetup(tool, st.record); err != nil {
+				return res, err
+			}
+		}
 		done, next, err := st.run(ctx, s)
 		if err != nil {
 			return res, fmt.Errorf("toolsetup: %s: %w", st.plan, err)
 		}
-		if done && st.record != nil {
+		if done && st.record != nil && !st.recordFirst {
 			if err := s.store.RecordSetup(tool, st.record); err != nil {
 				return res, err
 			}
@@ -256,5 +269,16 @@ func (s *Service) setupPath() string {
 
 func (s *Service) runSetup(ctx context.Context, tool string, args ...string) error {
 	_, err := s.run.Run(ctx, s.setupCommand(tool, args...))
+	return err
+}
+
+// runUndo treats a tool that is gone as undone. A person can delete the
+// link, and an uninstall that waits for it could never finish.
+func (s *Service) runUndo(ctx context.Context, tool string, args ...string) error {
+	_, err := s.run.Run(ctx, s.setupCommand(tool, args...))
+	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+		log.Warnf("toolsetup: %s is gone, so the CLI cannot run %s %s: %v", s.binary(tool), tool, strings.Join(args, " "), err)
+		return nil
+	}
 	return err
 }

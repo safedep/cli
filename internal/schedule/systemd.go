@@ -49,11 +49,9 @@ func (s *systemd) install(ctx context.Context, job Job) (State, error) {
 	st := State{Scheduler: "systemd", Installed: true, Changed: wroteService || wroteTimer, Paths: []string{servicePath, timerPath}}
 	// A job lives in one scheduler. A crontab line from a time with no
 	// systemd manager goes, so the job does not run twice a day.
-	cronState, err := s.cron.remove(ctx, job.ID)
-	if err != nil {
-		return st, err
+	if s.removeCronJob(ctx, job.ID) {
+		st.Changed = true
 	}
-	st.Changed = st.Changed || cronState.Changed
 	if !st.Changed && s.enabled(ctx, timer) {
 		st.Enabled = true
 		return st, nil
@@ -119,9 +117,20 @@ func (s *systemd) remove(ctx context.Context, id string) (State, error) {
 			log.Warnf("schedule: %v", err)
 		}
 	}
-	cronState, err := s.cron.remove(ctx, id)
-	st.Changed = st.Changed || cronState.Changed
-	return st, err
+	if s.removeCronJob(ctx, id) {
+		st.Changed = true
+	}
+	return st, nil
+}
+
+// A crontab that the CLI cannot read, such as under cron.deny, must not
+// stop the systemd job. The crontab then keeps its lines.
+func (s *systemd) removeCronJob(ctx context.Context, id string) bool {
+	st, err := s.cron.remove(ctx, id)
+	if err != nil {
+		log.Warnf("schedule: remove the crontab line of %s: %v", unitName(id), err)
+	}
+	return st.Changed
 }
 
 var managerStates = []string{"running", "degraded", "starting", "initializing", "maintenance", "stopping"}
@@ -178,16 +187,20 @@ WantedBy=timers.target
 `
 }
 
-// systemd expands "%" specifiers in each value, and "$" variables in
-// ExecStart. Both are doubled so that a path keeps them as text.
+// systemd expands "%" specifiers in each value, and "$" variables in the
+// arguments of ExecStart. Both are doubled so that a value keeps them as text.
 func unitText(s string) string {
 	return strings.ReplaceAll(s, "%", "%%")
 }
 
 func execStart(command []string) string {
 	words := make([]string, 0, len(command))
-	for _, arg := range command {
-		arg = strings.ReplaceAll(unitText(arg), "$", "$$")
+	for i, arg := range command {
+		arg = unitText(arg)
+		// systemd expands "$$" in an argument and not in the program path.
+		if i > 0 {
+			arg = strings.ReplaceAll(arg, "$", "$$")
+		}
 		if arg == "" || strings.ContainsAny(arg, " \t\"'\\;") {
 			arg = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(arg) + `"`
 		}

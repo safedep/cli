@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,6 +28,8 @@ func TestMain(m *testing.M) {
 		os.Exit(7)
 	case "echo":
 		_, _ = io.Copy(os.Stdout, os.Stdin)
+	case "hang":
+		time.Sleep(time.Hour)
 	case "flood":
 		_, _ = io.WriteString(os.Stdout, strings.Repeat("x", outputLimit+1024))
 	}
@@ -78,6 +81,24 @@ func TestRunKeepsAtMostTheOutputLimit(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, outputLimit, len(res.Stdout))
+	assert.True(t, res.Truncated, "a caller that writes the output back must see that its end is missing")
+
+	res, err = Exec{}.Run(context.Background(), helper("echo"))
+	require.NoError(t, err)
+	assert.False(t, res.Truncated)
+}
+
+// An undo runs under the lock of the tool cache. A tool that hangs must
+// not hold the lock for ever.
+func TestRunStopsACommandAfterTheTimeout(t *testing.T) {
+	start := time.Now()
+
+	_, err := Exec{Timeout: 200 * time.Millisecond}.Run(context.Background(), helper("hang"))
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	var exitErr *ExitError
+	assert.False(t, errors.As(err, &exitErr))
+	assert.Less(t, time.Since(start), 10*time.Second)
 }
 
 // A scheduler program can be missing, for example crontab on a minimal

@@ -19,10 +19,11 @@ type fakeRunner struct {
 }
 
 type reply struct {
-	stdout   string
-	exitCode int
-	stderr   string
-	missing  bool
+	stdout    string
+	exitCode  int
+	stderr    string
+	missing   bool
+	truncated bool
 }
 
 func newFakeRunner() *fakeRunner {
@@ -35,7 +36,7 @@ func (f *fakeRunner) Run(_ context.Context, c orchestrator.Command) (orchestrato
 		f.onRun(c)
 	}
 	r := f.replies[c.String()]
-	res := orchestrator.Result{Stdout: []byte(r.stdout), Stderr: []byte(r.stderr)}
+	res := orchestrator.Result{Stdout: []byte(r.stdout), Stderr: []byte(r.stderr), Truncated: r.truncated}
 	switch {
 	case r.missing:
 		return res, &exec.Error{Name: c.Path, Err: exec.ErrNotFound}

@@ -105,8 +105,8 @@ func (c *cron) remove(ctx context.Context, id string) (State, error) {
 }
 
 // list returns the lines of the crontab of the user. A user with no crontab
-// has none. Any other failure is an error, so a write never replaces a
-// crontab that the CLI could not read.
+// has none. Any other failure, and a read that the output limit cut, is an
+// error, so a write never replaces a crontab that the CLI could not read.
 func (c *cron) list(ctx context.Context) ([]string, error) {
 	res, err := c.run.Run(ctx, orchestrator.Command{Path: crontab, Args: []string{"-l"}})
 	var exitErr *orchestrator.ExitError
@@ -115,6 +115,9 @@ func (c *cron) list(ctx context.Context) ([]string, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if res.Truncated {
+		return nil, errors.New("schedule: the crontab is larger than the CLI reads")
 	}
 	text := strings.TrimRight(string(res.Stdout), "\n")
 	if text == "" {

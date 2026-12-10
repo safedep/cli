@@ -20,7 +20,7 @@ var pmgAdapter = adapter{
 			record: []string{"config", "set", "cloud.enabled", "true"},
 			run:    pmgEnableCloud,
 			undo: func(ctx context.Context, s *Service) error {
-				return s.runSetup(ctx, "pmg", "config", "set", "cloud.enabled", "false")
+				return s.runUndo(ctx, "pmg", "config", "set", "cloud.enabled", "false")
 			},
 		},
 		{
@@ -30,7 +30,7 @@ var pmgAdapter = adapter{
 				return true, "", s.runSetup(ctx, "pmg", "setup", "install")
 			},
 			undo: func(ctx context.Context, s *Service) error {
-				return s.runSetup(ctx, "pmg", "setup", "remove")
+				return s.runUndo(ctx, "pmg", "setup", "remove")
 			},
 		},
 	},

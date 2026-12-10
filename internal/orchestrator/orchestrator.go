@@ -36,6 +36,9 @@ func (c Command) String() string {
 type Result struct {
 	Stdout []byte
 	Stderr []byte
+	// Truncated is true when the program wrote more than the output limit
+	// to Stdout or Stderr, and the end of that output is missing.
+	Truncated bool
 }
 
 // ExitError is returned for a program that exits with a code other than 0.
@@ -60,7 +63,14 @@ type Runner interface {
 }
 
 // Exec runs commands with os/exec.
-type Exec struct{}
+type Exec struct {
+	// Timeout stops a command that runs longer. Zero gives DefaultTimeout.
+	Timeout time.Duration
+}
+
+// DefaultTimeout is the time limit of a command. An undo runs under the
+// lock of the tool cache, so a tool that hangs must not hold the lock.
+const DefaultTimeout = 15 * time.Minute
 
 const (
 	// A tool can start a child that keeps the output pipes open after the
@@ -70,10 +80,16 @@ const (
 	outputLimit = 4 << 20
 )
 
-// Run starts c.Path with c.Args and waits until it exits or ctx ends. A
-// program that PATH does not find gives an error that matches
-// exec.ErrNotFound.
-func (Exec) Run(ctx context.Context, c Command) (Result, error) {
+// Run starts c.Path with c.Args and waits until it exits, ctx ends or the
+// timeout passes. A program that PATH does not find gives an error that
+// matches exec.ErrNotFound.
+func (e Exec) Run(ctx context.Context, c Command) (Result, error) {
+	timeout := e.Timeout
+	if timeout <= 0 {
+		timeout = DefaultTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	//nolint:gosec // G204: the caller names the program, and no shell reads the arguments.
 	cmd := exec.CommandContext(ctx, c.Path, c.Args...)
 	if c.Env != nil {
@@ -89,10 +105,13 @@ func (Exec) Run(ctx context.Context, c Command) (Result, error) {
 	cmd.Stderr = stderr
 	cmd.WaitDelay = waitDelay
 	err := cmd.Run()
-	res := Result{Stdout: stdout.buf.Bytes(), Stderr: stderr.buf.Bytes()}
+	res := Result{Stdout: stdout.buf.Bytes(), Stderr: stderr.buf.Bytes(), Truncated: stdout.dropped || stderr.dropped}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) && ctx.Err() == nil {
 		return res, &ExitError{Command: c.String(), ExitCode: exitErr.ExitCode(), Stderr: strings.TrimSpace(stderr.buf.String())}
+	}
+	if ctx.Err() != nil {
+		return res, fmt.Errorf("orchestrator: %s: %w", c, ctx.Err())
 	}
 	if err != nil {
 		return res, fmt.Errorf("orchestrator: %s: %w", c, err)
@@ -104,13 +123,14 @@ func (Exec) Run(ctx context.Context, c Command) (Result, error) {
 // that writes without end cannot fill the memory of the CLI. It has no
 // ReadFrom, so io.Copy goes through Write.
 type limitedBuffer struct {
-	buf   bytes.Buffer
-	limit int
+	buf     bytes.Buffer
+	limit   int
+	dropped bool
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if room := b.limit - b.buf.Len(); room > 0 {
-		b.buf.Write(p[:min(room, len(p))])
-	}
+	room := max(b.limit-b.buf.Len(), 0)
+	b.buf.Write(p[:min(room, len(p))])
+	b.dropped = b.dropped || len(p) > room
 	return len(p), nil
 }

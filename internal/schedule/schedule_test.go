@@ -252,6 +252,25 @@ func TestSystemdRemoveAfterInstallLeavesNothing(t *testing.T) {
 	}, f.lines())
 }
 
+// cron.deny can refuse the user. The crontab then holds no line of the job,
+// and the systemd job must still install and remove.
+func TestSystemdJobDoesNotDependOnAReadableCrontab(t *testing.T) {
+	s, f, dir := systemdScheduler(t)
+	f.replies["crontab -l"] = reply{exitCode: 1, stderr: "You (dev) are not allowed to use this program (crontab)"}
+	job := inventoryJob("/home/dev/.local/bin/vet")
+
+	st, err := s.Install(context.Background(), job)
+
+	require.NoError(t, err)
+	assert.True(t, st.Enabled)
+	assert.Contains(t, f.lines(), "systemctl --user enable --now safedep-user-inventory.timer")
+
+	_, err = s.Remove(context.Background(), job.ID)
+
+	require.NoError(t, err)
+	assert.Empty(t, fileTree(t, dir))
+}
+
 // WSL with systemd off has no user manager. The job then is a line in the
 // crontab of the user, between markers, and the other lines stay.
 func TestNoSystemdManagerPutsTheJobInTheCrontab(t *testing.T) {
@@ -301,19 +320,16 @@ func TestCrontabRemoveOfTheLastJobDeletesTheCrontab(t *testing.T) {
 }
 
 func TestCrontabIsNotWrittenWhenItCannotBeRead(t *testing.T) {
-	cases := map[string]string{
-		"unreadable":   "",
-		"broken block": "# >>> safedep safedep-user-inventory >>>\n0 12 * * * /bin/true\n",
+	cases := map[string]reply{
+		"unreadable":              {exitCode: 1, stderr: "crontab: permission denied"},
+		"broken block":            {stdout: "# >>> safedep safedep-user-inventory >>>\n0 12 * * * /bin/true\n"},
+		"cut by the output limit": {stdout: "0 1 * * * /usr/local/bin/backup\n", truncated: true},
 	}
-	for name, table := range cases {
+	for name, list := range cases {
 		t.Run(name, func(t *testing.T) {
 			s, f, _ := systemdScheduler(t)
 			f.replies["systemctl --user is-system-running"] = reply{stdout: "offline\n", exitCode: 1}
-			if table == "" {
-				f.replies["crontab -l"] = reply{exitCode: 1, stderr: "crontab: permission denied"}
-			} else {
-				f.replies["crontab -l"] = reply{stdout: table}
-			}
+			f.replies["crontab -l"] = list
 
 			_, err := s.Install(context.Background(), inventoryJob("/home/dev/.local/bin/vet"))
 
@@ -468,7 +484,8 @@ func TestInstallRefusesAJobThatCouldAddACommand(t *testing.T) {
 // the same program with the same arguments.
 func TestEachSchedulerQuotesTheCommandForItsOwnParser(t *testing.T) {
 	command := []string{"/home/a b/100%/$HOME/vet", "it's", `C:\x y\`}
-	assert.Equal(t, `"/home/a b/100%%/$$HOME/vet" "it's" "C:\\x y\\"`, execStart(command))
+	assert.Equal(t, `"/home/a b/100%%/$HOME/vet" "it's" "C:\\x y\\"`, execStart(command))
+	assert.Equal(t, `/home/dev/vet "a $$HOME"`, execStart([]string{"/home/dev/vet", "a $HOME"}))
 	assert.Equal(t, `0 12 * * * '/home/a b/100\%/$HOME/vet' 'it'\''s' 'C:\x y\'`,
 		cronBlock(Job{ID: "user-inventory", Command: command})[2])
 	assert.Equal(t, `it's "C:\x y\\"`, taskArguments(command[1:]))

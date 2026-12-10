@@ -33,21 +33,33 @@ func (l *launchd) paths(id string) (label, path, domain, target string) {
 
 func (l *launchd) install(ctx context.Context, job Job) (State, error) {
 	label, path, domain, target := l.paths(job.ID)
-	changed, err := writeJobFile(path, renderPlist(label, job))
+	data := renderPlist(label, job)
+	_, matches, err := jobFileMatches(path, data)
 	if err != nil {
 		return State{}, err
 	}
-	st := State{Scheduler: "launchd", Installed: true, Changed: changed, Paths: []string{path}}
+	st := State{Scheduler: "launchd", Paths: []string{path}}
 	loaded := l.loaded(ctx, target)
-	if loaded && !changed {
-		st.Enabled = true
-		return st, nil
-	}
-	// launchd keeps the old definition of a loaded job until a bootout.
-	if loaded {
+	// launchd keeps the old definition of a loaded job until a bootout. The
+	// new file goes in only after the bootout, so a file that matches means
+	// that launchd runs it, and a failed bootout leaves a file that the next
+	// install replaces.
+	if loaded && !matches {
 		if err := l.launchctl(ctx, "bootout", target); err != nil {
 			log.Warnf("schedule: %v", err)
+			st.Next = launchctl + " bootout " + target
+			return st, nil
 		}
+		loaded = false
+	}
+	changed, err := writeJobFile(path, data)
+	if err != nil {
+		return State{}, err
+	}
+	st.Installed, st.Changed = true, changed
+	if loaded {
+		st.Enabled = true
+		return st, nil
 	}
 	if err := l.launchctl(ctx, "bootstrap", domain, path); err != nil {
 		log.Warnf("schedule: %v", err)

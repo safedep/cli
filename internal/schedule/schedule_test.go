@@ -141,6 +141,41 @@ func TestLaunchdInstallReloadsAChangedAgent(t *testing.T) {
 	}, f.lines())
 }
 
+// A failed bootout leaves the old job loaded. The old file must stay, so a
+// later install sees the change and tries the reload again, and setup status
+// does not report the old job as the new one.
+func TestLaunchdInstallRetriesAReloadWhoseBootoutFailed(t *testing.T) {
+	s, f, dir := launchdScheduler(t)
+	path := filepath.Join(dir, "io.safedep.user.inventory.plist")
+	_, err := s.Install(context.Background(), inventoryJob("/Users/dev/.local/bin/vet"))
+	require.NoError(t, err)
+	delete(f.replies, "/bin/launchctl print gui/501/io.safedep.user.inventory")
+	f.replies["/bin/launchctl bootout gui/501/io.safedep.user.inventory"] = reply{exitCode: 5, stderr: "Input/output error"}
+	job := inventoryJob("/Users/dev/bin/vet")
+
+	st, err := s.Install(context.Background(), job)
+
+	require.NoError(t, err)
+	assert.Equal(t, State{Scheduler: "launchd", Paths: []string{path}, Next: "/bin/launchctl bootout gui/501/io.safedep.user.inventory"}, st)
+	assert.Contains(t, readFile(t, path), "<string>/Users/dev/.local/bin/vet</string>")
+	checked, err := s.Check(context.Background(), job)
+	require.NoError(t, err)
+	assert.False(t, checked.Installed)
+
+	delete(f.replies, "/bin/launchctl bootout gui/501/io.safedep.user.inventory")
+	f.calls = nil
+	st, err = s.Install(context.Background(), job)
+
+	require.NoError(t, err)
+	assert.True(t, st.Enabled)
+	assert.Contains(t, readFile(t, path), "<string>/Users/dev/bin/vet</string>")
+	assert.Equal(t, []string{
+		"/bin/launchctl print gui/501/io.safedep.user.inventory",
+		"/bin/launchctl bootout gui/501/io.safedep.user.inventory",
+		"/bin/launchctl bootstrap gui/501 " + path,
+	}, f.lines())
+}
+
 // Over SSH a Mac has no login session to load the agent into. The agent
 // stays and loads at the next login, and the user gets the command.
 func TestLaunchdInstallKeepsTheAgentWhenLaunchctlRefuses(t *testing.T) {

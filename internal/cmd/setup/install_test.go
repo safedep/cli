@@ -546,21 +546,23 @@ func TestSetupInstallRecordsOnlyTheMCPEntriesThatItWrote(t *testing.T) {
 }
 
 // A setup uninstall that runs in parallel must not remove the receipt of a
-// tool between its install and its setup, or the setup changes would have
-// no receipt that names them.
-func TestSetupInstallHoldsTheToolCacheLockWhileItSetsUpATool(t *testing.T) {
+// tool between its install and its setup, or read the setup record before
+// it names an MCP entry. Each change would then stay with no record of it.
+func TestSetupInstallHoldsTheToolCacheLockWhileItSetsUpEachUseCase(t *testing.T) {
 	h := newHarness(t, expectDailyJob(t))
 	var busy []string
-	h.run.onRun = func(call []string) {
+	probe := func(name string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
 		_, unlock, err := toolcache.New(h.svc.inst.Layout).Lock(ctx, nil)
 		if err != nil {
-			busy = append(busy, strings.Join(call, " "))
+			busy = append(busy, name)
 			return
 		}
 		unlock()
 	}
+	h.run.onRun = func(call []string) { probe(strings.Join(call, " ")) }
+	h.svc.agents = []agent.Agent{&fakeAgent{name: "claude-code", onInject: func() { probe("inject claude-code") }}}
 
 	_, err := h.svc.run(context.Background(), installInput{Yes: true})
 
@@ -570,5 +572,24 @@ func TestSetupInstallHoldsTheToolCacheLockWhileItSetsUpATool(t *testing.T) {
 		"pmg config set cloud.enabled true",
 		"pmg setup install",
 		"vet endpoint audit",
+		"inject claude-code",
 	}, busy)
+}
+
+// This CLI cannot keep the entries of a record that a newer CLI wrote. The
+// refusal comes before the account changes, so nothing changes.
+func TestSetupInstallRefusesASetupRecordOfANewerFormat(t *testing.T) {
+	h := newHarness(t, mocks.NewJobSchedulerMock(t))
+	record := `{"format": 99, "mcp_entries": {"cursor": "/home/me/.cursor/mcp.json"}}`
+	require.NoError(t, os.MkdirAll(filepath.Dir(h.svc.recordPath), 0o700))
+	require.NoError(t, os.WriteFile(h.svc.recordPath, []byte(record), 0o600))
+
+	rep, err := h.svc.run(context.Background(), installInput{Yes: true})
+
+	assertRefusal(t, err, issueNewerSetupRecord)
+	assert.Nil(t, rep)
+	assert.Empty(t, h.cloudFile(t))
+	assert.Empty(t, h.run.calls)
+	assert.NoDirExists(t, h.svc.inst.Layout.Tools)
+	assert.Equal(t, record, readFile(t, h.svc.recordPath))
 }

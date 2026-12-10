@@ -407,6 +407,7 @@ type fakeAgent struct {
 	path       string
 	stuck      bool
 	removed    bool
+	onInject   func()
 }
 
 func (a *fakeAgent) Name() string   { return a.name }
@@ -419,8 +420,14 @@ func (a *fakeAgent) GlobalConfigPath() string {
 	return "/home/me/." + a.name + ".json"
 }
 
-func (a *fakeAgent) InjectGlobal(agent.MCPConfig) error { return nil }
-func (a *fakeAgent) GlobalConfigured() (bool, error)    { return !a.removed, nil }
+func (a *fakeAgent) InjectGlobal(agent.MCPConfig) error {
+	if a.onInject != nil {
+		a.onInject()
+	}
+	return nil
+}
+
+func (a *fakeAgent) GlobalConfigured() (bool, error) { return !a.removed, nil }
 
 func (a *fakeAgent) RemoveGlobal() error {
 	a.removed = !a.stuck

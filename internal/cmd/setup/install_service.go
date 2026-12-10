@@ -119,6 +119,9 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 	if err != nil {
 		return nil, err
 	}
+	if _, err := readRecord(s.recordPath, "setup install"); err != nil && !errors.Is(err, setuprecord.ErrNoRecord) {
+		return nil, err
+	}
 
 	rep := &installReport{Check: in.Check, UseCases: rows, PathChanged: []string{}, Next: []string{}}
 	tools := toolsOf(rep.UseCases)
@@ -167,6 +170,13 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 	}
 	rep.Applied, rep.Account = true, acct
 
+	// setup uninstall reads the receipts and the record under this lock. It must not run
+	// between the install and the setup of a tool, or between an MCP entry and the record.
+	inst, unlock, err := s.inst.Locked(ctx)
+	if err != nil {
+		return rep, err
+	}
+	defer unlock()
 	var failed []string
 	mcp := map[string]string{}
 	for i := range rep.UseCases {
@@ -175,7 +185,7 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 			continue
 		}
 		if row.Tool != "" {
-			s.applyTool(ctx, client, m, suite, row, rep)
+			applyTool(ctx, inst, client, m, suite, row, rep)
 		} else {
 			var err error
 			mcp, err = s.applyMCP(acct.Tenant, deps)
@@ -260,15 +270,8 @@ func (s *installService) planMCP(rep *installReport) {
 	}
 }
 
-func (s *installService) applyTool(ctx context.Context, client *toolrelease.Client, m schema.Manifest, suite string, row *useCaseRow, rep *installReport) {
+func applyTool(ctx context.Context, inst *toolinstall.Installer, client *toolrelease.Client, m schema.Manifest, suite string, row *useCaseRow, rep *installReport) {
 	row.Outcome = outcomeFailed
-	// A parallel uninstall must not remove the receipt between Place and Setup.
-	inst, unlock, err := s.inst.Locked(ctx)
-	if err != nil {
-		row.Error = err.Error()
-		return
-	}
-	defer unlock()
 	placed, _, err := inst.Place(ctx, client, m, row.Tool, row.Version, suite, nil)
 	if err != nil {
 		row.Error = err.Error()
@@ -317,7 +320,7 @@ func (s *installService) applyMCP(tenant string, deps account.Deps) (map[string]
 }
 
 func (s *installService) writeRecord(rep *installReport, storage cloud.KeyStorage, mcp map[string]string) error {
-	rec, err := setuprecord.Read(s.recordPath)
+	rec, err := readRecord(s.recordPath, "setup install")
 	if err != nil && !errors.Is(err, setuprecord.ErrNoRecord) {
 		return err
 	}

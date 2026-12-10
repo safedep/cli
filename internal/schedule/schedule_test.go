@@ -252,6 +252,40 @@ func TestSystemdRemoveAfterInstallLeavesNothing(t *testing.T) {
 	}, f.lines())
 }
 
+// A person can stop the timer and leave it enabled. The job then does not run,
+// so setup status must report it, and setup install must start it again.
+func TestSystemdInstallStartsAStoppedTimerThatIsStillEnabled(t *testing.T) {
+	s, f, _ := systemdScheduler(t)
+	f.crontab("")
+	job := inventoryJob("/home/dev/.local/bin/vet")
+	_, err := s.Install(context.Background(), job)
+	require.NoError(t, err)
+	f.replies["systemctl --user is-enabled safedep-user-inventory.timer"] = reply{stdout: "enabled\n"}
+	f.replies["systemctl --user is-active safedep-user-inventory.timer"] = reply{stdout: "inactive\n", exitCode: 3}
+
+	checked, err := s.Check(context.Background(), job)
+
+	require.NoError(t, err)
+	assert.True(t, checked.Installed)
+	assert.False(t, checked.Enabled)
+
+	f.calls = nil
+	st, err := s.Install(context.Background(), job)
+
+	require.NoError(t, err)
+	assert.True(t, st.Enabled)
+	assert.Contains(t, f.lines(), "systemctl --user enable --now safedep-user-inventory.timer")
+
+	f.replies["systemctl --user is-active safedep-user-inventory.timer"] = reply{stdout: "active\n"}
+	f.calls = nil
+	st, err = s.Install(context.Background(), job)
+
+	require.NoError(t, err)
+	assert.True(t, st.Enabled)
+	assert.False(t, st.Changed)
+	assert.NotContains(t, f.lines(), "systemctl --user enable --now safedep-user-inventory.timer")
+}
+
 // cron.deny can refuse the user. The crontab then holds no line of the job,
 // and the systemd job must still install and remove.
 func TestSystemdJobDoesNotDependOnAReadableCrontab(t *testing.T) {

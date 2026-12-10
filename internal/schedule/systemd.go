@@ -156,9 +156,17 @@ func (s *systemd) managerRuns(ctx context.Context) bool {
 	return slices.Contains(managerStates, strings.TrimSpace(string(res.Stdout)))
 }
 
+// A timer that a person stopped stays enabled, and it does not run until the next login.
 func (s *systemd) enabled(ctx context.Context, timer string) bool {
-	res, err := s.run.Run(ctx, orchestrator.Command{Path: systemctl, Args: []string{"--user", "is-enabled", timer}})
-	return err == nil && strings.TrimSpace(string(res.Stdout)) == "enabled"
+	return s.query(ctx, "is-enabled", timer) == "enabled" && s.query(ctx, "is-active", timer) == "active"
+}
+
+func (s *systemd) query(ctx context.Context, verb, timer string) string {
+	res, err := s.run.Run(ctx, orchestrator.Command{Path: systemctl, Args: []string{"--user", verb, timer}})
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(res.Stdout))
 }
 
 func (s *systemd) systemctl(ctx context.Context, args ...string) error {

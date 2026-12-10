@@ -132,11 +132,8 @@ func (u *uninstaller) plan(store *toolcache.Store, purge bool) (*uninstallResult
 	if _, err := os.Stat(u.layout.Tools); err == nil {
 		res.Steps = append(res.Steps, step{Name: "remove the PATH block", Kind: stepPath, Paths: []string{u.layout.Links}})
 	}
-	rec, err := setuprecord.Read(u.recordPath)
+	rec, err := readRecord(u.recordPath, "setup uninstall")
 	switch {
-	case errors.Is(err, setuprecord.ErrNewerFormat):
-		return nil, &account.Refusal{Issue: issueNewerSetupRecord, Message: fmt.Sprintf("A newer safedep CLI wrote the setup record at %s, so nothing changed", u.recordPath),
-			Fix: "Run setup uninstall with the safedep CLI that wrote the record"}
 	case err == nil:
 		if len(rec.MCPEntries) > 0 {
 			agents := slices.Sorted(maps.Keys(rec.MCPEntries))
@@ -269,6 +266,16 @@ func nonNil(s []string) []string {
 }
 
 const issueNewerSetupRecord = "NEWER_SETUP_RECORD"
+
+// A newer CLI can record changes that this CLI cannot keep or undo.
+func readRecord(path, command string) (setuprecord.Record, error) {
+	rec, err := setuprecord.Read(path)
+	if errors.Is(err, setuprecord.ErrNewerFormat) {
+		return rec, &account.Refusal{Issue: issueNewerSetupRecord, Message: fmt.Sprintf("A newer safedep CLI wrote the setup record at %s, so nothing changed", path),
+			Fix: "Run " + command + " with the safedep CLI that wrote the record"}
+	}
+	return rec, err
+}
 
 func (r *uninstallResult) RenderJSON() ([]byte, error) {
 	return json.MarshalIndent(r, "", "  ")

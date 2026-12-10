@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/safedep/dry/safefile"
 )
 
 const (
@@ -111,7 +113,7 @@ func bashLoginFile(home string) (string, bool, error) {
 // path goes inside double quotes, so a character that the shell expands
 // there is refused.
 func shellPath(home, dir string) (string, error) {
-	if rel, err := filepath.Rel(home, dir); err == nil && within(home, dir) && rel != "." {
+	if rel, err := filepath.Rel(home, dir); err == nil && safefile.Within(home, dir) && rel != "." {
 		dir = "$HOME/" + filepath.ToSlash(rel)
 		if strings.ContainsAny(rel, "\"$`\\\n\r") {
 			return "", fmt.Errorf("%w: link folder %q", ErrInvalidName, dir)
@@ -286,20 +288,13 @@ func editStartupFile(path string, create bool, edit func([]byte) ([]byte, error)
 	if err := ensureUserDir(filepath.Dir(path)); err != nil {
 		return false, err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".safedep-*")
-	if err != nil {
-		return false, err
-	}
-	if err := fillTemp(tmp, bytes.NewReader(next), perm); err != nil {
-		return false, errors.Join(err, os.Remove(tmp.Name()))
-	}
-	if !unchanged(path, existed, current) {
-		return false, errors.Join(fmt.Errorf("%w: %s", ErrChangedDuringEdit, path), os.Remove(tmp.Name()))
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return false, errors.Join(err, os.Remove(tmp.Name()))
-	}
-	return true, nil
+	err = safefile.WriteFileFrom(path, bytes.NewReader(next), perm, func() error {
+		if !unchanged(path, existed, current) {
+			return fmt.Errorf("%w: %s", ErrChangedDuringEdit, path)
+		}
+		return nil
+	})
+	return err == nil, err
 }
 
 // unchanged reports whether path is still what editStartupFile read: a

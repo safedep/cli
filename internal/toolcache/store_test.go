@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/safedep/dry/safefile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -590,13 +591,13 @@ func TestUninstallDoesNotUndoASetupTwiceAfterALaterFailure(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, s.RecordSetup("pmg", []string{"setup", "install"}))
 	license := filepath.Join(s.layout.Tools, "pmg", "1.2.0", "LICENSE")
-	removeEntry = func(root *os.Root, name string) error {
-		if filepath.Join(root.Name(), name) == license {
-			return os.ErrPermission
+	removeIn = func(dir, path string) (bool, error) {
+		if path == license {
+			return false, os.ErrPermission
 		}
-		return root.Remove(name)
+		return safefile.RemoveIn(dir, path)
 	}
-	t.Cleanup(func() { removeEntry = (*os.Root).Remove })
+	t.Cleanup(func() { removeIn = safefile.RemoveIn })
 
 	undone := 0
 	undo := func(Action) error {
@@ -607,7 +608,7 @@ func TestUninstallDoesNotUndoASetupTwiceAfterALaterFailure(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, 1, undone)
 
-	removeEntry = (*os.Root).Remove
+	removeIn = safefile.RemoveIn
 	_, err = s.Uninstall("pmg", undo)
 	require.NoError(t, err)
 	assert.Equal(t, 1, undone)
@@ -628,6 +629,17 @@ func TestUninstallKeepsACachedFileThatAPersonChanged(t *testing.T) {
 				license := filepath.Join(s.layout.toolDir("pmg"), "1.2.0", "LICENSE")
 				require.NoError(t, os.WriteFile(license, []byte("their license"), 0o600))
 				return license, license
+			},
+		},
+		{
+			name: "cached file replaced with a link to a file outside the cache",
+			replace: func(t *testing.T, s *Store) (string, string) {
+				license := filepath.Join(s.layout.toolDir("pmg"), "1.2.0", "LICENSE")
+				outside := filepath.Join(t.TempDir(), "LICENSE")
+				require.NoError(t, os.WriteFile(outside, []byte("Apache-2.0"), 0o600))
+				require.NoError(t, os.Remove(license))
+				require.NoError(t, os.Symlink(outside, license))
+				return license, outside
 			},
 		},
 		{
@@ -669,14 +681,14 @@ func TestUninstallKeepsAFileOutsideTheCacheWhenAFolderBecomesALinkDuringTheRemov
 	outside := t.TempDir()
 	outsideLicense := filepath.Join(outside, "LICENSE")
 	require.NoError(t, os.WriteFile(outsideLicense, []byte("Apache-2.0"), 0o600))
-	removeEntry = func(root *os.Root, name string) error {
-		if name == filepath.Join("1.2.0", "LICENSE") {
+	removeIn = func(dir, path string) (bool, error) {
+		if path == filepath.Join(verDir, "LICENSE") {
 			require.NoError(t, os.Rename(verDir, verDir+".moved"))
 			require.NoError(t, os.Symlink(outside, verDir))
 		}
-		return root.Remove(name)
+		return safefile.RemoveIn(dir, path)
 	}
-	t.Cleanup(func() { removeEntry = (*os.Root).Remove })
+	t.Cleanup(func() { removeIn = safefile.RemoveIn })
 
 	_, err = s.Uninstall("pmg", nil)
 
@@ -808,13 +820,13 @@ func TestUninstallKeepsTheReceiptWhenItCannotRemoveAnEmptyVersionFolder(t *testi
 	_, err := s.Install(pmgRelease(t, "1.2.0", "pmg-1.2.0"))
 	require.NoError(t, err)
 	verDir := filepath.Join(s.layout.toolDir("pmg"), "1.2.0")
-	removeEntry = func(root *os.Root, name string) error {
-		if filepath.Join(root.Name(), name) == verDir {
-			return os.ErrPermission
+	removeIn = func(dir, path string) (bool, error) {
+		if path == verDir {
+			return false, os.ErrPermission
 		}
-		return root.Remove(name)
+		return safefile.RemoveIn(dir, path)
 	}
-	t.Cleanup(func() { removeEntry = (*os.Root).Remove })
+	t.Cleanup(func() { removeIn = safefile.RemoveIn })
 
 	_, err = s.Uninstall("pmg", nil)
 
@@ -823,7 +835,7 @@ func TestUninstallKeepsTheReceiptWhenItCannotRemoveAnEmptyVersionFolder(t *testi
 	require.NoError(t, err)
 	assert.Contains(t, after.Actions, Action{Kind: ActionDir, Path: verDir})
 
-	removeEntry = (*os.Root).Remove
+	removeIn = safefile.RemoveIn
 	_, err = s.Uninstall("pmg", nil)
 	require.NoError(t, err)
 	assert.NoDirExists(t, s.layout.toolDir("pmg"))
@@ -842,13 +854,13 @@ func TestUninstallKeepsTheReceiptWhenItCannotReadACachedFile(t *testing.T) {
 	i := slices.IndexFunc(before.Actions, func(a Action) bool { return a.Path == license })
 	require.GreaterOrEqual(t, i, 0)
 	licenseAction := before.Actions[i]
-	openFile = func(path string) (*os.File, error) {
+	fileDigest = func(path string) (string, error) {
 		if path == license {
-			return nil, os.ErrPermission
+			return "", os.ErrPermission
 		}
-		return os.Open(path)
+		return safefile.SHA256(path)
 	}
-	t.Cleanup(func() { openFile = os.Open })
+	t.Cleanup(func() { fileDigest = safefile.SHA256 })
 
 	_, err = s.Uninstall("pmg", nil)
 
@@ -858,7 +870,7 @@ func TestUninstallKeepsTheReceiptWhenItCannotReadACachedFile(t *testing.T) {
 	assert.Contains(t, after.Actions, licenseAction)
 	assert.FileExists(t, license)
 
-	openFile = os.Open
+	fileDigest = safefile.SHA256
 	_, err = s.Uninstall("pmg", nil)
 	require.NoError(t, err)
 	assert.NoDirExists(t, s.layout.toolDir("pmg"))

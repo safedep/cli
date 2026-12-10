@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+
+	"github.com/safedep/dry/safefile"
 )
 
 // ReceiptFormat is the receipt format that this CLI writes. A CLI reads every
@@ -73,6 +75,10 @@ var (
 	ErrReceiptTooNew = errors.New("toolcache: receipt format is newer than this CLI")
 	// ErrNoReceipt is returned when the CLI has no receipt for a tool.
 	ErrNoReceipt = errors.New("toolcache: no receipt")
+	// ErrNotOwned is returned when a path that the CLI would write holds a
+	// file that another owner placed. The CLI never follows or replaces such
+	// a path.
+	ErrNotOwned = errors.New("toolcache: path is not owned by safedep")
 )
 
 // The names come from the manifest and the command line, and each one
@@ -166,12 +172,12 @@ func encodeReceipt(r Receipt) ([]byte, error) {
 
 // readReceipt returns ErrNoReceipt when the file does not exist.
 func readReceipt(path string) (Receipt, error) {
-	data, err := readRegular(path)
+	data, err := safefile.ReadRegular(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Receipt{}, ErrNoReceipt
 	}
 	if err != nil {
-		return Receipt{}, err
+		return Receipt{}, notOwned(err)
 	}
 	r, err := parseReceipt(data)
 	if err != nil {
@@ -187,7 +193,14 @@ func writeReceipt(path string, r Receipt) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return writeFileAtomic(path, data, 0o600)
+	current, err := safefile.ReadRegular(path)
+	switch {
+	case err == nil && bytes.Equal(current, data):
+		return false, nil
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return false, notOwned(err)
+	}
+	return true, safefile.WriteFile(path, data, 0o600)
 }
 
 func removeReceipt(path string) error {

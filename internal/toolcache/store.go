@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/safedep/dry/safefile"
 )
 
 // Store installs and removes tools in the folders of a Layout.
@@ -123,9 +125,9 @@ func (s *Store) Install(rel Release) (bool, error) {
 
 	changed := false
 	for _, dir := range []string{s.layout.Tools, s.layout.toolDir(rel.Tool), verDir} {
-		made, err := ensureDir(dir)
+		made, err := safefile.MkdirPrivate(dir)
 		if err != nil {
-			return changed, err
+			return changed, notOwned(err)
 		}
 		changed = changed || made
 	}
@@ -315,16 +317,16 @@ func (s *Store) undo(tool string, a Action) (bool, error) {
 	toolDir := s.layout.toolDir(tool)
 	switch a.Kind {
 	case ActionFile:
-		if !within(toolDir, a.Path) || a.Path == toolDir {
+		if !safefile.Within(toolDir, a.Path) || a.Path == toolDir {
 			return false, fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, toolDir)
 		}
 		owns, err := s.ownsFile(tool, a)
 		if err != nil || !owns {
 			return false, err
 		}
-		return removeIfExists(toolDir, a.Path)
+		return removeIn(toolDir, a.Path)
 	case ActionDir:
-		if !within(toolDir, a.Path) || a.Path == toolDir {
+		if !safefile.Within(toolDir, a.Path) || a.Path == toolDir {
 			return false, fmt.Errorf("%w: %s is outside %s", ErrInvalidReceipt, a.Path, toolDir)
 		}
 		if !s.resolvesInToolDir(tool, a.Path) {
@@ -335,7 +337,7 @@ func (s *Store) undo(tool string, a Action) (bool, error) {
 		if info, err := os.Lstat(a.Path); err == nil && !info.IsDir() {
 			return false, nil
 		}
-		removed, err := removeIfExists(toolDir, a.Path)
+		removed, err := removeIn(toolDir, a.Path)
 		if err != nil && hasEntries(a.Path) {
 			// A folder with files that the CLI did not place stays.
 			return false, nil
@@ -348,7 +350,7 @@ func (s *Store) undo(tool string, a Action) (bool, error) {
 		if !s.ownsRecordedLink(tool, a) {
 			return false, nil
 		}
-		return removeIfExists(s.layout.Links, a.Path)
+		return removeIn(s.layout.Links, a.Path)
 	default:
 		return false, fmt.Errorf("%w: a tool receipt names a %s action", ErrInvalidReceipt, a.Kind)
 	}
@@ -399,7 +401,7 @@ func (s *Store) resolvesInToolDir(tool, path string) bool {
 		return false
 	}
 	resolved, err := filepath.EvalSymlinks(path)
-	return err == nil && within(root, resolved)
+	return err == nil && safefile.Within(root, resolved)
 }
 
 func exists(path string) bool {
@@ -436,7 +438,7 @@ func placeFile(dest, src, digest string, checkMode bool) (bool, error) {
 	}
 	defer func() { _ = in.Close() }()
 	h := sha256.New()
-	err = replaceFile(dest, io.TeeReader(in, h), 0o700, func() error {
+	err = safefile.WriteFileFrom(dest, io.TeeReader(in, h), 0o700, func() error {
 		if hex.EncodeToString(h.Sum(nil)) != digest {
 			return fmt.Errorf("toolcache: %s changed while it was copied", src)
 		}
@@ -491,3 +493,32 @@ func (s *Store) samePath(a, b string) bool {
 	bi, err := os.Lstat(b)
 	return err == nil && os.SameFile(ai, bi)
 }
+
+// notOwned reports a path that safefile refuses, such as a symbolic link
+// where the cache expects a file, as ErrNotOwned. Uninstall and the PATH
+// check keep such a path in the receipt instead of failing.
+func notOwned(err error) error {
+	var unsafe *safefile.UnsafeFileError
+	if errors.As(err, &unsafe) {
+		return fmt.Errorf("%w: %w", ErrNotOwned, err)
+	}
+	return err
+}
+
+// regularDigest returns the digest of a regular file, or "" when the path
+// does not exist. Any other kind of file gives ErrNotOwned.
+func regularDigest(path string) (string, error) {
+	digest, err := fileDigest(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	return digest, notOwned(err)
+}
+
+// fileDigest reads a file for its digest. A test replaces it to fail a read,
+// which a file with no read permission does.
+var fileDigest = safefile.SHA256
+
+// removeIn removes one file or link in a folder. A test replaces it to fail
+// a removal, which Windows does when a program holds the file open.
+var removeIn = safefile.RemoveIn

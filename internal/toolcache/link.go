@@ -14,6 +14,7 @@ import (
 	"slices"
 
 	"github.com/safedep/dry/log"
+	"github.com/safedep/dry/safefile"
 )
 
 // linkAction is the entry for file in the user link folder. Windows gets a
@@ -69,7 +70,7 @@ func (s *Store) ownsLinkPath(tool string, a Action) bool {
 	if err != nil {
 		return false
 	}
-	return within(s.layout.toolDir(tool), target)
+	return safefile.Within(s.layout.toolDir(tool), target)
 }
 
 // ownsRecordedLink reports whether the path of a link or copy action holds
@@ -271,4 +272,17 @@ func globEscape(path string) string {
 		out = append(out, r)
 	}
 	return string(out)
+}
+
+// fillTemp writes a staged copy. writeCopy moves the old copy aside before
+// the rename, so it cannot use safefile.WriteFileFrom, which renames at once.
+func fillTemp(f *os.File, r io.Reader, perm os.FileMode) error {
+	_, err := io.Copy(f, r)
+	if err == nil {
+		err = f.Chmod(perm)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	return errors.Join(err, f.Close())
 }

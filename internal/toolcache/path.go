@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+
+	"github.com/safedep/dry/safefile"
 )
 
 // ErrNoStartupFile is returned on macOS and Linux when the user has no
@@ -235,8 +237,8 @@ func (s *Store) writePathReceipt(r Receipt, actions []Action) (bool, error) {
 	if len(actions) == len(r.Actions) {
 		return false, nil
 	}
-	if _, err := ensureDir(s.layout.Tools); err != nil {
-		return false, err
+	if _, err := safefile.MkdirPrivate(s.layout.Tools); err != nil {
+		return false, notOwned(err)
 	}
 	r.Format = ReceiptFormat
 	r.Actions = actions

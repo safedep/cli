@@ -49,7 +49,7 @@ var ErrDeclined = errors.New("account: the plan was not accepted")
 // SignInPlanLine is the plan line of a new sign-in. The person accepts it
 // before the sign-in, because a sign-in stores a credential and a sign-up
 // creates a tenant.
-const SignInPlanLine = "Sign in to SafeDep Cloud. A new account creates its tenant"
+const SignInPlanLine = "Sign in to SafeDep Cloud. A new account also creates a tenant"
 
 // Input holds the choices of the person who runs the flow.
 type Input struct {

@@ -21,7 +21,7 @@ var pmgAdapter = adapter{
 	useCase: "packages",
 	steps: []step{
 		{
-			plan:   "pmg config set cloud.enabled true",
+			plan:   "turn on the SafeDep Cloud connection of pmg",
 			record: pmgCloudAction,
 			run:    pmgEnableCloud,
 			undo: func(ctx context.Context, s *Service) error {
@@ -29,7 +29,7 @@ var pmgAdapter = adapter{
 			},
 		},
 		{
-			plan:   "pmg setup install",
+			plan:   "install the pmg shims of the package managers",
 			record: pmgShimsAction,
 			// pmg setup install can fail after it wrote some shims, and
 			// pmg setup remove is safe when no shim is there.

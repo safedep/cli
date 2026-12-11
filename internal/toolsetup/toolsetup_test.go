@@ -202,7 +202,7 @@ func TestAFailedStepStopsTheSetupAndRecordsOnlyWhatUndoNeeds(t *testing.T) {
 		res, err := f.svc.Setup(context.Background(), "pmg")
 
 		require.Error(t, err)
-		assert.Equal(t, []string{"pmg config set cloud.enabled true"}, res.Done)
+		assert.Equal(t, []string{"turn on the SafeDep Cloud connection of pmg"}, res.Done)
 		assert.Equal(t, [][]string{{"config", "set", "cloud.enabled", "true"}, {"setup", "install"}}, f.setupActions(t, "pmg"))
 		f.run.calls = nil
 		_, err = f.store.Uninstall("pmg", f.svc.Undo(context.Background(), "pmg"))

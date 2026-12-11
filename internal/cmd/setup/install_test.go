@@ -215,9 +215,9 @@ func TestSetupInstallSetsUpEachUseCaseAndASecondRunChangesNothing(t *testing.T) 
 	assert.Equal(t, "26.12.1", rep.Suite)
 	assert.Equal(t, []useCaseRow{
 		{ID: "packages", Tool: "pmg", Version: "0.38.0", Action: "install", Outcome: "done", Agents: []string{},
-			Steps: []string{"pmg config set cloud.enabled true", "pmg setup install"}},
+			Steps: []string{"turn on the SafeDep Cloud connection of pmg", "install the pmg shims of the package managers"}},
 		{ID: "inventory", Tool: "vet", Version: "2.1.0", Action: "install", Outcome: "done", Agents: []string{},
-			Steps: []string{"vet endpoint audit", "add the daily job that runs vet endpoint audit"}},
+			Steps: []string{"run the first endpoint audit", "add a daily job that runs the endpoint audit"}},
 		{ID: "mcp", Action: "configure", Outcome: "done", Agents: []string{"claude-code"},
 			Steps: []string{"add the SafeDep MCP server to the config file of each AI agent"}},
 	}, rep.UseCases)
@@ -679,6 +679,87 @@ func TestSetupInstallRecordsOnlyTheMCPEntriesThatItWrote(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, rec.MCPEntries)
 	assert.Equal(t, own, readFile(t, claudeJSON))
+}
+
+// With no AI agent there is nothing to configure. A use case recorded as done
+// would show as ready in setup status.
+func TestSetupInstallSkipsTheMCPServerWithNoAIAgent(t *testing.T) {
+	h := newHarness(t, expectDailyJob(t))
+	h.svc.agents = []agent.Agent{&fakeAgent{name: "claude-code", undetected: true}}
+
+	rep, err := h.svc.run(context.Background(), installInput{Yes: true})
+
+	require.NoError(t, err)
+	assert.Equal(t, useCaseRow{ID: "mcp", Action: actionSkip, Reason: "no AI agent found", Outcome: outcomeSkipped,
+		Steps: []string{}, Agents: []string{}}, rep.UseCases[2])
+	rec, err := setuprecord.Read(h.svc.recordPath)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"packages", "inventory"}, rec.UseCases)
+	assert.Empty(t, rec.MCPEntries)
+}
+
+// At a terminal the person sees the plan one time before anything changes,
+// with the sign-in first and a credential in a plaintext file called out.
+// After the sign-in, the flow asks only for what the tenant adds.
+func TestSetupInstallAtATerminalShowsThePlanOnce(t *testing.T) {
+	tests := []struct {
+		name          string
+		acceptPlan    bool
+		wantCode      string
+		wantQuestions []string
+	}{
+		{
+			name:     "a plan that the person does not accept",
+			wantCode: issuePlanDeclined,
+		},
+		{
+			name:          "a trial after the sign-in",
+			acceptPlan:    true,
+			wantCode:      account.IssueSignInKept,
+			wantQuestions: []string{"Start the 30-day SafeDep trial for " + acme + "?"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, mocks.NewJobSchedulerMock(t))
+			h.svc.interactive = true
+			h.svc.keyStorage = func() (cloud.KeyStorage, error) { return cloud.KeyStorageFile, nil }
+			h.cloud.Tenants[acme] = &controlplane.Tenant{Owner: true,
+				Status: msgv1.SubscriptionAccountStatus_SUBSCRIPTION_ACCOUNT_STATUS_FREE}
+			deps := h.svc.accountDeps
+			h.svc.accountDeps = func() (account.Deps, error) {
+				d, err := deps()
+				d.Stored = func() (*account.Session, error) { return nil, nil }
+				d.DeviceFlow = func(context.Context) (*cliauth.DeviceFlowResult, error) {
+					return &cliauth.DeviceFlowResult{AccessToken: "access-new", RefreshToken: "refresh-new"}, nil
+				}
+				d.Prompts.Tenant = func(tenants []string) (string, error) { return tenants[0], nil }
+				return d, err
+			}
+			var plans, questions []string
+			h.svc.confirm = func(r *installReport) (bool, error) {
+				plans = append(plans, r.RenderTable())
+				return tc.acceptPlan, nil
+			}
+			h.svc.ask = func(question string) (bool, error) {
+				questions = append(questions, question)
+				return false, nil
+			}
+
+			_, err := h.svc.run(context.Background(), installInput{})
+
+			uerr, ok := usefulerror.AsUsefulError(err)
+			require.True(t, ok, "error %v", err)
+			assert.Equal(t, tc.wantCode, uerr.Code())
+			require.Len(t, plans, 1)
+			signIn := strings.Index(plans[0], account.SignInPlanLine)
+			assert.True(t, signIn >= 0 && signIn < strings.Index(plans[0], "packages: install pmg 0.38.0"), plans[0])
+			assert.Contains(t, plans[0], "plaintext file")
+			assert.Equal(t, tc.wantQuestions, questions)
+			assert.Empty(t, h.run.calls, "setup commands")
+			assert.NoFileExists(t, h.svc.recordPath)
+		})
+	}
 }
 
 // A setup uninstall that runs in parallel must not remove the receipt of a

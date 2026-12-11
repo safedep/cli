@@ -28,7 +28,7 @@ Inherits the root flags `--output` (`table`, `plain`, `json`), `--profile` and
 |----|--------------------------|
 | `packages` | Installs the package guard tool and turns on its cloud connection and its shims. |
 | `inventory` | Installs the inventory tool, runs the first audit and adds a daily audit job. Both audits name the credential profile of the run with `--profile`, so the job uses the same tenant when the scheduler starts it. The setup record keeps the profile. |
-| `mcp` | Adds the SafeDep MCP server to the config file of each AI agent on the machine, as [`safedep setup mcp install`](./setup-mcp-install.md) does. |
+| `mcp` | Adds the SafeDep MCP server to the config file of each AI agent on the machine, as [`safedep setup mcp install`](./setup-mcp-install.md) does. With no AI agent on the machine, the plan skips it and the setup record does not name it. |
 
 The plan names the tool of each use case. All use cases are on by default.
 
@@ -46,8 +46,10 @@ The plan names the tool of each use case. All use cases are on by default.
 5. It fetches and verifies the tool manifest. Each tool version of the suite must be one that the
    current manifest allows and does not revoke. Otherwise the command refuses with exit code 3 and
    the code `SUITE_NOT_ALLOWED`.
-6. It prints the plan. With `--check` it stops here. Without a terminal and without `--yes`, as in
-   agent mode, it prints the plan and stops with exit code 3 and the code `CONFIRMATION_REQUIRED`.
+6. It prints the plan: the sign-in first, a warning when the credential goes in a plaintext file,
+   then the action and the steps of each use case, and why it skips a use case. With `--check` it
+   stops here. Without a terminal and without `--yes`, as in agent mode, it prints the plan and
+   stops with exit code 3 and the code `CONFIRMATION_REQUIRED`.
    With `--yes` or `--check`, the command asks no question, also at a terminal.
 7. It signs you in. It uses the stored sign-in when it is complete. Otherwise it starts the device
    code sign-in, which needs a terminal. Without a terminal, it uses the API key that
@@ -65,7 +67,8 @@ The plan names the tool of each use case. All use cases are on by default.
    `BILLING_DETAILS_MISSING`. The next run uses the stored sign-in.
 10. It writes the tenant and the key storage to the user cloud file, so each tool finds the tenant.
 11. It installs each tool of the suite and runs its setup steps. It then writes the MCP server
-    entries. A use case that fails does not stop the others. The command then exits with code 1.
+    entries. It prints a progress line for each use case. A use case that fails does not stop the
+    others. The command then exits with code 1.
 12. It writes the setup record `setup.json` next to the user tool cache. `safedep setup status` and
     `safedep setup uninstall` read it with no network. The record names each use case that the
     command tried, each use case whose last setup failed, and each MCP server entry that the command
@@ -75,9 +78,9 @@ The plan names the tool of each use case. All use cases are on by default.
 The command holds the lock file `tools.lock` of the user tool cache from the install of the first tool
 to the write of the setup record, so a parallel `safedep setup uninstall` waits.
 
-The JSON output holds the plan or the result: the suite, the plan lines of the account, the account
-result, each use case with its tool, versions, action, steps, agents and outcome, the startup files
-that changed, and the next steps.
+The JSON output holds the plan or the result: the suite, the key storage, the plan lines of the
+account, the account result, each use case with its tool, versions, action, the reason for a skip,
+steps, agents and outcome, the startup files that changed, and the next steps.
 
 A second run changes nothing that is in place. It repairs a link, PATH, a setup step or an MCP
 server entry that is missing.

@@ -4,6 +4,7 @@ package acceptance
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/rogpeppe/go-internal/testscript"
 	"github.com/safedep/dry/keychain"
@@ -186,6 +188,10 @@ func isolateMacKeychain(env *testscript.Env, home string) error {
 			return fmt.Errorf("security %s: %w\n%s", args[0], err, out)
 		}
 	}
+	for _, args := range [][]string{{"list-keychains", "-d", "user"}, {"default-keychain", "-d", "user"}} {
+		out, err := runSecurity(env.Vars, args...)
+		env.T().Log(fmt.Sprintf("security %s: %v\n%s", strings.Join(args, " "), err, out))
+	}
 	env.Defer(func() {
 		if out, err := runSecurity(env.Vars, "delete-keychain", kc); err != nil {
 			env.T().Log(fmt.Sprintf("teardown: security delete-keychain: %v\n%s", err, out))
@@ -195,7 +201,10 @@ func isolateMacKeychain(env *testscript.Env, home string) error {
 }
 
 func runSecurity(env []string, args ...string) ([]byte, error) {
-	cmd := exec.Command("/usr/bin/security", args...) //nolint:gosec // a fixed binary with arguments of the harness
+	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/usr/bin/security", args...) //nolint:gosec // a fixed binary with arguments of the harness
+	cmd.WaitDelay = 10 * time.Second
 	cmd.Env = env
 	return cmd.CombinedOutput()
 }
@@ -235,8 +244,17 @@ func (h *harness) cmdLogin(ts *testscript.TestScript, neg bool, args []string) {
 	ts.Check(err)
 }
 
+// runTimeout stops a command of the harness that waits for a prompt that no
+// person can answer, so the log shows where the script stopped.
+const runTimeout = 3 * time.Minute
+
 func (h *harness) run(env []string, stdin *strings.Reader, args ...string) (string, error) {
-	cmd := exec.Command(h.bin, args...) //nolint:gosec // the binary under test, with arguments of the harness
+	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, h.bin, args...) //nolint:gosec // the binary under test, with arguments of the harness
+	// A child such as security can hold the output open after the binary
+	// stops.
+	cmd.WaitDelay = 10 * time.Second
 	cmd.Env = env
 	if stdin != nil {
 		cmd.Stdin = stdin

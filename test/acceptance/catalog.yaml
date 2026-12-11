@@ -5,21 +5,21 @@
   title: setup install sets up every use case
   category: setup
   tier: P0
-  guarantee: setup install --yes with a stored API key sets up packages, inventory and mcp with no root. setup status is compliant. pmg and vet run from the link folder, and pmg has the SafeDep Cloud connection on.
+  guarantee: setup install --yes with a stored API key sets up packages, inventory and mcp with no root. setup status is compliant. pmg and vet run from the link folder, and pmg has the SafeDep Cloud connection on. The run stores the endpoint id of SAFEDEP_ENDPOINT_ID, so setup status names the same endpoint without the variable.
   labels: [install, cloud]
 
 - id: setup/install/second-run-changes-nothing
   title: a second setup install changes nothing
   category: setup
   tier: P0
-  guarantee: A second setup install --yes changes no receipt, rc file, setup record or agent config.
+  guarantee: A second setup install --yes changes no receipt, rc file, setup record, agent config or stored endpoint id.
   labels: [install, cloud]
 
 - id: setup/install/check-prints-plan
   title: --check prints the plan and changes nothing
   category: setup
   tier: P0
-  guarantee: setup install --check prints the plan, with each use case and its action, and changes no file.
+  guarantee: setup install --check prints the plan, with each use case, its action and the endpoint id with its source, and changes no file.
   labels: [install, plan]
 
 - id: setup/install/plan-needs-yes
@@ -75,18 +75,18 @@
   gap: Not written yet.
 
 - id: setup/install/container-no-machine-id
-  title: MCP setup in a container with no machine id
+  title: setup install in a container with no machine id
   category: setup
   tier: P1
-  guarantee: In a container with no /etc/machine-id and with SAFEDEP_ENDPOINT_ID set, the MCP step succeeds. Without the variable, the plan skips mcp, and the next steps say to set SAFEDEP_ENDPOINT_ID.
-  labels: [install, mcp, cloud]
+  guarantee: In a container with no /etc/machine-id, setup install stops with ENDPOINT_ID_REQUIRED before the sign-in and the installs. With --endpoint-id or SAFEDEP_ENDPOINT_ID, setup install succeeds and stores the id.
+  labels: [install, endpoint, cloud]
   gap: Needs a container job in the workflow.
 
 - id: setup/install/invalid-endpoint-id
   title: an invalid endpoint id stops setup install
   category: setup
   tier: P1
-  guarantee: An endpoint id that is not valid stops setup install with INVALID_ENDPOINT_ID before the sign-in and the installs.
+  guarantee: An endpoint id that is not valid, from SAFEDEP_ENDPOINT_ID or --endpoint-id, stops setup install with INVALID_ENDPOINT_ID before the sign-in and the installs.
   labels: [install, mcp]
 
 - id: setup/install/file-key-storage

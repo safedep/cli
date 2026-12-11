@@ -40,7 +40,7 @@ func installCmd(a *app.App) *cobra.Command {
 				keyStorage:  func() (cloud.KeyStorage, error) { return cloudmode.CheckKeyStorage(a.InsecureKeychainFallback()) },
 				accountDeps: func() (account.Deps, error) { return account.NewDeps(a, os.Stdin) },
 				agents:      agent.NewRegistry(),
-				resolver:    endpoint.IdentityResolver(),
+				endpoint:    newEndpointResolver(),
 				mcpURL:      endpoint.DefaultMCPServerURL,
 				interactive: clitui.IsInteractive() && clitui.StderrIsTerminal(),
 				confirm: func(r *installReport) (bool, error) {
@@ -69,6 +69,7 @@ func installCmd(a *app.App) *cobra.Command {
 	f.BoolVar(&in.Yes, "yes", false, "accept the plan without a prompt. Without a terminal, no trial starts and no tenant is created")
 	f.BoolVar(&in.StartTrial, "start-trial", false, "start the trial of a tenant with no subscription when no prompt can ask")
 	f.BoolVar(&in.Check, "check", false, "print the plan and change nothing")
+	f.StringVar(&in.EndpointID, "endpoint-id", "", "name this endpoint for every SafeDep tool of the user, as in build-box-7. Setup stores it in the user cloud file")
 	account.AddBillingFlags(f, &in.Billing)
 	return cmd
 }

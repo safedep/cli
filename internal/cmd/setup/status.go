@@ -43,6 +43,7 @@ func statusCmd(a *app.App) *cobra.Command {
 				setup:      toolsetup.New(insp.Store, insp.Layout, run, jobs),
 				mode:       cloudmode.UserScopeMode,
 				keyStorage: cloud.ReadKeyStorage,
+				endpoint:   newEndpointResolver(),
 				agents:     agent.NewRegistry(),
 				recordPath: setuprecord.Path(insp.Layout),
 			}
@@ -100,6 +101,13 @@ func cloudStateLabel(state string) string {
 	return strings.ReplaceAll(state, "-", " ")
 }
 
+func (r *statusReport) endpointLabel() string {
+	if r.Endpoint == nil {
+		return ""
+	}
+	return r.Endpoint.label()
+}
+
 func (r *statusReport) modeLabel() string {
 	if r.Config.Source == "" {
 		return r.Mode
@@ -130,6 +138,7 @@ func (r *statusReport) RenderTable() string {
 		Field("Base suite", e(cloudpolicy.EmptyDash(r.Suite.Installed))).
 		Field("Cloud", e(cloudStateLabel(r.Cloud.State))).
 		Field("Key storage", e(r.Cloud.KeyStorage)).
+		FieldIf(r.Endpoint != nil, "Endpoint", e(r.endpointLabel())).
 		FieldIf(r.CLIUpdate != nil, "CLI", e(r.cliLabel()))
 	parts := []string{p.Render()}
 
@@ -200,6 +209,9 @@ func (r *statusReport) RenderPlain() string {
 		{"base_suite", r.Suite.Installed}, {"cloud", r.Cloud.State}, {"key_storage", r.Cloud.KeyStorage},
 	} {
 		b.WriteString(clitui.PlainRow(kv[0], kv[1]) + "\n")
+	}
+	if r.Endpoint != nil {
+		b.WriteString(clitui.PlainRow("endpoint", r.Endpoint.ID, r.Endpoint.Source) + "\n")
 	}
 	if u := r.CLIUpdate; u != nil {
 		b.WriteString(clitui.PlainRow("cli_update", u.Current, u.Latest, fmt.Sprint(u.Available), u.Command) + "\n")

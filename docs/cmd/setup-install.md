@@ -7,13 +7,14 @@ to repair the setup.
 ## Synopsis
 
 ```
-safedep setup install [--suite <suite>] [--without <ids>] [--yes] [--start-trial] [--check] [flags]
+safedep setup install [--suite <suite>] [--without <ids>] [--endpoint-id <id>] [--yes] [--start-trial] [--check] [flags]
 ```
 
 | Flag | Meaning |
 |------|---------|
 | `--suite` | Install the tool versions of this suite, as in `26.12.1`. The default is the newest suite. |
 | `--without` | Skip one or more use cases, as in `--without inventory,mcp`. An unknown id is an error. |
+| `--endpoint-id` | Name this endpoint for every SafeDep tool of the user, as in `build-box-7`. The command stores it in the user cloud file. See [Endpoint id](#endpoint-id). |
 | `--yes` | Accept the plan without a prompt. Without a terminal, no trial starts and no tenant is created. |
 | `--start-trial` | Start the trial of a tenant with no subscription when no prompt can ask. |
 | `--check` | Print the plan and change nothing. |
@@ -28,7 +29,7 @@ Inherits the root flags `--output` (`table`, `plain`, `json`), `--profile` and
 |----|--------------------------|
 | `packages` | Installs the package guard tool and turns on its cloud connection and its shims. |
 | `inventory` | Installs the inventory tool, runs the first audit and adds a daily audit job. Both audits name the credential profile of the run with `--profile`, so the job uses the same tenant when the scheduler starts it. The setup record keeps the profile. |
-| `mcp` | Adds the SafeDep MCP server to the config file of each AI agent on the machine, as [`safedep setup mcp install`](./setup-mcp-install.md) does. With no AI agent on the machine, the plan skips it. That run clears an earlier failure of the use case, and the setup record keeps the use case only while it names an MCP server entry. With no machine id and nothing else that names the endpoint, as in a container, the plan skips it and the next steps say to set `SAFEDEP_ENDPOINT_ID`. |
+| `mcp` | Adds the SafeDep MCP server to the config file of each AI agent on the machine, as [`safedep setup mcp install`](./setup-mcp-install.md) does. With no AI agent on the machine, the plan skips it. That run clears an earlier failure of the use case, and the setup record keeps the use case only while it names an MCP server entry. |
 
 The plan names the tool of each use case. All use cases are on by default.
 
@@ -41,38 +42,44 @@ The plan names the tool of each use case. All use cases are on by default.
    The user cloud file then records `cloud.key_storage: file`.
 3. When a newer safedep CLI wrote the setup record, it refuses with exit code 3 and the code
    `NEWER_SETUP_RECORD`, before any request or write.
-4. A copy of a tool from another owner on PATH stops the command with the code `EXISTING_INSTALL`,
+4. It resolves the endpoint id, before any request or write. See [Endpoint id](#endpoint-id). An id
+   that is not valid refuses with exit code 3 and the code `INVALID_ENDPOINT_ID`. When nothing names
+   the endpoint and the host has no machine id, as in a container, it refuses with exit code 3 and
+   the code `ENDPOINT_ID_REQUIRED`. Run it again with `--endpoint-id <name>`.
+5. A copy of a tool from another owner on PATH stops the command with the code `EXISTING_INSTALL`,
    as [`safedep tool install`](./tool-install.md) does. The command changes no file.
-5. It fetches and verifies the tool manifest. Each tool version of the suite must be one that the
+6. It fetches and verifies the tool manifest. Each tool version of the suite must be one that the
    current manifest allows and does not revoke. Otherwise the command refuses with exit code 3 and
    the code `SUITE_NOT_ALLOWED`.
-6. It builds the plan: a warning when the credential goes in a plaintext file, the action and the
-   steps of each use case, and why it skips a use case. With `--check` it prints the plan and stops
-   here. Without a terminal and without `--yes`, as in agent mode, it prints the plan and stops with
-   exit code 3 and the code `CONFIRMATION_REQUIRED`. These two plans have no account lines, because
-   the command reads the account only in the next step. With `--yes` or `--check`, the command asks
-   no question, also at a terminal.
-7. It signs you in. It uses the stored sign-in when it is complete. Otherwise it starts the device
+7. It builds the plan: the endpoint id and whether the command stores it, a warning when the
+   credential goes in a plaintext file, the action and the steps of each use case, and why it skips
+   a use case. With `--check` it prints the plan and stops here. Without a terminal and without
+   `--yes`, as in agent mode, it prints the plan and stops with exit code 3 and the code
+   `CONFIRMATION_REQUIRED`. These two plans have no account lines, because the command reads the
+   account only in the next step. With `--yes` or `--check`, the command asks no question, also at a
+   terminal.
+8. It signs you in. It uses the stored sign-in when it is complete. Otherwise it starts the device
    code sign-in, which needs a terminal. Without a terminal, it uses the API key that
    `safedep auth login --api-key` stored. See [Authentication](#authentication). A new account
    creates its tenant on the same page. At a terminal, the plan that you accept starts with the
    account lines: the line `Use the SafeDep Cloud tenant <tenant>` for a stored sign-in or API key,
    or the line `Sign in to SafeDep Cloud` before a new sign-in, then the trial when the plan has
    one. When you do not accept it, the command exits with code 3 and the code `PLAN_DECLINED`.
-8. A tenant with no subscription gets the trial when you accept the plan at a terminal. Without a
+9. A tenant with no subscription gets the trial when you accept the plan at a terminal. Without a
    terminal, the trial starts only with `--start-trial` and the billing flags. A tenant whose trial
    ended, or a person who is not an Owner, gets no trial. The next steps name the command to run.
-   After a new sign-in, the command asks again only for the trial. A no stops the setup, as step 9
+   After a new sign-in, the command asks again only for the trial. A no stops the setup, as step 10
    says.
-9. A step that stops the command after a new sign-in, such as a trial that you do not accept or a
-   missing billing flag, gives exit code 1. The sign-in, and a new tenant, stay. The message says so.
-   The code is `SIGN_IN_KEPT`, or the code of the check that stopped the command, such as
-   `BILLING_DETAILS_MISSING`. The next run uses the stored sign-in.
-10. It writes the tenant and the key storage to the user cloud file, so each tool finds the tenant.
-11. It installs each tool of the suite and runs its setup steps. It then writes the MCP server
+10. A step that stops the command after a new sign-in, such as a trial that you do not accept or a
+    missing billing flag, gives exit code 1. The sign-in, and a new tenant, stay. The message says so.
+    The code is `SIGN_IN_KEPT`, or the code of the check that stopped the command, such as
+    `BILLING_DETAILS_MISSING`. The next run uses the stored sign-in.
+11. It writes the tenant, the key storage and the endpoint id that you chose to the user cloud file,
+    so each tool finds the tenant and names the same endpoint.
+12. It installs each tool of the suite and runs its setup steps. It then writes the MCP server
     entries. It prints a progress line for each use case. A use case that fails does not stop the
     others. The command then exits with code 1.
-12. It writes the setup record `setup.json` next to the user tool cache. `safedep setup status` and
+13. It writes the setup record `setup.json` next to the user tool cache. `safedep setup status` and
     `safedep setup uninstall` read it with no network. The record names each use case that the
     command tried, each use case whose last setup failed, and each MCP server entry that the command
     wrote. An entry that was there before and that the command did not write is not in the record,
@@ -81,18 +88,61 @@ The plan names the tool of each use case. All use cases are on by default.
 The command holds the lock file `tools.lock` of the user tool cache from the install of the first tool
 to the write of the setup record, so a parallel `safedep setup uninstall` waits.
 
-The JSON output holds the plan or the result: the suite, the key storage, the plan lines of the
-account, the account result, each use case with its tool, versions, action, the reason for a skip,
+The JSON output holds the plan or the result: the suite, the key storage, the endpoint (its id, its
+source, the stored id and whether the command stores it), the plan lines of the account, the account
+result, each use case with its tool, versions, action, the reason for a skip,
 steps, agents and outcome, the startup files that changed, and the next steps.
 
 A second run changes nothing that is in place. It repairs a link, PATH, a setup step or an MCP
 server entry that is missing.
+
+## Endpoint id
+
+Every SafeDep tool of the user sends the same endpoint id, so SafeDep Cloud shows the machine as one
+endpoint. The command takes the first of:
+
+| Source | Stored |
+|--------|--------|
+| `--endpoint-id` | yes |
+| `SAFEDEP_ENDPOINT_ID` | yes |
+| `cloud.endpoint_id` of the user cloud file, from an earlier run | already stored |
+| a CI job, such as `gh:<repository>` on a GitHub-hosted runner, or a Kubernetes Pod | no |
+| the host name and the machine id | no |
+
+The command stores an id that you chose, so the tools of every terminal and the daily audit job that
+the scheduler starts with no `SAFEDEP_ENDPOINT_ID` name the same endpoint. A CI job, a Kubernetes Pod
+and the machine name the endpoint again on each run. To change the stored id, run the command again
+with `--endpoint-id`. The MCP server entries name the endpoint too, and the run writes them again.
+`SAFEDEP_ENDPOINT_ID` always wins over the stored id.
+
+## Files
+
+The user cloud file holds the tenant, the key storage and the stored endpoint id.
+[`safedep setup status`](./setup-status.md) shows its path.
+
+| OS | User cloud file |
+|----|-----------------|
+| Linux | `$XDG_CONFIG_HOME/safedep/cloud.yml`, default `~/.config/safedep/cloud.yml` |
+| macOS | `~/Library/Application Support/safedep/cloud.yml` |
+| Windows | `%APPDATA%\safedep\cloud.yml` |
+
+```yaml
+version: 1
+cloud:
+  tenant: acme.safedep.io
+  key_storage: keychain
+  endpoint_id: build-box-7
+```
+
+You can change or remove `cloud.endpoint_id` by hand. With no stored id, the tools fall back to a CI
+job, a Kubernetes Pod or the machine id.
 
 ## Examples
 
 ```bash
 safedep setup install
 safedep setup install --without inventory
+safedep setup install --endpoint-id build-box-7
 safedep setup install --check -o json
 safedep auth login --api-key && safedep setup install --yes
 safedep setup install --yes --start-trial --company Acme --phone "+1 555 0100" --country US \
@@ -124,4 +174,4 @@ signs you in.
 |------|---------|
 | `0` | Each use case is set up, or `--check` printed the plan. |
 | `1` | A check, a download, a write or a use case failed, or a step after a new sign-in stopped the command. A new sign-in stays. |
-| `3` | The command refused and changed nothing: a managed endpoint, no OS keychain, a setup record of a newer CLI, a tool of another owner, a suite that the manifest does not allow, an endpoint id that is not valid, a plan with no `--yes` and no terminal, a plan that you did not accept, a sign-in that needs a terminal, or a stored API key that SafeDep Cloud does not accept. |
+| `3` | The command refused and changed nothing: a managed endpoint, no OS keychain, a setup record of a newer CLI, a tool of another owner, a suite that the manifest does not allow, an endpoint id that is not valid, a host that nothing names and that has no machine id, a plan with no `--yes` and no terminal, a plan that you did not accept, a sign-in that needs a terminal, or a stored API key that SafeDep Cloud does not accept. |

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/safedep/dry/cloud"
+	"github.com/safedep/dry/cloud/endpointsync"
 	"github.com/safedep/dry/cloud/managed"
 	"github.com/safedep/dry/release/schema"
 	"github.com/safedep/dry/tui/output"
@@ -91,6 +92,7 @@ func newStatusHarness(t *testing.T, jobs toolsetup.JobScheduler, storage cloud.K
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv(endpointsync.EndpointIDEnvVar, "")
 	t.Setenv("PATH", bin)
 	layout, err := toolcache.UserLayout()
 	require.NoError(t, err)
@@ -124,6 +126,7 @@ func newStatusHarness(t *testing.T, jobs toolsetup.JobScheduler, storage cloud.K
 				return managed.Status{Mode: managed.ModeUser, Source: cloudFile, Tenant: acme}, nil
 			},
 			keyStorage: cloud.ReadKeyStorage,
+			endpoint:   endpointResolver{identity: fakeIdentity},
 			agents:     agent.NewRegistry(),
 			recordPath: setuprecord.Path(insp.Layout),
 		},
@@ -228,6 +231,7 @@ func mustCloudFile(t *testing.T) string {
 func TestSetupStatusOfAReadySetupIsCompliantAndOffline(t *testing.T) {
 	h := newStatusHarness(t, statusJobs{installed: true}, cloud.KeyStorageKeychain)
 	h.setUp(t, "0.38.0", allUseCases())
+	require.NoError(t, cloud.WriteUserCloudEndpointID("box-1"))
 	requests := h.host.Requests()
 
 	rep, err := h.svc.run(context.Background())
@@ -241,6 +245,7 @@ func TestSetupStatusOfAReadySetupIsCompliantAndOffline(t *testing.T) {
 	assert.Equal(t, "compliant", rep.Compliance)
 	assert.Equal(t, statusSuite{Installed: "26.12.1"}, rep.Suite)
 	assert.Equal(t, statusCloud{State: "linked", KeyStorage: "keychain"}, rep.Cloud)
+	assert.Equal(t, &endpointIdentity{ID: "box-1", Source: "user-cloud-file"}, rep.Endpoint)
 	assert.Equal(t, []statusUseCase{
 		{ID: "packages", Tool: "pmg", State: "ready"},
 		{ID: "inventory", Tool: "vet", State: "ready"},
@@ -265,6 +270,7 @@ func TestSetupStatusReportsADegradedSetupWithExitCode10(t *testing.T) {
 		name         string
 		pmg          string
 		jobInstalled bool
+		noMachineID  bool
 		wantUseCase  statusUseCase
 		wantIssues   []string
 	}{
@@ -280,11 +286,22 @@ func TestSetupStatusReportsADegradedSetupWithExitCode10(t *testing.T) {
 			wantUseCase: statusUseCase{ID: "inventory", Tool: "vet", State: "ready"},
 			wantIssues:  []string{"TOOL_REVOKED"},
 		},
+		{
+			// pmg and vet cannot sync with no endpoint.
+			name: "nothing names the endpoint and the host has no machine id", pmg: "0.38.0", jobInstalled: true, noMachineID: true,
+			wantUseCase: statusUseCase{ID: "inventory", Tool: "vet", State: "ready"},
+			wantIssues:  []string{"ENDPOINT_ID_REQUIRED"},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newStatusHarness(t, statusJobs{installed: tc.jobInstalled}, cloud.KeyStorageKeychain)
 			h.setUp(t, tc.pmg, allUseCases())
+			if tc.noMachineID {
+				h.svc.endpoint.identity = func(string) endpointsync.EndpointIdentityResolver {
+					return fakeResolver{err: endpointsync.ErrNoMachineID}
+				}
+			}
 
 			rep, err := h.svc.run(context.Background())
 

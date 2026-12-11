@@ -57,6 +57,7 @@ type statusService struct {
 	setup      *toolsetup.Service
 	mode       func() (managed.Status, error)
 	keyStorage func() (cloud.KeyStorage, error)
+	endpoint   endpointResolver
 	agents     []agent.Agent
 	recordPath string
 }
@@ -108,6 +109,7 @@ type statusReport struct {
 	Config       statusConfig      `json:"config"`
 	Suite        statusSuite       `json:"suite"`
 	Cloud        statusCloud       `json:"cloud"`
+	Endpoint     *endpointIdentity `json:"endpoint,omitempty"`
 	UseCases     []statusUseCase   `json:"use_cases"`
 	CLIUpdate    *toolupdate.State `json:"cli_update,omitempty"`
 	Tools        []statusTool      `json:"tools"`
@@ -150,6 +152,9 @@ func (s *statusService) run(ctx context.Context) (*statusReport, error) {
 	if st.Mode == managed.ModeUser && setupRan && rec.Cloud != "" {
 		s.cloud(rep, rec)
 	}
+	if err := s.endpointState(rep); err != nil {
+		return nil, err
+	}
 	if err := s.useCases(ctx, rep, rec); err != nil {
 		return nil, err
 	}
@@ -164,6 +169,23 @@ func (s *statusService) run(ctx context.Context) (*statusReport, error) {
 }
 
 const repairCommand = "safedep setup install"
+
+// pmg and vet cannot sync, and the MCP entries cannot name the endpoint, when
+// the endpoint does not resolve. The setup is then degraded.
+func (s *statusService) endpointState(rep *statusReport) error {
+	id, err := s.endpoint.resolve("")
+	var refusal *account.Refusal
+	if errors.As(err, &refusal) {
+		rep.Issues = append(rep.Issues, statusIssue{Code: refusal.Issue, Detail: refusal.Message,
+			Fix: repairCommand + " --endpoint-id <name>", compliance: complianceDegraded})
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	rep.Endpoint = &id
+	return nil
+}
 
 func (s *statusService) cloud(rep *statusReport, rec setuprecord.Record) {
 	rep.Cloud.State = rec.Cloud

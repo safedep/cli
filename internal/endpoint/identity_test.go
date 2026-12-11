@@ -103,3 +103,19 @@ func TestIdentityHeaderValue(t *testing.T) {
 		assert.Equal(t, a, b)
 	})
 }
+
+// The MCP header must name the same endpoint as the other SafeDep tools. In a container
+// with no machine id, SAFEDEP_ENDPOINT_ID is the fix that the error names, so
+// the CLI must read it.
+func TestMCPConfigNamesTheEndpointFromSafeDepEndpointID(t *testing.T) {
+	t.Setenv("SAFEDEP_ENDPOINT_ID", "runner-7")
+
+	cfg, err := BuildMCPConfig(DefaultMCPServerURL, "k", "t", IdentityResolver())
+	require.NoError(t, err)
+
+	raw, err := base64.StdEncoding.DecodeString(cfg.Headers["X-Endpoint-ID"])
+	require.NoError(t, err)
+	var decoded controltowerv1.EndpointIdentity
+	require.NoError(t, proto.Unmarshal(raw, &decoded))
+	assert.Equal(t, "runner-7", decoded.GetIdentifier())
+}

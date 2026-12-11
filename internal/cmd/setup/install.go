@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/safedep/dry/cloud"
-	"github.com/safedep/dry/cloud/endpointsync"
 	"github.com/safedep/dry/tui/prompt"
 	"github.com/safedep/dry/tui/table"
 	"github.com/spf13/cobra"
@@ -45,7 +44,7 @@ func installCmd(a *app.App) *cobra.Command {
 				keyStorage:  func() (cloud.KeyStorage, error) { return cloudmode.CheckKeyStorage(a.InsecureKeychainFallback()) },
 				accountDeps: func() (account.Deps, error) { return account.NewDeps(a, os.Stdin) },
 				agents:      agent.NewRegistry(),
-				resolver:    endpointsync.NewEndpointIdentityResolver(),
+				resolver:    endpoint.IdentityResolver(),
 				mcpURL:      endpoint.DefaultMCPServerURL,
 				interactive: clitui.IsInteractive() && clitui.StderrIsTerminal(),
 				confirm: func(r *installReport) (bool, error) {

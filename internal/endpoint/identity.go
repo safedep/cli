@@ -6,6 +6,7 @@ import (
 
 	"github.com/safedep/cli/internal/agent"
 	"github.com/safedep/dry/cloud/endpointsync"
+	"github.com/safedep/dry/environment"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -14,9 +15,16 @@ import (
 // a single constant prevents drift between the two commands.
 const DefaultMCPServerURL = "https://mcp.safedep.io/model-context-protocol/threats/v1/mcp"
 
+// IdentityResolver returns the identity of this endpoint, the same one that
+// the other SafeDep tools send. SAFEDEP_ENDPOINT_ID, a CI job or a Kubernetes
+// Pod names the endpoint before the machine id does, so a container with no
+// machine id can still set up MCP.
+func IdentityResolver() endpointsync.EndpointIdentityResolver {
+	return endpointsync.NewDefaultEndpointIdentityResolver("", environment.Detect())
+}
+
 // IdentityHeaderValue returns the X-Endpoint-ID header value for the current
-// machine: base64(proto.Marshal(EndpointIdentity)). The identity is derived
-// from the machine's stable hardware UUID and hostname; it does not require
+// machine: base64(proto.Marshal(EndpointIdentity)). It does not require
 // backend registration.
 func IdentityHeaderValue(resolver endpointsync.EndpointIdentityResolver) (string, error) {
 	identity, err := resolver.Resolve()

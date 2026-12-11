@@ -3,7 +3,7 @@ package mcp
 import (
 	"github.com/safedep/cli/internal/agent"
 	"github.com/safedep/cli/internal/app"
-	"github.com/safedep/dry/cloud/endpointsync"
+	"github.com/safedep/cli/internal/endpoint"
 	"github.com/spf13/cobra"
 )
 
@@ -20,7 +20,7 @@ func uninstallCmd(a *app.App) *cobra.Command {
 		Long: "Remove the SafeDep MCP server entry from the configuration files of all AI " +
 			"coding agents detected on this machine. Does not require authentication.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			svc := newMCPService(agent.NewRegistry(), endpointsync.NewEndpointIdentityResolver())
+			svc := newMCPService(agent.NewRegistry(), endpoint.IdentityResolver())
 
 			return svc.uninstall(uninstallInput(flags))
 		},

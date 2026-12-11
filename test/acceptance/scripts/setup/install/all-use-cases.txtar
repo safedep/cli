@@ -1,8 +1,9 @@
 # guarantee: setup install --yes with a stored API key sets up packages,
 # inventory and mcp with no root. setup status is compliant. pmg and vet run
-# from the link folder, and pmg has the SafeDep Cloud connection on. With no
-# per-user scheduler, as on a Linux CI runner, the next steps name the command
-# that enables the daily job, and setup status reports the job as missing.
+# from the link folder, and pmg has the SafeDep Cloud connection on. Where the
+# per-user scheduler cannot run the job of the script, as on Linux with the
+# home of the script, the next steps name the command that enables the daily
+# job, and setup status reports the job as missing.
 
 [!cloud] skip 'no SafeDep Cloud key'
 mkdir $HOME/.claude
@@ -11,8 +12,6 @@ exec safedep setup install --yes --insecure-keychain-fallback -o json
 stdout '"applied": true'
 stdout '"id": "mcp"'
 [!jobscheduler] stdout 'systemctl --user'
-# The actions of the daily task show in the log when setup status disagrees.
-[windows] exec powershell -NoProfile -Command 'Get-ScheduledTask -TaskPath \SafeDep\ | Select-Object -ExpandProperty Actions | Format-List Execute, Arguments'
 [jobscheduler] exec safedep setup status -o json
 [jobscheduler] stdout '"compliance": "compliant"'
 [!jobscheduler] ! exec safedep setup status -o json

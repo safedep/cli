@@ -81,6 +81,10 @@ func TestAcceptance(t *testing.T) {
 
 type harness struct {
 	bin string
+	// serial runs one script at a time. The daily job of inventory is one job
+	// for each OS user, whatever the home or the profile, so two scripts that
+	// set up at once replace or remove each other's job.
+	serial sync.Mutex
 	// envs holds the env of each script by its work folder, so that a command
 	// and the teardown run the binary as the script does.
 	envs sync.Map
@@ -90,6 +94,9 @@ type harness struct {
 // the script set up when it ends, also when it fails. SafeDep Cloud sees the
 // runners as a fixed set of endpoints, one for each OS and architecture.
 func (h *harness) setup(env *testscript.Env) error {
+	h.serial.Lock()
+	// Defers run last first, so the lock is free only after the teardown.
+	env.Defer(h.serial.Unlock)
 	home := filepath.Join(env.WorkDir, "home")
 	if err := isolateHome(env, home); err != nil {
 		return err

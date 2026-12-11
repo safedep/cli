@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/tui/icon"
@@ -47,10 +49,17 @@ func (u useCaseRow) summary() string {
 		return u.Action + " " + strings.Join(u.Agents, ", ")
 	case u.Action == toolinstall.ChangeUpdate || u.Action == toolinstall.ChangeDowngrade:
 		return fmt.Sprintf("%s %s %s to %s", u.Action, u.Tool, u.From, u.Version)
-	case u.Action == toolinstall.ChangeNone:
-		return fmt.Sprintf("keep %s %s", u.Tool, u.Version)
 	}
-	return fmt.Sprintf("%s %s %s", u.Action, u.Tool, u.Version)
+	return fmt.Sprintf("%s %s %s", u.actionLabel(), u.Tool, u.Version)
+}
+
+// actionLabel is the action that a person reads. A tool that stays at its
+// version is kept, and its setup steps still run.
+func (u useCaseRow) actionLabel() string {
+	if u.Action == toolinstall.ChangeNone {
+		return "keep"
+	}
+	return u.Action
 }
 
 type installReport struct {
@@ -125,7 +134,7 @@ func (r *installReport) renderResult() string {
 		if u.Reason != "" {
 			outcome += " (" + u.Reason + ")"
 		}
-		rows = append(rows, []string{u.ID, detail, u.Action, outcome})
+		rows = append(rows, []string{u.ID, detail, u.actionLabel(), outcome})
 		if u.Error != "" {
 			notes = append(notes, style.Error(e(u.ID+" failed: "+u.Error)))
 		}
@@ -136,7 +145,7 @@ func (r *installReport) renderResult() string {
 		facts = append(facts, "suite "+r.Suite)
 	}
 	if r.Account != nil {
-		facts = append(facts, "tenant "+r.Account.Tenant, "SafeDep Cloud "+r.Account.Cloud)
+		facts = append(facts, "tenant "+r.Account.Tenant, "SafeDep Cloud "+cloudStateLabel(r.Account.Cloud))
 		for _, issue := range r.Account.Issues {
 			notes = append(notes, style.Warning(e(issue.Message)))
 		}
@@ -158,9 +167,12 @@ func (r *installReport) renderResult() string {
 	return strings.Join(parts, "\n")
 }
 
+// bulleted starts each item with a capital letter, so the step texts read
+// like the account lines.
 func bulleted(text string) string {
 	ic, _ := theme.Default().Icons().Get(icon.KeyBullet)
-	return "  " + ic.Resolve(output.CurrentMode()) + " " + text
+	first, size := utf8.DecodeRuneInString(text)
+	return "  " + ic.Resolve(output.CurrentMode()) + " " + string(unicode.ToUpper(first)) + text[size:]
 }
 
 func (r *installReport) RenderPlain() string {

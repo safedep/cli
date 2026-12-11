@@ -94,8 +94,10 @@ func (r *statusReport) RenderJSON() ([]byte, error) {
 	return json.MarshalIndent(r, "", "  ")
 }
 
-func (r *statusReport) cloudLabel() string {
-	return strings.ReplaceAll(r.Cloud.State, "-", " ")
+// cloudStateLabel is a cloud state of the setup record as a person reads it,
+// as in "not in plan".
+func cloudStateLabel(state string) string {
+	return strings.ReplaceAll(state, "-", " ")
 }
 
 func (r *statusReport) modeLabel() string {
@@ -126,7 +128,7 @@ func (r *statusReport) RenderTable() string {
 		Field("Mode", e(r.modeLabel())).
 		FieldIf(r.Config.Tenant != "", "Tenant", e(r.Config.Tenant)).
 		Field("Base suite", e(cloudpolicy.EmptyDash(r.Suite.Installed))).
-		Field("Cloud", e(r.cloudLabel())).
+		Field("Cloud", e(cloudStateLabel(r.Cloud.State))).
 		Field("Key storage", e(r.Cloud.KeyStorage)).
 		FieldIf(r.CLIUpdate != nil, "CLI", e(r.cliLabel()))
 	parts := []string{p.Render()}

@@ -42,7 +42,7 @@ func linkAPIKey(ctx context.Context, in Input, deps Deps, key cliauth.APIKeyInpu
 		}
 		return nil, fmt.Errorf("account: verify the stored API key: %w", err)
 	}
-	accepted, err := deps.Prompts.Confirm(nil)
+	accepted, err := deps.Prompts.Confirm([]string{tenantPlanLine(key.Tenant)})
 	if err != nil {
 		return nil, err
 	}

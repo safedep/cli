@@ -25,6 +25,7 @@ import (
 	"github.com/safedep/cli/internal/toolowner"
 	"github.com/safedep/cli/internal/toolrelease"
 	"github.com/safedep/cli/internal/toolsetup"
+	clitui "github.com/safedep/cli/internal/tui"
 )
 
 const (
@@ -36,6 +37,9 @@ const (
 	outcomeDone    = "done"
 	outcomeFailed  = "failed"
 	outcomeSkipped = "skipped"
+
+	reasonWithout = "named in --without"
+	reasonNoAgent = "no AI agent found"
 
 	issueConfirmationRequired = "CONFIRMATION_REQUIRED"
 	issuePlanDeclined         = "PLAN_DECLINED"
@@ -103,7 +107,7 @@ func planUseCases(without []string) ([]useCaseRow, error) {
 	for _, uc := range append(toolsetup.UseCases(), toolsetup.UseCase{ID: useCaseMCP}) {
 		row := useCaseRow{ID: uc.ID, Tool: uc.Tool, Steps: []string{}, Agents: []string{}}
 		if slices.Contains(without, uc.ID) {
-			row.Action, row.Outcome, row.Reason = actionSkip, outcomeSkipped, "--without"
+			row.Action, row.Outcome, row.Reason = actionSkip, outcomeSkipped, reasonWithout
 		}
 		rows = append(rows, row)
 	}
@@ -165,9 +169,10 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 			return true, nil
 		}
 		// The flow asks again only after the person accepted the plan, and
-		// only for the lines that the tenant adds, such as the trial.
+		// only for the lines that the tenant adds, such as the trial. A no
+		// stops the setup, so the question says so.
 		if shown {
-			return s.ask(strings.Join(lines, ". ") + "?")
+			return s.ask(clitui.EscapeLine(strings.Join(lines, ". ")) + " and continue the setup?")
 		}
 		shown = true
 		return s.confirm(rep)
@@ -225,7 +230,11 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 	if len(failed) > 0 {
 		return rep, fmt.Errorf("setup install: use cases failed: %s", strings.Join(failed, ", "))
 	}
-	flow.Done("SafeDep is set up for this user")
+	if len(acct.Issues) > 0 {
+		tui.Warning("SafeDep is set up for this user, with the account warnings below")
+	} else {
+		flow.Done("SafeDep is set up for this user")
+	}
 	return rep, nil
 }
 
@@ -295,7 +304,7 @@ func (s *installService) planMCP(rep *installReport) {
 		}
 	}
 	if len(row.Agents) == 0 {
-		row.Action, row.Outcome, row.Reason = actionSkip, outcomeSkipped, "no AI agent found"
+		row.Action, row.Outcome, row.Reason = actionSkip, outcomeSkipped, reasonNoAgent
 		return
 	}
 	row.Action = actionConfigure
@@ -367,6 +376,16 @@ func (s *installService) writeRecord(rep *installReport, storage cloud.KeyStorag
 		case outcomeFailed:
 			rec.UseCases = appendNew(rec.UseCases, row.ID)
 			rec.FailedUseCases = appendNew(rec.FailedUseCases, row.ID)
+		case outcomeSkipped:
+			// With no AI agent, a run has nothing to repair. An earlier failure
+			// must not stay, or setup status names a fix that skips the use case.
+			if row.Reason == reasonNoAgent {
+				isRow := func(id string) bool { return id == row.ID }
+				rec.FailedUseCases = slices.DeleteFunc(rec.FailedUseCases, isRow)
+				if len(rec.MCPEntries) == 0 {
+					rec.UseCases = slices.DeleteFunc(rec.UseCases, isRow)
+				}
+			}
 		}
 		// A use case that this run skipped keeps the profile of the run that set it up.
 		if (row.Outcome == outcomeDone || row.Outcome == outcomeFailed) && toolsetup.UsesProfile(row.ID) {

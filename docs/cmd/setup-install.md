@@ -28,7 +28,7 @@ Inherits the root flags `--output` (`table`, `plain`, `json`), `--profile` and
 |----|--------------------------|
 | `packages` | Installs the package guard tool and turns on its cloud connection and its shims. |
 | `inventory` | Installs the inventory tool, runs the first audit and adds a daily audit job. Both audits name the credential profile of the run with `--profile`, so the job uses the same tenant when the scheduler starts it. The setup record keeps the profile. |
-| `mcp` | Adds the SafeDep MCP server to the config file of each AI agent on the machine, as [`safedep setup mcp install`](./setup-mcp-install.md) does. With no AI agent on the machine, the plan skips it and the setup record does not name it. |
+| `mcp` | Adds the SafeDep MCP server to the config file of each AI agent on the machine, as [`safedep setup mcp install`](./setup-mcp-install.md) does. With no AI agent on the machine, the plan skips it. That run clears an earlier failure of the use case, and the setup record keeps the use case only while it names an MCP server entry. |
 
 The plan names the tool of each use case. All use cases are on by default.
 
@@ -46,21 +46,24 @@ The plan names the tool of each use case. All use cases are on by default.
 5. It fetches and verifies the tool manifest. Each tool version of the suite must be one that the
    current manifest allows and does not revoke. Otherwise the command refuses with exit code 3 and
    the code `SUITE_NOT_ALLOWED`.
-6. It prints the plan: the sign-in first, a warning when the credential goes in a plaintext file,
-   then the action and the steps of each use case, and why it skips a use case. With `--check` it
-   stops here. Without a terminal and without `--yes`, as in agent mode, it prints the plan and
-   stops with exit code 3 and the code `CONFIRMATION_REQUIRED`.
-   With `--yes` or `--check`, the command asks no question, also at a terminal.
+6. It builds the plan: a warning when the credential goes in a plaintext file, the action and the
+   steps of each use case, and why it skips a use case. With `--check` it prints the plan and stops
+   here. Without a terminal and without `--yes`, as in agent mode, it prints the plan and stops with
+   exit code 3 and the code `CONFIRMATION_REQUIRED`. These two plans have no account lines, because
+   the command reads the account only in the next step. With `--yes` or `--check`, the command asks
+   no question, also at a terminal.
 7. It signs you in. It uses the stored sign-in when it is complete. Otherwise it starts the device
    code sign-in, which needs a terminal. Without a terminal, it uses the API key that
    `safedep auth login --api-key` stored. See [Authentication](#authentication). A new account
-   creates its tenant on the same page. Before a
-   new sign-in, the plan has the line `Sign in to SafeDep Cloud` and you accept it first. When you do
-   not accept it, the command exits with code 3 and the code `PLAN_DECLINED`.
+   creates its tenant on the same page. At a terminal, the plan that you accept starts with the
+   account lines: the line `Use the SafeDep Cloud tenant <tenant>` for a stored sign-in or API key,
+   or the line `Sign in to SafeDep Cloud` before a new sign-in, then the trial when the plan has
+   one. When you do not accept it, the command exits with code 3 and the code `PLAN_DECLINED`.
 8. A tenant with no subscription gets the trial when you accept the plan at a terminal. Without a
    terminal, the trial starts only with `--start-trial` and the billing flags. A tenant whose trial
    ended, or a person who is not an Owner, gets no trial. The next steps name the command to run.
-   After a new sign-in, the command asks again only for the trial.
+   After a new sign-in, the command asks again only for the trial. A no stops the setup, as step 9
+   says.
 9. A step that stops the command after a new sign-in, such as a trial that you do not accept or a
    missing billing flag, gives exit code 1. The sign-in, and a new tenant, stay. The message says so.
    The code is `SIGN_IN_KEPT`, or the code of the check that stopped the command, such as

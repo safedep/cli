@@ -166,6 +166,7 @@ func newHarness(t *testing.T, jobs toolsetup.JobScheduler) *harness {
 		resolver:   fakeResolver{},
 		mcpURL:     "https://mcp.example.test/v1",
 		confirm:    func(*installReport) (bool, error) { return false, errors.New("no person can answer") },
+		ask:        func(string) (bool, error) { return false, errors.New("no person can answer") },
 		recordPath: setuprecord.Path(layout),
 		command:    "safedep setup install",
 		profile:    "work",
@@ -520,7 +521,7 @@ func TestSetupInstallLinksTheTenantOfTheStoredAPIKeyOnlyWithoutASignIn(t *testin
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantAccount, rep.Account)
-			assert.Empty(t, rep.AccountPlan)
+			assert.Equal(t, []string{"Use the SafeDep Cloud tenant " + acme}, rep.AccountPlan, "no sign-in in the plan")
 			assert.Contains(t, h.cloudFile(t), "tenant: "+acme)
 			assert.Contains(t, readFile(t, filepath.Join(h.home, ".claude.json")), "Bearer sk-acme")
 			rec, err := setuprecord.Read(h.svc.recordPath)
@@ -682,10 +683,13 @@ func TestSetupInstallRecordsOnlyTheMCPEntriesThatItWrote(t *testing.T) {
 }
 
 // With no AI agent there is nothing to configure. A use case recorded as done
-// would show as ready in setup status.
+// would show as ready in setup status. An earlier failure must clear, because
+// setup status names setup install as its fix.
 func TestSetupInstallSkipsTheMCPServerWithNoAIAgent(t *testing.T) {
 	h := newHarness(t, expectDailyJob(t))
 	h.svc.agents = []agent.Agent{&fakeAgent{name: "claude-code", undetected: true}}
+	require.NoError(t, setuprecord.Write(h.svc.recordPath, setuprecord.Record{
+		UseCases: []string{"mcp"}, FailedUseCases: []string{"mcp"}}))
 
 	rep, err := h.svc.run(context.Background(), installInput{Yes: true})
 
@@ -695,6 +699,7 @@ func TestSetupInstallSkipsTheMCPServerWithNoAIAgent(t *testing.T) {
 	rec, err := setuprecord.Read(h.svc.recordPath)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"packages", "inventory"}, rec.UseCases)
+	assert.Empty(t, rec.FailedUseCases)
 	assert.Empty(t, rec.MCPEntries)
 }
 
@@ -716,7 +721,7 @@ func TestSetupInstallAtATerminalShowsThePlanOnce(t *testing.T) {
 			name:          "a trial after the sign-in",
 			acceptPlan:    true,
 			wantCode:      account.IssueSignInKept,
-			wantQuestions: []string{"Start the 30-day SafeDep trial for " + acme + "?"},
+			wantQuestions: []string{"Start the 30-day SafeDep trial for " + acme + " and continue the setup?"},
 		},
 	}
 	for _, tc := range tests {

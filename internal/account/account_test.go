@@ -39,6 +39,8 @@ func free() msgv1.SubscriptionAccountStatus {
 func TestEnsure(t *testing.T) {
 	trialLine := []string{"Start the 30-day SafeDep trial for " + acme}
 	signInLine := []string{SignInPlanLine}
+	tenantLine := []string{"Use the SafeDep Cloud tenant " + acme}
+	tenantAndTrialLines := []string{tenantLine[0], trialLine[0]}
 	freeFeatures := []msgv1.Feature{msgv1.Feature_FEATURE_STANDARD_DASHBOARD, msgv1.Feature_FEATURE_TOOL_SYNC}
 	allFeatures := []msgv1.Feature{msgv1.Feature_FEATURE_ENDPOINT_SYNC, msgv1.Feature_FEATURE_POLICY_MANAGEMENT}
 	notInPlan := []string{"PLAN_FEATURE_MISSING endpoint-sync safedep subscription create",
@@ -82,7 +84,7 @@ func TestEnsure(t *testing.T) {
 			tenant: &controlplane.Tenant{Owner: true, Status: msgv1.SubscriptionAccountStatus_SUBSCRIPTION_ACCOUNT_STATUS_ACTIVE,
 				Features: allFeatures},
 			wantResult:   &Result{Tenant: acme, Owner: true, Subscription: "active", Cloud: CloudLinked},
-			wantConfirms: [][]string{nil},
+			wantConfirms: [][]string{tenantLine},
 		},
 		{
 			name:         "an Owner of a tenant with no subscription starts the trial in the plan",
@@ -90,7 +92,7 @@ func TestEnsure(t *testing.T) {
 			stored:       true,
 			tenant:       &controlplane.Tenant{Owner: true, Status: free(), Features: freeFeatures},
 			wantResult:   &Result{Tenant: acme, Owner: true, Subscription: "active-trial", TrialStarted: true, Cloud: CloudLinked},
-			wantConfirms: [][]string{trialLine},
+			wantConfirms: [][]string{tenantAndTrialLines},
 			wantTrials:   []string{acme},
 			wantBilling:  []BillingDetails{fullBilling},
 		},
@@ -114,7 +116,7 @@ func TestEnsure(t *testing.T) {
 			activateErr:  status.Error(codes.AlreadyExists, "trial already used"),
 			wantResult:   &Result{Tenant: acme, Owner: true, Subscription: "free", Cloud: CloudNotInPlan},
 			wantIssues:   append([]string{"TRIAL_USED  safedep subscription create"}, notInPlan...),
-			wantConfirms: [][]string{trialLine},
+			wantConfirms: [][]string{tenantAndTrialLines},
 		},
 		{
 			name:         "a trial that SafeDep Cloud refuses for the role names the Owner command",
@@ -124,7 +126,7 @@ func TestEnsure(t *testing.T) {
 			activateErr:  status.Error(codes.PermissionDenied, "owner role required"),
 			wantResult:   &Result{Tenant: acme, Owner: true, Subscription: "free", Cloud: CloudNotInPlan},
 			wantIssues:   append([]string{"TRIAL_OWNER_REQUIRED  safedep subscription trial enable"}, notInPlan...),
-			wantConfirms: [][]string{trialLine},
+			wantConfirms: [][]string{tenantAndTrialLines},
 		},
 		{
 			name:         "a tenant whose trial ended is not in plan and gets no trial",
@@ -133,7 +135,7 @@ func TestEnsure(t *testing.T) {
 			tenant:       &controlplane.Tenant{Owner: true, Status: free(), TrialUsed: true, Features: freeFeatures},
 			wantResult:   &Result{Tenant: acme, Owner: true, Subscription: "free", Cloud: CloudNotInPlan},
 			wantIssues:   append([]string{"TRIAL_USED  safedep subscription create"}, notInPlan...),
-			wantConfirms: [][]string{nil},
+			wantConfirms: [][]string{tenantLine},
 		},
 		{
 			name:         "a person who is not an Owner gets the Owner command and no trial",
@@ -142,7 +144,7 @@ func TestEnsure(t *testing.T) {
 			tenant:       &controlplane.Tenant{Status: free(), Features: freeFeatures},
 			wantResult:   &Result{Tenant: acme, Subscription: "free", Cloud: CloudNotInPlan},
 			wantIssues:   append([]string{"TRIAL_OWNER_REQUIRED  safedep subscription trial enable"}, notInPlan...),
-			wantConfirms: [][]string{nil},
+			wantConfirms: [][]string{tenantLine},
 		},
 		{
 			name:        "with no terminal and no stored sign-in, the flow refuses and changes nothing",
@@ -156,7 +158,7 @@ func TestEnsure(t *testing.T) {
 			tenant:       &controlplane.Tenant{Owner: true, Status: free(), Features: freeFeatures},
 			wantResult:   &Result{Tenant: acme, Owner: true, Subscription: "free", Cloud: CloudNotInPlan},
 			wantIssues:   append([]string{"TRIAL_NOT_STARTED  --start-trial"}, notInPlan...),
-			wantConfirms: [][]string{nil},
+			wantConfirms: [][]string{tenantLine},
 		},
 		{
 			name:        "--start-trial with no terminal and a missing billing flag refuses before the plan",
@@ -172,7 +174,7 @@ func TestEnsure(t *testing.T) {
 			stored:       true,
 			tenant:       &controlplane.Tenant{Owner: true, Status: free(), Features: freeFeatures},
 			wantResult:   &Result{Tenant: acme, Owner: true, Subscription: "active-trial", TrialStarted: true, Cloud: CloudLinked},
-			wantConfirms: [][]string{trialLine},
+			wantConfirms: [][]string{tenantAndTrialLines},
 			wantTrials:   []string{acme},
 			wantBilling:  []BillingDetails{fullBilling},
 		},
@@ -192,7 +194,7 @@ func TestEnsure(t *testing.T) {
 			late:   true,
 			wantResult: &Result{Tenant: acme, Owner: true, Subscription: "free", TrialStarted: true,
 				Cloud: CloudActivating},
-			wantConfirms: [][]string{trialLine},
+			wantConfirms: [][]string{tenantAndTrialLines},
 			wantTrials:   []string{acme},
 		},
 		{
@@ -202,7 +204,7 @@ func TestEnsure(t *testing.T) {
 			tenant:       &controlplane.Tenant{Owner: true, Status: free(), Features: freeFeatures},
 			declineAt:    1,
 			wantErr:      ErrDeclined,
-			wantConfirms: [][]string{trialLine},
+			wantConfirms: [][]string{tenantAndTrialLines},
 		},
 		{
 			// Nothing changed, so the refusal of the plan is true.
@@ -218,7 +220,7 @@ func TestEnsure(t *testing.T) {
 			keyOnly:      true,
 			wantResult:   &Result{Tenant: acme, Cloud: CloudPlanUnchecked},
 			wantIssues:   []string{"TRIAL_NOT_STARTED  safedep auth login"},
-			wantConfirms: [][]string{nil},
+			wantConfirms: [][]string{tenantLine},
 		},
 		{
 			name:        "with no terminal and only a stored API key, a check that fails on the network links nothing",
@@ -233,7 +235,7 @@ func TestEnsure(t *testing.T) {
 			keyOnly:      true,
 			declineAt:    1,
 			wantErr:      ErrDeclined,
-			wantConfirms: [][]string{nil},
+			wantConfirms: [][]string{tenantLine},
 		},
 		{
 			// The sign-up created a tenant and stored a key, so the error
@@ -264,7 +266,7 @@ func TestEnsure(t *testing.T) {
 			tenant:       &controlplane.Tenant{Owner: true, Status: free(), Features: freeFeatures},
 			writeErr:     errors.New("cloudmode: write cloud.yml: no space left on device"),
 			wantErrText:  "cloudmode: write cloud.yml: no space left on device",
-			wantConfirms: [][]string{trialLine},
+			wantConfirms: [][]string{tenantAndTrialLines},
 		},
 		{
 			// No per-user credential may exist where IT controls the
@@ -282,7 +284,7 @@ func TestEnsure(t *testing.T) {
 			tenant:       &controlplane.Tenant{Owner: true, Status: free(), Features: freeFeatures},
 			billing:      &BillingDetails{Name: "Acme"},
 			wantErrText:  "account: missing billing details: --phone, --country, --city, --postal, --line1",
-			wantConfirms: [][]string{trialLine},
+			wantConfirms: [][]string{tenantAndTrialLines},
 		},
 		{
 			name:         "a billing profile that the billing provider refuses starts no trial",
@@ -291,7 +293,7 @@ func TestEnsure(t *testing.T) {
 			tenant:       &controlplane.Tenant{Owner: true, Status: free(), Features: freeFeatures},
 			refusal:      "invalid postal code",
 			wantErrText:  "account: the billing provider refused the billing profile: invalid postal code",
-			wantConfirms: [][]string{trialLine},
+			wantConfirms: [][]string{tenantAndTrialLines},
 		},
 	}
 

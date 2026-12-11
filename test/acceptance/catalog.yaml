@@ -166,4 +166,4 @@
   tier: P2
   guarantee: The per-user job is enabled and runs one time. With no user session for systemd or launchd, setup status names the command that enables the job.
   labels: [inventory, job, cloud]
-  gap: Waits for the first CI run to show the job sessions of the runners.
+  gap: Not written yet. The job can run on macOS and Windows. The user systemd manager of the Linux runners does not read the home of the script.

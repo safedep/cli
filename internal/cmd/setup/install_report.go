@@ -62,6 +62,28 @@ func (u useCaseRow) actionLabel() string {
 	return u.Action
 }
 
+// endpointPlan is the endpoint of the run and what the run stores.
+type endpointPlan struct {
+	endpointIdentity
+	// StoredID is cloud.endpoint_id of the user cloud file before the run.
+	StoredID string `json:"stored_id,omitempty"`
+	// Store is true when the run writes ID to the user cloud file.
+	Store bool `json:"store"`
+}
+
+// line is the plan line of the endpoint.
+func (p *endpointPlan) line() string {
+	switch {
+	case p.Store && p.StoredID != "":
+		return "Store the endpoint id " + p.ID + " for every SafeDep tool, in place of " + p.StoredID
+	case p.Store:
+		return "Store the endpoint id " + p.ID + " for every SafeDep tool"
+	case p.ID == "":
+		return "Name the endpoint with the host name and machine id"
+	}
+	return "Use the endpoint id " + p.label()
+}
+
 type installReport struct {
 	Check bool `json:"check"`
 	// Applied is false for a plan that changed nothing.
@@ -69,6 +91,7 @@ type installReport struct {
 	Suite   string `json:"suite,omitempty"`
 	// KeyStorage is where the sign-in keeps the credential: keychain or file.
 	KeyStorage  string          `json:"key_storage"`
+	Endpoint    *endpointPlan   `json:"endpoint"`
 	AccountPlan []string        `json:"account_plan,omitempty"`
 	Account     *account.Result `json:"account,omitempty"`
 	UseCases    []useCaseRow    `json:"use_cases"`
@@ -100,6 +123,9 @@ func (r *installReport) renderPlan() string {
 	var acct []string
 	for _, line := range r.AccountPlan {
 		acct = append(acct, bulleted(e(line)))
+	}
+	if r.Endpoint != nil {
+		acct = append(acct, bulleted(e(r.Endpoint.line())))
 	}
 	if r.KeyStorage == string(cloud.KeyStorageFile) {
 		acct = append(acct, "  "+style.Warning("The credential is kept in a plaintext file that only your user can read"))
@@ -146,6 +172,9 @@ func (r *installReport) renderResult() string {
 	}
 	if r.Account != nil {
 		facts = append(facts, "tenant "+r.Account.Tenant, "SafeDep Cloud "+cloudStateLabel(r.Account.Cloud))
+		if r.Endpoint != nil && r.Endpoint.ID != "" {
+			facts = append(facts, "endpoint "+r.Endpoint.ID)
+		}
 		for _, issue := range r.Account.Issues {
 			notes = append(notes, style.Warning(e(issue.Message)))
 		}
@@ -181,6 +210,9 @@ func (r *installReport) RenderPlain() string {
 	b.WriteString(clitui.PlainRow("applied", fmt.Sprint(r.Applied)) + "\n")
 	b.WriteString(clitui.PlainRow("suite", r.Suite) + "\n")
 	b.WriteString(clitui.PlainRow("key_storage", r.KeyStorage) + "\n")
+	if r.Endpoint != nil {
+		b.WriteString(clitui.PlainRow("endpoint", r.Endpoint.ID, r.Endpoint.Source, r.Endpoint.StoredID, fmt.Sprint(r.Endpoint.Store)) + "\n")
+	}
 	for _, line := range r.AccountPlan {
 		b.WriteString(clitui.PlainRow("account_plan", line) + "\n")
 	}

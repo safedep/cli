@@ -16,6 +16,7 @@ import (
 	msgv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/controltower/v1"
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/cloud/endpointsync"
+	"github.com/safedep/dry/environment"
 	"github.com/safedep/dry/release/schema"
 	"github.com/safedep/dry/tui/output"
 	"github.com/safedep/dry/usefulerror"
@@ -71,14 +72,32 @@ func (f *fakeRunner) Run(_ context.Context, c orchestrator.Command) (orchestrato
 	return orchestrator.Result{}, nil
 }
 
-type fakeResolver struct{ err error }
+// fakeResolver stands in for the identity of an endpoint id. The identity of
+// an empty id would read the machine id of the host.
+type fakeResolver struct {
+	id  string
+	err error
+}
 
 func (r fakeResolver) Resolve() (*msgv1.EndpointIdentity, error) {
-	if r.err != nil {
+	switch {
+	case r.err != nil:
 		return nil, r.err
+	case r.id == "":
+		return &msgv1.EndpointIdentity{Identifier: "laptop", MachineId: "machine-1"}, nil
 	}
-	return &msgv1.EndpointIdentity{Identifier: "laptop", MachineId: "machine-1"}, nil
+	return &msgv1.EndpointIdentity{Identifier: r.id, MachineId: "machine-" + r.id}, nil
 }
+
+func fakeIdentity(id string) endpointsync.EndpointIdentityResolver { return fakeResolver{id: id} }
+
+type fixedHost struct {
+	kind environment.HostKind
+	id   string
+}
+
+func (h fixedHost) Kind() environment.HostKind { return h.kind }
+func (h fixedHost) EndpointID() string         { return h.id }
 
 // release publishes tool at version for linux/amd64 and returns its entry in
 // a manifest whose oldest allowed version is that version.
@@ -110,6 +129,7 @@ func newHarness(t *testing.T, jobs toolsetup.JobScheduler) *harness {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv(endpointsync.EndpointIDEnvVar, "")
 	require.NoError(t, os.Mkdir(filepath.Join(home, ".claude"), 0o700))
 
 	h := pkghost.New(t)
@@ -169,7 +189,7 @@ func newHarness(t *testing.T, jobs toolsetup.JobScheduler) *harness {
 			}, nil
 		},
 		agents:     agent.NewRegistry(),
-		resolver:   fakeResolver{},
+		endpoint:   endpointResolver{identity: fakeIdentity},
 		mcpURL:     "https://mcp.example.test/v1",
 		confirm:    func(*installReport) (bool, error) { return false, errors.New("no person can answer") },
 		ask:        func(string) (bool, error) { return false, errors.New("no person can answer") },
@@ -371,13 +391,34 @@ func TestSetupInstallRefusesAndChangesNothing(t *testing.T) {
 		},
 		{
 			name: "an endpoint id that is not valid",
-			prepare: func(t *testing.T, h *harness) {
+			prepare: func(t *testing.T, _ *harness) {
 				t.Setenv(endpointsync.EndpointIDEnvVar, "runner 7")
-				h.svc.resolver = endpoint.IdentityResolver()
 			},
-			in:       installInput{Yes: true},
-			wantCode: issueInvalidEndpointID,
-			wantHelp: endpointsync.EndpointIDEnvVar,
+			in:        installInput{Yes: true},
+			wantCode:  issueInvalidEndpointID,
+			wantHelp:  endpointsync.EndpointIDEnvVar,
+			noRequest: true,
+		},
+		{
+			name:      "an --endpoint-id that is not valid",
+			in:        installInput{Yes: true, EndpointID: "box 1"},
+			wantCode:  issueInvalidEndpointID,
+			wantHelp:  "--endpoint-id",
+			noRequest: true,
+		},
+		{
+			// pmg and vet cannot sync with no endpoint, so the run must not
+			// install them and fail later.
+			name: "a host that nothing names and that has no machine id",
+			prepare: func(_ *testing.T, h *harness) {
+				h.svc.endpoint.identity = func(string) endpointsync.EndpointIdentityResolver {
+					return fakeResolver{err: fmt.Errorf("%w: open /etc/machine-id: no such file or directory", endpointsync.ErrNoMachineID)}
+				}
+			},
+			in:        installInput{Yes: true},
+			wantCode:  issueEndpointIDRequired,
+			wantHelp:  "--endpoint-id",
+			noRequest: true,
 		},
 		{
 			name: "a stored API key that SafeDep Cloud rejects",
@@ -698,62 +739,85 @@ func TestSetupInstallRecordsOnlyTheMCPEntriesThatItWrote(t *testing.T) {
 	assert.Equal(t, own, readFile(t, claudeJSON))
 }
 
-// A use case that the run cannot set up shows why in the plan, before the
-// sign-in, and gets no MCP entry. With no AI agent there is nothing to repair,
-// so an earlier failure clears, because setup status names setup install as
-// its fix. With no machine id each entry would fail after the sign-in, and
-// SAFEDEP_ENDPOINT_ID names the endpoint instead.
-func TestSetupInstallSkipsTheMCPServerWhenItCannotSetItUp(t *testing.T) {
+// With no AI agent there is nothing to configure. A use case recorded as done
+// would show as ready in setup status. An earlier failure must clear, because
+// setup status names setup install as its fix.
+func TestSetupInstallSkipsTheMCPServerWithNoAIAgent(t *testing.T) {
+	h := newHarness(t, expectDailyJob(t))
+	h.svc.agents = []agent.Agent{&fakeAgent{name: "claude-code", undetected: true}}
+	require.NoError(t, setuprecord.Write(h.svc.recordPath, setuprecord.Record{
+		UseCases: []string{"mcp"}, FailedUseCases: []string{"mcp"}}))
+
+	rep, err := h.svc.run(context.Background(), installInput{Yes: true})
+
+	require.NoError(t, err)
+	assert.Equal(t, useCaseRow{ID: "mcp", Action: actionSkip, Reason: "no AI agent found", Outcome: outcomeSkipped,
+		Steps: []string{}, Agents: []string{}}, rep.UseCases[2])
+	assert.NoFileExists(t, filepath.Join(h.home, ".claude.json"))
+	rec, err := setuprecord.Read(h.svc.recordPath)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"packages", "inventory"}, rec.UseCases)
+	assert.Empty(t, rec.FailedUseCases)
+	assert.Empty(t, rec.MCPEntries)
+}
+
+// Every tool of the user, and the daily job that a scheduler starts with no
+// SAFEDEP_ENDPOINT_ID, must name the same endpoint as the MCP entries. The
+// run stores the id that the person chose. A CI job names the endpoint again
+// on each run, so the run does not store its id.
+func TestSetupInstallStoresTheEndpointIDThatThePersonChose(t *testing.T) {
+	ciHost := fixedHost{kind: environment.HostKindCI, id: "gh:safedep/cli"}
 	tests := []struct {
-		name         string
-		prepare      func(h *harness)
-		wantRow      useCaseRow
-		wantUseCases []string
-		wantFailed   []string
-		wantNext     string
+		name       string
+		stored     string
+		variable   string
+		endpointID string
+		hosts      []environment.Host
+		want       endpointPlan
+		wantStored string
 	}{
 		{
-			name: "no AI agent",
-			prepare: func(h *harness) {
-				h.svc.agents = []agent.Agent{&fakeAgent{name: "claude-code", undetected: true}}
-			},
-			wantRow: useCaseRow{ID: "mcp", Action: actionSkip, Reason: "no AI agent found", Outcome: outcomeSkipped,
-				Steps: []string{}, Agents: []string{}},
-			wantUseCases: []string{"packages", "inventory"},
+			name: "--endpoint-id replaces the stored id", stored: "box-1", variable: "box-3", endpointID: "box-2",
+			want:       endpointPlan{endpointIdentity: endpointIdentity{ID: "box-2", Source: "tool"}, StoredID: "box-1", Store: true},
+			wantStored: "box-2",
 		},
 		{
-			name: "no machine id",
-			prepare: func(h *harness) {
-				h.svc.resolver = fakeResolver{err: fmt.Errorf("%w: open /etc/machine-id: no such file or directory",
-					endpointsync.ErrNoMachineID)}
-			},
-			wantRow: useCaseRow{ID: "mcp", Action: actionSkip, Reason: "no machine id: set SAFEDEP_ENDPOINT_ID",
-				Outcome: outcomeSkipped, Steps: []string{}, Agents: []string{"claude-code"}},
-			wantUseCases: []string{"packages", "inventory", "mcp"},
-			wantFailed:   []string{"mcp"},
-			wantNext:     "Set SAFEDEP_ENDPOINT_ID to the name of this endpoint, then run safedep setup install",
+			name: "SAFEDEP_ENDPOINT_ID is stored", variable: "box-3",
+			want:       endpointPlan{endpointIdentity: endpointIdentity{ID: "box-3", Source: "variable"}, Store: true},
+			wantStored: "box-3",
+		},
+		{
+			name: "the stored id wins over a CI job and stays", stored: "box-1", hosts: []environment.Host{ciHost},
+			want:       endpointPlan{endpointIdentity: endpointIdentity{ID: "box-1", Source: "user-cloud-file"}, StoredID: "box-1"},
+			wantStored: "box-1",
+		},
+		{
+			name: "the id of a CI job is not stored", hosts: []environment.Host{ciHost},
+			want: endpointPlan{endpointIdentity: endpointIdentity{ID: "gh:safedep/cli", Source: "ci"}},
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t, expectDailyJob(t))
-			tc.prepare(h)
-			require.NoError(t, setuprecord.Write(h.svc.recordPath, setuprecord.Record{
-				UseCases: []string{"mcp"}, FailedUseCases: []string{"mcp"}}))
-
-			rep, err := h.svc.run(context.Background(), installInput{Yes: true})
-
-			require.NoError(t, err)
-			assert.Equal(t, tc.wantRow, rep.UseCases[2])
-			if tc.wantNext != "" {
-				assert.Contains(t, rep.Next, tc.wantNext)
+			if tc.stored != "" {
+				require.NoError(t, cloud.WriteUserCloudEndpointID(tc.stored))
 			}
-			assert.NoFileExists(t, filepath.Join(h.home, ".claude.json"))
-			rec, err := setuprecord.Read(h.svc.recordPath)
+			t.Setenv(endpointsync.EndpointIDEnvVar, tc.variable)
+			if tc.hosts != nil {
+				h.svc.endpoint.env = environment.New(tc.hosts...)
+			}
+
+			rep, err := h.svc.run(context.Background(), installInput{Yes: true, EndpointID: tc.endpointID})
+
 			require.NoError(t, err)
-			assert.Equal(t, tc.wantUseCases, rec.UseCases)
-			assert.ElementsMatch(t, tc.wantFailed, rec.FailedUseCases)
-			assert.Empty(t, rec.MCPEntries)
+			assert.Equal(t, &tc.want, rep.Endpoint)
+			f, err := cloud.ReadUserCloudFile()
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantStored, f.EndpointID)
+			assert.Equal(t, acme, f.Tenant)
+			header, err := endpoint.IdentityHeaderValue(fakeResolver{id: tc.want.ID})
+			require.NoError(t, err)
+			assert.Contains(t, readFile(t, filepath.Join(h.home, ".claude.json")), header, "the MCP entry names the endpoint")
 		})
 	}
 }

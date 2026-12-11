@@ -101,6 +101,11 @@ func (h *harness) setup(env *testscript.Env) error {
 	if err := isolateHome(env, home); err != nil {
 		return err
 	}
+	if runtime.GOOS == "darwin" {
+		if err := isolateMacKeychain(env, home); err != nil {
+			return err
+		}
+	}
 	// HOST_PATH has no copy of safedep, for a script that installs the CLI
 	// itself.
 	env.Setenv("HOST_PATH", env.Getenv("PATH"))
@@ -159,6 +164,40 @@ func isolateHome(env *testscript.Env, home string) error {
 	forwardEnv(env, "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "SystemDrive", "SystemRoot", "windir", "PATHEXT", "ComSpec", "USERNAME",
 		"PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432")
 	return nil
+}
+
+// isolateMacKeychain gives the script an unlocked keychain in its own home.
+// go-keyring stores a secret with /usr/bin/security, which looks for the
+// keychain of the home. With no keychain there, security opens a dialog to
+// create one, and on a runner the dialog waits for ever.
+func isolateMacKeychain(env *testscript.Env, home string) error {
+	kc := filepath.Join(home, "Library", "Keychains", "acceptance.keychain-db")
+	if err := os.MkdirAll(filepath.Dir(kc), 0o700); err != nil {
+		return err
+	}
+	for _, args := range [][]string{
+		{"create-keychain", "-p", "", kc},
+		{"set-keychain-settings", kc},
+		{"unlock-keychain", "-p", "", kc},
+		{"list-keychains", "-d", "user", "-s", kc},
+		{"default-keychain", "-d", "user", "-s", kc},
+	} {
+		if out, err := runSecurity(env.Vars, args...); err != nil {
+			return fmt.Errorf("security %s: %w\n%s", args[0], err, out)
+		}
+	}
+	env.Defer(func() {
+		if out, err := runSecurity(env.Vars, "delete-keychain", kc); err != nil {
+			env.T().Log(fmt.Sprintf("teardown: security delete-keychain: %v\n%s", err, out))
+		}
+	})
+	return nil
+}
+
+func runSecurity(env []string, args ...string) ([]byte, error) {
+	cmd := exec.Command("/usr/bin/security", args...) //nolint:gosec // a fixed binary with arguments of the harness
+	cmd.Env = env
+	return cmd.CombinedOutput()
 }
 
 // linkDir is the folder where the CLI puts the links of the tools.

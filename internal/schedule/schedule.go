@@ -47,7 +47,8 @@ type State struct {
 	// Paths lists the files of the job that the call found, wrote or removed.
 	Paths []string `json:"paths,omitempty"`
 	// Next is a command that a person runs to finish the change, when the
-	// scheduler refused it.
+	// scheduler refused it, or to start a job that Check found and that the
+	// scheduler cannot start now.
 	Next string `json:"next,omitempty"`
 }
 

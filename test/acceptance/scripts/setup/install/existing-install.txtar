@@ -1,0 +1,21 @@
+# guarantee: with a pmg of another owner on PATH, tool install pmg and setup
+# install refuse with EXISTING_INSTALL, change no file, and print the command
+# that removes that copy.
+
+[!windows] chmod 755 bin/pmg
+env PATH=$WORK${/}bin${:}$PATH
+! exec safedep tool install pmg
+stderr EXISTING_INSTALL
+stderr 'setup remove'
+! exists $LINK_DIR
+
+[!cloud] stop 'no SafeDep Cloud key'
+login
+! exec safedep setup install --yes --insecure-keychain-fallback
+stderr EXISTING_INSTALL
+! exists $LINK_DIR
+
+-- bin/pmg --
+#!/bin/sh
+echo pmg 0.1.0
+-- bin/pmg.exe --

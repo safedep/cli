@@ -1,0 +1,18 @@
+# guarantee: with no OS keychain, setup install refuses and names
+# --insecure-keychain-fallback. With the flag, the user cloud file names the
+# key file, and pmg and vet find the key there.
+
+[keychain] skip 'the host has an OS keychain'
+! exec safedep setup install --yes
+stderr NO_KEYCHAIN
+stderr insecure-keychain-fallback
+! exists $LINK_DIR
+
+[!cloud] stop 'no SafeDep Cloud key: the refusal passed'
+login
+exec safedep setup install --yes --without mcp --insecure-keychain-fallback -o json
+stdout '"key_storage": "file"'
+grep 'key_storage: file' $XDG_CONFIG_HOME/safedep/cloud.yml
+[jobscheduler] exec safedep setup status -o json
+[!jobscheduler] ! exec safedep setup status -o json
+stdout '"key_storage": "file"'

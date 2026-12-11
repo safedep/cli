@@ -1,0 +1,15 @@
+# guarantee: an endpoint id that is not valid, from SAFEDEP_ENDPOINT_ID or
+# --endpoint-id, stops setup install with INVALID_ENDPOINT_ID before the
+# sign-in and the installs.
+
+env SAFEDEP_ENDPOINT_ID='runner 7'
+! exec safedep setup install --yes --insecure-keychain-fallback
+stderr INVALID_ENDPOINT_ID
+stderr SAFEDEP_ENDPOINT_ID
+! exists $LINK_DIR
+
+env SAFEDEP_ENDPOINT_ID=
+! exec safedep setup install --yes --insecure-keychain-fallback --endpoint-id 'runner 7'
+stderr INVALID_ENDPOINT_ID
+stderr 'endpoint-id'
+! exists $LINK_DIR

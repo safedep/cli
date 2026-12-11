@@ -1,0 +1,11 @@
+# guarantee: --without inventory installs no vet and no daily job. setup
+# status shows inventory as off and is compliant.
+
+[!cloud] skip 'no SafeDep Cloud key'
+login
+exec safedep setup install --yes --without inventory --without mcp --insecure-keychain-fallback -o json
+! exists $LINK_DIR${/}vet
+! exists $LINK_DIR${/}vet.exe
+exec safedep setup status -o json
+stdout '"compliance": "compliant"'
+stdout '"id": "inventory",\s*("tool": "vet",\s*)?"state": "off"'

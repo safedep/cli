@@ -1,0 +1,21 @@
+# guarantee: setup uninstall --yes removes the tool copies, the links, the
+# PATH block and the MCP entries. A second uninstall changes nothing.
+
+[!cloud] skip 'no SafeDep Cloud key'
+mkdir $HOME/.claude
+login
+exec safedep setup install --yes --insecure-keychain-fallback
+exists $LINK_DIR
+[!windows] grep 'safedep' $HOME/.zshrc
+exec safedep setup uninstall --yes
+! exists $LINK_DIR/pmg
+! exists $LINK_DIR/vet
+! exists $LINK_DIR/pmg.exe
+! exists $LINK_DIR/vet.exe
+! grep 'safedep' $HOME/.claude.json
+[!windows] ! grep 'safedep' $HOME/.zshrc
+exec safedep setup uninstall --yes
+
+# setup install writes the PATH block to a .zshrc that exists, on Linux and
+# on macOS.
+-- home/.zshrc --

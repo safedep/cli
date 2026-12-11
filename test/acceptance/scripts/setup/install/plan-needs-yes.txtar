@@ -1,0 +1,13 @@
+# guarantee: with no terminal and no --yes, and in agent mode, setup install
+# prints the plan, exits 3 with CONFIRMATION_REQUIRED and changes no file.
+
+mkdir $HOME/.claude
+! exec safedep setup install --insecure-keychain-fallback
+stderr CONFIRMATION_REQUIRED
+! exists $LINK_DIR
+! exists $HOME/.claude.json
+
+env CLAUDECODE=1
+! exec safedep setup install --insecure-keychain-fallback
+stderr CONFIRMATION_REQUIRED
+! exists $LINK_DIR

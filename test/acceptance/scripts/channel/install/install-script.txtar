@@ -1,0 +1,9 @@
+# guarantee: the install script at pkg.safedep.io installs a CLI that runs.
+
+env PATH=$HOST_PATH
+
+[windows] exec powershell -NoProfile -ExecutionPolicy Bypass -Command 'irm https://pkg.safedep.io/cli.ps1 | iex'
+[!windows] exec sh -c 'curl -fsSL https://pkg.safedep.io/cli | sh'
+[windows] exec $LINK_DIR/safedep.exe version
+[!windows] exec $LINK_DIR/safedep version
+stdout 'Version:'

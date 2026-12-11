@@ -1,0 +1,13 @@
+# guarantee: a second setup install changes no receipt, rc file, setup record,
+# agent config or stored endpoint id.
+
+[!cloud] skip 'no SafeDep Cloud key'
+mkdir $HOME/.claude
+login
+exec safedep setup install --yes --insecure-keychain-fallback -o json
+cp $HOME/.claude.json $WORK/claude-first.json
+exec safedep setup install --yes --insecure-keychain-fallback -o json
+stdout '"path_changed": \[\]'
+! stdout '"action": "install"'
+stdout '"store": false'
+cmp $HOME/.claude.json $WORK/claude-first.json

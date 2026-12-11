@@ -149,7 +149,9 @@ func isolateHome(env *testscript.Env, home string) error {
 	env.Setenv("USERPROFILE", home)
 	env.Setenv("APPDATA", roaming)
 	env.Setenv("LOCALAPPDATA", local)
-	forwardEnv(env, "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "SystemDrive", "SystemRoot", "windir", "PATHEXT", "ComSpec", "USERNAME")
+	// install.ps1 picks the archive from PROCESSOR_ARCHITECTURE.
+	forwardEnv(env, "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "SystemDrive", "SystemRoot", "windir", "PATHEXT", "ComSpec", "USERNAME",
+		"PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432")
 	return nil
 }
 

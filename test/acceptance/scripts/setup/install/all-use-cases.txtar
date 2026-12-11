@@ -11,6 +11,8 @@ exec safedep setup install --yes --insecure-keychain-fallback -o json
 stdout '"applied": true'
 stdout '"id": "mcp"'
 [!jobscheduler] stdout 'systemctl --user'
+# The actions of the daily task show in the log when setup status disagrees.
+[windows] exec powershell -NoProfile -Command 'Get-ScheduledTask -TaskPath \SafeDep\ | Select-Object -ExpandProperty Actions | Format-List Execute, Arguments'
 [jobscheduler] exec safedep setup status -o json
 [jobscheduler] stdout '"compliance": "compliant"'
 [!jobscheduler] ! exec safedep setup status -o json

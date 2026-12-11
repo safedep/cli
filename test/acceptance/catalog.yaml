@@ -1,0 +1,174 @@
+# One entry for each guarantee. The id is the path of the script under scripts/,
+# without .txtar. An entry with a gap has no script yet, and the gap says why.
+
+- id: setup/install/all-use-cases
+  title: setup install sets up every use case
+  category: setup
+  tier: P0
+  guarantee: setup install --yes with a stored API key sets up packages, inventory and mcp with no root. setup status is compliant. pmg and vet run from the link folder, and pmg has the SafeDep Cloud connection on.
+  labels: [install, cloud]
+
+- id: setup/install/second-run-changes-nothing
+  title: a second setup install changes nothing
+  category: setup
+  tier: P0
+  guarantee: A second setup install --yes changes no receipt, rc file, setup record or agent config.
+  labels: [install, cloud]
+
+- id: setup/install/check-prints-plan
+  title: --check prints the plan and changes nothing
+  category: setup
+  tier: P0
+  guarantee: setup install --check prints the plan, with each use case and its action, and changes no file.
+  labels: [install, plan]
+
+- id: setup/install/plan-needs-yes
+  title: a plan with no terminal needs --yes
+  category: setup
+  tier: P0
+  guarantee: With no terminal and no --yes, and in agent mode, setup install prints the plan, exits 3 with CONFIRMATION_REQUIRED and changes no file.
+  labels: [install, plan]
+
+- id: setup/protect/blocks-malware
+  title: pmg blocks malware after setup install
+  category: setup
+  tier: P0
+  guarantee: After setup install, an npm install of a known malicious package goes through pmg and is blocked.
+  labels: [protect, malware, cloud]
+
+- id: setup/uninstall/removes-every-change
+  title: setup uninstall removes every change
+  category: setup
+  tier: P0
+  guarantee: setup uninstall --yes removes the tool copies, the links, the PATH block and the MCP entries. A second uninstall changes nothing.
+  labels: [uninstall, cloud]
+
+- id: setup/install/plan-names-tenant
+  title: the plan names the tenant of a stored API key
+  category: setup
+  tier: P1
+  guarantee: With a stored API key, the plan starts with "Use the SafeDep Cloud tenant <tenant>".
+  labels: [install, plan, cloud]
+  gap: The plan line shows only at a terminal. The suite needs a pseudo-terminal for it.
+
+- id: auth/login/rejected-api-key
+  title: a rejected API key is not stored
+  category: auth
+  tier: P1
+  guarantee: SafeDep Cloud checks an API key at the sign-in. A key that it rejects is not stored, so setup install still needs a sign-in.
+  labels: [auth]
+
+- id: setup/install/without-inventory
+  title: --without inventory installs no vet
+  category: setup
+  tier: P1
+  guarantee: --without inventory installs no vet and no job. setup status shows inventory as off.
+  labels: [install, cloud]
+  gap: Not written yet.
+
+- id: setup/install/no-ai-agent
+  title: no AI agent skips mcp
+  category: setup
+  tier: P1
+  guarantee: With no AI agent config in HOME, the plan skips mcp with "no AI agent found". The setup exits 0, and the setup record does not keep mcp.
+  labels: [install, mcp, cloud]
+  gap: Not written yet.
+
+- id: setup/install/container-no-machine-id
+  title: MCP setup in a container with no machine id
+  category: setup
+  tier: P1
+  guarantee: In a container with no /etc/machine-id and with SAFEDEP_ENDPOINT_ID set, the MCP step succeeds. Without the variable, the plan skips mcp, and the next steps say to set SAFEDEP_ENDPOINT_ID.
+  labels: [install, mcp, cloud]
+  gap: Needs a container job in the workflow.
+
+- id: setup/install/invalid-endpoint-id
+  title: an invalid endpoint id stops setup install
+  category: setup
+  tier: P1
+  guarantee: An endpoint id that is not valid stops setup install with INVALID_ENDPOINT_ID before the sign-in and the installs.
+  labels: [install, mcp]
+
+- id: setup/install/file-key-storage
+  title: the key file on a machine with no OS keychain
+  category: setup
+  tier: P1
+  guarantee: With no OS keychain, setup install refuses and names --insecure-keychain-fallback. With the flag, the user cloud file names the key file, and pmg and vet find the key there.
+  labels: [install, keychain]
+
+- id: setup/install/existing-install
+  title: a tool of another owner stops setup install
+  category: setup
+  tier: P1
+  guarantee: With a pmg from a GitHub release on PATH, setup install and tool install pmg exit 3 with EXISTING_INSTALL, change no file, and print the uninstall command of the owner.
+  labels: [install, owner]
+  gap: Not written yet.
+
+- id: setup/status/link-dir-not-on-path
+  title: setup status warns when the link folder is not on PATH
+  category: setup
+  tier: P1
+  guarantee: With the link folder not on PATH, setup status warns with LINK_DIR_NOT_ON_PATH, and pmg and vet resolve in a new login shell.
+  labels: [status, cloud]
+  gap: Not written yet.
+
+- id: setup/status/not-set-up
+  title: setup status on a machine with no setup
+  category: setup
+  tier: P1
+  guarantee: On a machine with no setup, setup status says that nothing is set up, names setup install, and changes no file.
+  labels: [status]
+
+- id: setup/inventory/checks-in
+  title: the endpoint checks in with its inventory
+  category: setup
+  tier: P1
+  guarantee: After setup install, safedep endpoint list shows the endpoint acceptance-<os>-<arch> with an inventory from this run.
+  labels: [inventory, cloud]
+  gap: Not written yet.
+
+- id: tool/install/install-and-update
+  title: tool install and tool update --check
+  category: tool
+  tier: P1
+  guarantee: tool install puts the suite version of a tool in the user tool cache and links it. tool update --check changes nothing.
+  labels: [tool]
+
+- id: setup/install/free-plan-tenant
+  title: setup install with a tenant on the free plan
+  category: setup
+  tier: P1
+  guarantee: With the API key of a tenant on the free plan, setup install sets up the tools, and pmg still blocks a known malicious package.
+  labels: [install, cloud, free]
+  gap: Not written yet.
+
+- id: setup/install/older-suite
+  title: setup install of an older suite
+  category: setup
+  tier: P1
+  guarantee: setup install --suite <previous suite> installs the versions of that suite, and tool update moves back to the newest suite.
+  labels: [install, suite, cloud]
+  gap: Needs two published suites that differ in pmg or vet.
+
+- id: setup/install/managed-endpoint-refused
+  title: a managed endpoint refuses setup install
+  category: setup
+  tier: P2
+  guarantee: With a shared managed file present, setup install and tool install exit 3 with MANAGED_ENDPOINT and change no file.
+  labels: [install, managed]
+  gap: Needs root, and a teardown that removes the managed file.
+
+- id: channel/install/install-script
+  title: the install script installs a CLI that runs
+  category: channel
+  tier: P2
+  guarantee: The install script at pkg.safedep.io installs a CLI that runs.
+  labels: [channel]
+
+- id: setup/install/daily-job-runs
+  title: the daily job of inventory runs
+  category: setup
+  tier: P2
+  guarantee: The per-user job is enabled and runs one time. With no user session for systemd or launchd, setup status names the command that enables the job.
+  labels: [inventory, job, cloud]
+  gap: Waits for the first CI run to show the job sessions of the runners.

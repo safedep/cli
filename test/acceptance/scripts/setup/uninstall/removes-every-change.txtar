@@ -1,0 +1,14 @@
+# guarantee: setup uninstall --yes removes the tool copies, the links, the
+# PATH block and the MCP entries. A second uninstall changes nothing.
+
+[!cloud] skip 'no SafeDep Cloud key'
+mkdir $HOME/.claude
+login
+exec safedep setup install --yes --insecure-keychain-fallback
+exists $LINK_DIR
+exec safedep setup uninstall --yes
+! exists $LINK_DIR/pmg
+! exists $LINK_DIR/vet
+! grep 'safedep' $HOME/.claude.json
+[!windows] ! grep 'safedep' $HOME/.bashrc
+exec safedep setup uninstall --yes

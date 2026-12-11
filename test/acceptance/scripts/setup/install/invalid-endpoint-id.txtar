@@ -1,0 +1,10 @@
+# guarantee: an endpoint id that is not valid stops setup install with
+# INVALID_ENDPOINT_ID before the sign-in and the installs.
+
+mkdir $HOME/.claude
+env SAFEDEP_ENDPOINT_ID='runner 7'
+! exec safedep setup install --yes --insecure-keychain-fallback
+stderr INVALID_ENDPOINT_ID
+stderr SAFEDEP_ENDPOINT_ID
+! exists $LINK_DIR
+! exists $HOME/.claude.json

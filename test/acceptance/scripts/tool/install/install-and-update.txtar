@@ -1,0 +1,12 @@
+# guarantee: tool install puts the suite version of a tool in the user tool
+# cache and links it. tool update --check changes nothing.
+
+exec safedep tool install vet -o json
+stdout '"tool": "vet"'
+stdout '"changed": true'
+exec vet version
+exec safedep tool list -o json
+stdout '"name": "vet"'
+exec safedep tool update --check
+exec safedep tool install vet -o json
+stdout '"changed": false'

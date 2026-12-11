@@ -1,0 +1,11 @@
+# guarantee: SafeDep Cloud checks an API key at the sign-in. A key that it
+# rejects is not stored, so setup install still needs a sign-in.
+
+stdin key.txt
+! exec safedep auth login --api-key --from-stdin --tenant acceptance-invalid.safedep.io --insecure-keychain-fallback
+! exec safedep setup install --yes --insecure-keychain-fallback
+stderr SIGN_IN_REQUIRED
+! exists $LINK_DIR
+
+-- key.txt --
+sfd_acceptance_not_a_real_key

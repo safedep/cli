@@ -1,0 +1,13 @@
+# guarantee: setup install --check prints the plan, with each use case and its
+# action, and changes no file.
+
+mkdir $HOME/.claude
+exec safedep setup install --check --insecure-keychain-fallback -o json
+stdout '"check": true'
+stdout '"applied": false'
+stdout '"id": "packages"'
+stdout '"id": "inventory"'
+stdout '"action": "configure"'
+! exists $LINK_DIR
+! exists $HOME/.claude.json
+! exists $HOME/.bashrc

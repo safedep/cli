@@ -1,0 +1,17 @@
+# guarantee: setup install --yes with a stored API key sets up packages,
+# inventory and mcp with no root. setup status is compliant. pmg and vet run
+# from the link folder, and pmg has the SafeDep Cloud connection on.
+
+[!cloud] skip 'no SafeDep Cloud key'
+mkdir $HOME/.claude
+login
+exec safedep setup install --yes --insecure-keychain-fallback -o json
+stdout '"applied": true'
+stdout '"id": "mcp"'
+exec safedep setup status -o json
+stdout '"compliance": "compliant"'
+exec pmg version
+exec vet version
+exec pmg config get cloud.enabled
+stdout true
+grep 'safedep' $HOME/.claude.json

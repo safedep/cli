@@ -1,0 +1,8 @@
+# guarantee: on a machine with no setup, setup status says that nothing is set
+# up, names setup install, and changes no file.
+
+! exec safedep setup status -o json
+stdout '"compliance": "not_configured"'
+stderr NOT_CONFIGURED
+stderr 'safedep setup install'
+! exists $LINK_DIR

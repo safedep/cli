@@ -14,6 +14,7 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/google/uuid v1.6.0
 	github.com/oklog/ulid/v2 v2.1.2
+	github.com/rogpeppe/go-internal v1.14.1
 	github.com/safedep/dry v0.0.0-20261211080139-6a93b58ab0b1
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0

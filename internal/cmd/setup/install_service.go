@@ -44,6 +44,7 @@ const (
 
 	issueConfirmationRequired = "CONFIRMATION_REQUIRED"
 	issuePlanDeclined         = "PLAN_DECLINED"
+	issueInvalidEndpointID    = "INVALID_ENDPOINT_ID"
 )
 
 func confirmationRequired() error {
@@ -149,7 +150,9 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 			return nil, err
 		}
 	}
-	s.planMCP(rep)
+	if err := s.planMCP(rep); err != nil {
+		return nil, err
+	}
 
 	if in.Check {
 		return rep, nil
@@ -294,10 +297,10 @@ func (s *installService) planTools(ctx context.Context, client *toolrelease.Clie
 	return sm.Suite, nil
 }
 
-func (s *installService) planMCP(rep *installReport) {
+func (s *installService) planMCP(rep *installReport) error {
 	row := &rep.UseCases[slices.IndexFunc(rep.UseCases, func(r useCaseRow) bool { return r.ID == useCaseMCP })]
 	if row.Action == actionSkip {
-		return
+		return nil
 	}
 	for _, a := range agent.FilterDetected(s.agents) {
 		if _, ok := a.AsGlobalInjector(); ok {
@@ -306,16 +309,27 @@ func (s *installService) planMCP(rep *installReport) {
 	}
 	if len(row.Agents) == 0 {
 		row.Action, row.Outcome, row.Reason = actionSkip, outcomeSkipped, reasonNoAgent
-		return
+		return nil
 	}
-	// The identity needs no network. Without a machine id each MCP entry would
-	// fail only after the sign-in and the tool installs.
-	if _, err := s.resolver.Resolve(); errors.Is(err, endpointsync.ErrNoMachineID) {
+	// The identity needs no network. Without it each MCP entry would fail only
+	// after the sign-in and the tool installs. An endpoint id that is not valid
+	// is a setup error that pmg also refuses, so the command stops here.
+	_, err := s.resolver.Resolve()
+	switch {
+	case errors.Is(err, endpointsync.ErrNoMachineID):
 		row.Action, row.Outcome, row.Reason = actionSkip, outcomeSkipped, reasonNoMachineID
-		return
+		return nil
+	case err != nil:
+		return &account.Refusal{
+			Issue:   issueInvalidEndpointID,
+			Message: "The MCP server entries need a valid endpoint id: " + err.Error(),
+			Fix: "Set " + endpointsync.EndpointIDEnvVar + " to a valid name of this endpoint, " +
+				"or skip the MCP server with --without mcp, then run the command again",
+		}
 	}
 	row.Action = actionConfigure
 	row.Steps = []string{"add the SafeDep MCP server to the config file of each AI agent"}
+	return nil
 }
 
 func applyTool(ctx context.Context, inst *toolinstall.Installer, client *toolrelease.Client, m schema.Manifest, suite string, row *useCaseRow, rep *installReport) {

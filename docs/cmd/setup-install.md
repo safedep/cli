@@ -124,4 +124,4 @@ signs you in.
 |------|---------|
 | `0` | Each use case is set up, or `--check` printed the plan. |
 | `1` | A check, a download, a write or a use case failed, or a step after a new sign-in stopped the command. A new sign-in stays. |
-| `3` | The command refused and changed nothing: a managed endpoint, no OS keychain, a setup record of a newer CLI, a tool of another owner, a suite that the manifest does not allow, a plan with no `--yes` and no terminal, a plan that you did not accept, a sign-in that needs a terminal, or a stored API key that SafeDep Cloud does not accept. |
+| `3` | The command refused and changed nothing: a managed endpoint, no OS keychain, a setup record of a newer CLI, a tool of another owner, a suite that the manifest does not allow, an endpoint id that is not valid, a plan with no `--yes` and no terminal, a plan that you did not accept, a sign-in that needs a terminal, or a stored API key that SafeDep Cloud does not accept. |

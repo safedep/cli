@@ -29,6 +29,7 @@ import (
 	"github.com/safedep/cli/internal/agent"
 	cliauth "github.com/safedep/cli/internal/auth"
 	"github.com/safedep/cli/internal/cloudmode"
+	"github.com/safedep/cli/internal/endpoint"
 	"github.com/safedep/cli/internal/orchestrator"
 	"github.com/safedep/cli/internal/schedule"
 	"github.com/safedep/cli/internal/setuprecord"
@@ -367,6 +368,16 @@ func TestSetupInstallRefusesAndChangesNothing(t *testing.T) {
 			prepare:  foreignPMGAtATerminal,
 			in:       installInput{Check: true},
 			wantCode: toolowner.CodeExistingInstall,
+		},
+		{
+			name: "an endpoint id that is not valid",
+			prepare: func(t *testing.T, h *harness) {
+				t.Setenv(endpointsync.EndpointIDEnvVar, "runner 7")
+				h.svc.resolver = endpoint.IdentityResolver()
+			},
+			in:       installInput{Yes: true},
+			wantCode: issueInvalidEndpointID,
+			wantHelp: endpointsync.EndpointIDEnvVar,
 		},
 		{
 			name: "a stored API key that SafeDep Cloud rejects",

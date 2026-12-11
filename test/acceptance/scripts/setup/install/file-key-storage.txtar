@@ -13,5 +13,6 @@ login
 exec safedep setup install --yes --without mcp --insecure-keychain-fallback -o json
 stdout '"key_storage": "file"'
 grep 'key_storage: file' $XDG_CONFIG_HOME/safedep/cloud.yml
-exec safedep setup status -o json
+[jobscheduler] exec safedep setup status -o json
+[!jobscheduler] ! exec safedep setup status -o json
 stdout '"key_storage": "file"'

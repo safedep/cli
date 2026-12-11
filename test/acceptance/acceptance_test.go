@@ -4,11 +4,13 @@ package acceptance
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -204,6 +206,8 @@ func (h *harness) run(env []string, stdin *strings.Reader, args ...string) (stri
 //   - cloudfree: the free tenant's key is present.
 //   - keychain: the host has an OS keychain.
 //   - root: the run is root, which a managed endpoint file needs.
+//   - jobscheduler: the per-user scheduler of the OS runs, so the daily job of
+//     inventory can run. A Linux runner has no systemd user manager.
 func condition(cond string) (bool, error) {
 	switch cond {
 	case "cloud":
@@ -218,8 +222,57 @@ func condition(cond string) (bool, error) {
 		return true, kc.Close()
 	case "root":
 		return isRoot(), nil
+	case "jobscheduler":
+		return jobSchedulerRuns(), nil
 	}
 	return false, fmt.Errorf("unknown condition %q", cond)
+}
+
+// selector filters guarantees by category and labels. An empty field matches
+// every guarantee. A guarantee matches the labels when it has one of them.
+type selector struct {
+	category string
+	labels   []string
+}
+
+func (s selector) empty() bool { return s.category == "" && len(s.labels) == 0 }
+
+// selects reports whether the script with id runs under sel. A script with no
+// catalog entry runs only when the selector is empty, so a filtered run never
+// picks a script that the catalog does not name.
+func (c *catalog) selects(id string, sel selector) bool {
+	g, ok := c.byID[id]
+	if !ok {
+		return sel.empty()
+	}
+	if sel.category != "" && g.Category != sel.category {
+		return false
+	}
+	if len(sel.labels) > 0 && !slices.ContainsFunc(sel.labels, func(l string) bool { return slices.Contains(g.Labels, l) }) {
+		return false
+	}
+	return true
+}
+
+// systemdManagerStates are the states of a systemd user manager that runs
+// timers. The CLI reads the same states before it enables the daily job.
+var systemdManagerStates = []string{"running", "degraded", "starting", "initializing", "maintenance", "stopping"}
+
+func jobSchedulerRuns() bool {
+	switch runtime.GOOS {
+	case "linux":
+		// is-system-running exits non-zero also for a degraded manager, so the
+		// output decides.
+		out, err := exec.Command("systemctl", "--user", "is-system-running").Output()
+		var exitErr *exec.ExitError
+		if err != nil && !errors.As(err, &exitErr) {
+			return false
+		}
+		return slices.Contains(systemdManagerStates, strings.TrimSpace(string(out)))
+	case "darwin":
+		return exec.Command("/bin/launchctl", "print", fmt.Sprintf("gui/%d", os.Getuid())).Run() == nil //nolint:gosec // a fixed binary and the uid of the run
+	}
+	return true
 }
 
 func selectorFromEnv() selector {

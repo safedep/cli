@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 
@@ -34,32 +33,6 @@ type guarantee struct {
 
 type catalog struct {
 	byID map[string]guarantee
-}
-
-// selector filters guarantees by category and labels. An empty field matches
-// every guarantee. A guarantee matches the labels when it has one of them.
-type selector struct {
-	category string
-	labels   []string
-}
-
-func (s selector) empty() bool { return s.category == "" && len(s.labels) == 0 }
-
-// selects reports whether the script with id runs under sel. A script with no
-// catalog entry runs only when the selector is empty, so a filtered run never
-// picks a script that the catalog does not name.
-func (c *catalog) selects(id string, sel selector) bool {
-	g, ok := c.byID[id]
-	if !ok {
-		return sel.empty()
-	}
-	if sel.category != "" && g.Category != sel.category {
-		return false
-	}
-	if len(sel.labels) > 0 && !slices.ContainsFunc(sel.labels, func(l string) bool { return slices.Contains(g.Labels, l) }) {
-		return false
-	}
-	return true
 }
 
 func (c *catalog) has(id string) bool {

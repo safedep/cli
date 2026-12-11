@@ -1,0 +1,14 @@
+# guarantee: with the API key of a tenant on the free plan, setup install sets
+# up the tools, and after it an npm install of a known malicious package
+# goes through pmg and is blocked.
+
+[!cloudfree] skip 'no SafeDep Cloud key of a free plan tenant'
+[!exec:npm] skip 'npm is not installed'
+login free
+exec safedep setup install --yes --without mcp --insecure-keychain-fallback
+mkdir $WORK/project
+cd $WORK/project
+exec pmg npm init -y
+! exec pmg npm --no-cache --prefer-online install safedep-test-pkg@0.1.3
+stdout 'Malicious package blocked'
+! exists node_modules/safedep-test-pkg

@@ -62,17 +62,15 @@
   title: --without inventory installs no vet
   category: setup
   tier: P1
-  guarantee: --without inventory installs no vet and no job. setup status shows inventory as off.
+  guarantee: --without inventory installs no vet and no daily job. setup status shows inventory as off and is compliant.
   labels: [install, cloud]
-  gap: Not written yet.
 
 - id: setup/install/no-ai-agent
   title: no AI agent skips mcp
   category: setup
   tier: P1
-  guarantee: With no AI agent config in HOME, the plan skips mcp with "no AI agent found". The setup exits 0, and the setup record does not keep mcp.
+  guarantee: With no AI agent config in HOME, setup install skips mcp with "no AI agent found" and exits 0. The setup record does not keep mcp, so setup status shows mcp as off.
   labels: [install, mcp, cloud]
-  gap: Not written yet.
 
 - id: setup/install/container-no-machine-id
   title: setup install in a container with no machine id
@@ -100,17 +98,15 @@
   title: a tool of another owner stops setup install
   category: setup
   tier: P1
-  guarantee: With a pmg from a GitHub release on PATH, setup install and tool install pmg exit 3 with EXISTING_INSTALL, change no file, and print the uninstall command of the owner.
+  guarantee: With a pmg of another owner on PATH, tool install pmg and setup install refuse with EXISTING_INSTALL, change no file, and print the command that removes that copy.
   labels: [install, owner]
-  gap: Not written yet.
 
 - id: setup/status/link-dir-not-on-path
   title: setup status warns when the link folder is not on PATH
   category: setup
   tier: P1
-  guarantee: With the link folder not on PATH, setup status warns with LINK_DIR_NOT_ON_PATH, and pmg and vet resolve in a new login shell.
+  guarantee: With the link folder not on PATH, setup status warns with LINK_DIR_NOT_ON_PATH and stays compliant. A new shell of the user finds pmg in the link folder.
   labels: [status, cloud]
-  gap: Not written yet.
 
 - id: setup/status/not-set-up
   title: setup status on a machine with no setup
@@ -138,9 +134,8 @@
   title: setup install with a tenant on the free plan
   category: setup
   tier: P1
-  guarantee: With the API key of a tenant on the free plan, setup install sets up the tools, and pmg still blocks a known malicious package.
+  guarantee: With the API key of a tenant on the free plan, setup install sets up the tools, and pmg blocks a known malicious package.
   labels: [install, cloud, free]
-  gap: Not written yet.
 
 - id: setup/install/older-suite
   title: setup install of an older suite

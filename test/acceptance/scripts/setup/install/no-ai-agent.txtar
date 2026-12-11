@@ -1,0 +1,13 @@
+# guarantee: with no AI agent config in HOME, setup install skips mcp with
+# "no AI agent found" and exits 0. The setup record does not keep mcp, so
+# setup status shows mcp as off. The script skips inventory, so that setup
+# status does not depend on the daily job of the runner.
+
+[!cloud] skip 'no SafeDep Cloud key'
+login
+exec safedep setup install --yes --without inventory --insecure-keychain-fallback -o json
+stdout 'no AI agent found'
+! exists $HOME/.claude.json
+exec safedep setup status -o json
+stdout '"compliance": "compliant"'
+stdout '"id": "mcp",\s*"state": "off"'

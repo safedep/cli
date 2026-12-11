@@ -1,0 +1,14 @@
+# guarantee: with the link folder not on PATH, setup status warns with
+# LINK_DIR_NOT_ON_PATH and stays compliant. A new shell of the user finds pmg
+# in the link folder.
+
+[!cloud] skip 'no SafeDep Cloud key'
+login
+exec safedep setup install --yes --without inventory --without mcp --insecure-keychain-fallback
+env PATH=$HOST_PATH
+exec $SAFEDEP_BIN setup status -o json
+stdout LINK_DIR_NOT_ON_PATH
+stdout '"compliance": "compliant"'
+[linux] exec bash -ic 'command -v pmg'
+[darwin] exec bash -lc 'command -v pmg'
+[!windows] stdout ${LINK_DIR@R}

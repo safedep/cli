@@ -52,7 +52,7 @@ the setup of the current user.
   | `TOOL_TAMPERED` | `broken` | The link or the copy is not the file that the receipt of the tool names. |
   | `CLOUD_OFF` | `degraded` | The receipt of the package guard tool does not show that setup turned on its cloud connection. |
   | `SETUP_STEP_MISSING` | `broken` | The receipt of the package guard tool does not record the step that installs its shims. |
-  | `PER_USER_JOB_MISSING` | `degraded` | The OS scheduler does not hold or does not run the daily audit job. |
+  | `PER_USER_JOB_MISSING` | `degraded` | The OS scheduler does not hold or does not run the daily audit job. With no systemd user manager, the fix names the `systemctl --user` commands that start the job. |
 - **Tools.** Each tool of the CLI catalog with its version, owner, integrity, path and the latest
   version of the cached tool manifest. A tool that the CLI did not install shows its real owner, such
   as `external` for a copy that a person installed by hand.

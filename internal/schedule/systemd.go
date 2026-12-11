@@ -45,7 +45,7 @@ func (s *systemd) install(ctx context.Context, job Job) (State, error) {
 		return State{}, err
 	}
 	st := State{Scheduler: "systemd", Installed: true, Changed: wroteService || wroteTimer, Paths: []string{servicePath, timerPath}}
-	st.Next = systemctl + " --user daemon-reload && " + systemctl + " --user enable --now " + timer
+	st.Next = enableCommand(timer)
 	if !s.managerRuns(ctx) {
 		return st, nil
 	}
@@ -80,7 +80,16 @@ func (s *systemd) check(ctx context.Context, job Job) (State, error) {
 	}
 	slices.Sort(st.Paths)
 	st.Enabled = s.enabled(ctx, timer) && !s.reloadPending(ctx, job.ID)
+	// With no user manager a new install cannot start the timer either, so
+	// the person gets the commands to run once the manager runs.
+	if st.Installed && !st.Enabled && !s.managerRuns(ctx) {
+		st.Next = enableCommand(timer)
+	}
 	return st, nil
+}
+
+func enableCommand(timer string) string {
+	return systemctl + " --user daemon-reload && " + systemctl + " --user enable --now " + timer
 }
 
 func (s *systemd) remove(ctx context.Context, id string) (State, error) {

@@ -73,7 +73,11 @@ func vetStatus(ctx context.Context, s *Service, _ toolcache.Receipt) Status {
 	case !job.Installed:
 		st.add(StateDegraded, Issue{Code: IssuePerUserJobMissing, Detail: "the daily audit job is not in the " + job.Scheduler + " scheduler", Fix: repairCommand})
 	case !job.Enabled:
-		st.add(StateDegraded, Issue{Code: IssuePerUserJobMissing, Detail: "the " + job.Scheduler + " scheduler does not run the daily audit job", Fix: repairCommand})
+		fix := repairCommand
+		if job.Next != "" {
+			fix = job.Next
+		}
+		st.add(StateDegraded, Issue{Code: IssuePerUserJobMissing, Detail: "the " + job.Scheduler + " scheduler does not run the daily audit job", Fix: fix})
 	}
 	return st
 }

@@ -379,6 +379,12 @@ func TestVetStatusComesFromTheDailyJob(t *testing.T) {
 				{Code: IssuePerUserJobMissing, Detail: "the launchd scheduler does not run the daily audit job", Fix: "safedep setup install"},
 			}},
 		},
+		"no scheduler to start it": {
+			job: schedule.State{Scheduler: "systemd", Installed: true, Next: "systemctl --user enable --now safedep-user-inventory.timer"},
+			want: Status{Tool: "vet", UseCase: "inventory", State: StateDegraded, Issues: []Issue{
+				{Code: IssuePerUserJobMissing, Detail: "the systemd scheduler does not run the daily audit job", Fix: "systemctl --user enable --now safedep-user-inventory.timer"},
+			}},
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

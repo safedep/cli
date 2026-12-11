@@ -328,8 +328,8 @@ func TestSystemdInstallStartsAStoppedTimerThatIsStillEnabled(t *testing.T) {
 	assert.Contains(t, f.lines(), "systemctl --user daemon-reload")
 }
 
-// WSL with systemd off has no user manager. setup install then reports the
-// job as not enabled and names the commands that enable it.
+// WSL with systemd off has no user manager. setup install and setup status
+// then report the job as not enabled and name the commands that enable it.
 func TestNoSystemdManagerLeavesTheUnitsAndNamesTheNextStep(t *testing.T) {
 	s, f, dir := systemdScheduler(t)
 	f.replies["systemctl --user is-system-running"] = reply{stdout: "offline\n", exitCode: 1, stderr: "Failed to connect to bus"}
@@ -342,6 +342,15 @@ func TestNoSystemdManagerLeavesTheUnitsAndNamesTheNextStep(t *testing.T) {
 	assert.False(t, st.Enabled)
 	assert.Equal(t, "systemctl --user daemon-reload && systemctl --user enable --now safedep-user-inventory.timer", st.Next)
 	assert.Equal(t, []string{"systemctl --user is-system-running"}, f.lines())
+
+	// A second setup install would fail the same way, so setup status names
+	// the commands too, and not setup install.
+	st, err = s.Check(context.Background(), job)
+
+	require.NoError(t, err)
+	assert.True(t, st.Installed)
+	assert.False(t, st.Enabled)
+	assert.Equal(t, "systemctl --user daemon-reload && systemctl --user enable --now safedep-user-inventory.timer", st.Next)
 
 	_, err = s.Remove(context.Background(), job.ID)
 

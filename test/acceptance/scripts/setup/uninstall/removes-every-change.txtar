@@ -6,9 +6,14 @@ mkdir $HOME/.claude
 login
 exec safedep setup install --yes --insecure-keychain-fallback
 exists $LINK_DIR
+[!windows] grep 'safedep' $HOME/.zshrc
 exec safedep setup uninstall --yes
 ! exists $LINK_DIR/pmg
 ! exists $LINK_DIR/vet
 ! grep 'safedep' $HOME/.claude.json
-[!windows] ! grep 'safedep' $HOME/.bashrc
+[!windows] ! grep 'safedep' $HOME/.zshrc
 exec safedep setup uninstall --yes
+
+# setup install writes the PATH block to a .zshrc that exists, on Linux and
+# on macOS.
+-- home/.zshrc --

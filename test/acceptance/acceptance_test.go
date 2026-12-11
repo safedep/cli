@@ -168,11 +168,12 @@ func isolateHome(env *testscript.Env, home string) error {
 	return nil
 }
 
-// isolateMacKeychain gives the script an unlocked login keychain in its own
-// home. go-keyring stores a secret with /usr/bin/security, which looks for
-// the keychain of the home. With no keychain there, security opens a dialog
-// to create one, and on a runner the dialog waits for ever. With no default
-// keychain in the preferences of the home, security uses the login keychain.
+// isolateMacKeychain gives the script an unlocked default keychain in its own
+// home. go-keyring stores a secret with /usr/bin/security, which reads the
+// keychain list from Library/Preferences of the home. With no keychain there,
+// security opens a dialog to create one, and on a runner the dialog waits for
+// ever. security refuses the empty password of a keychain with the name
+// login.keychain-db, so the keychain has another name.
 func isolateMacKeychain(env *testscript.Env, home string) error {
 	kc := filepath.Join(home, "Library", "Keychains", "acceptance.keychain-db")
 	for _, dir := range []string{filepath.Dir(kc), filepath.Join(home, "Library", "Preferences")} {
@@ -190,10 +191,6 @@ func isolateMacKeychain(env *testscript.Env, home string) error {
 		if out, err := runSecurity(env.Vars, args...); err != nil {
 			return fmt.Errorf("security %s: %w\n%s", args[0], err, out)
 		}
-	}
-	for _, args := range [][]string{{"list-keychains", "-d", "user"}, {"default-keychain", "-d", "user"}} {
-		out, err := runSecurity(env.Vars, args...)
-		env.T().Log(fmt.Sprintf("security %s: %v\n%s", strings.Join(args, " "), err, out))
 	}
 	env.Defer(func() {
 		if out, err := runSecurity(env.Vars, "delete-keychain", kc); err != nil {

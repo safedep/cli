@@ -68,6 +68,17 @@ func WriteUserCloudFile(tenant string, storage cloud.KeyStorage) error {
 	return UserCloudFileError(cloud.WriteUserCloudFile(tenant, storage))
 }
 
+// WriteUserCloudEndpointID records the endpoint id in the user cloud file
+// through cloud.WriteUserCloudEndpointID, so that every SafeDep tool of the
+// user names the same endpoint. It refuses on a managed endpoint, as
+// WriteUserCloudFile does.
+func WriteUserCloudEndpointID(id string) error {
+	if err := CheckUserScope(); err != nil {
+		return err
+	}
+	return UserCloudFileError(cloud.WriteUserCloudEndpointID(id))
+}
+
 // UserCloudFileError returns err as an error that names the user cloud file
 // and tells the person how to fix it, when err wraps
 // cloud.ErrInvalidUserCloudFile. errors.Is still matches. Other errors come

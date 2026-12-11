@@ -35,6 +35,12 @@ the setup of the current user.
   `PLAN_FEATURE_MISSING`, which names the feature and the command `safedep subscription create`. The
   tools keep their baseline protection, so this issue does not change the compliance value.
 - **Key storage.** Where the shared credential is: `keychain` or `file`, from the user cloud file.
+- **Endpoint.** The endpoint id that the tools send and its source: `SAFEDEP_ENDPOINT_ID`, the user
+  cloud file, a CI job, a Kubernetes Pod, or the host name and machine id. See
+  [Endpoint id](./setup-install.md#endpoint-id). An endpoint that does not resolve gives the issue
+  `INVALID_ENDPOINT_ID`, or `ENDPOINT_ID_REQUIRED` when nothing names it and the host has no machine
+  id. pmg and vet cannot sync then, so the compliance value is `degraded`. The fix is
+  `safedep setup install --endpoint-id <name>`.
 - **Use cases.** Each use case with its tool and its state: `ready`, `degraded`, `broken`, or `off` for
   a use case that setup did not try. Each issue has a code, a detail and a fix. A use case whose last
   `setup install` failed is `broken` with the issue `SETUP_FAILED`, until a run sets it up. The
@@ -58,7 +64,7 @@ the setup of the current user.
 | `compliance` | Exit | Condition |
 |---|---|---|
 | `compliant` | `0` | Every use case that setup turned on is ready, and every tool that the CLI installed is `verified`. |
-| `degraded` | `10` | A use case is degraded, a tool is missing, a shadow copy comes first on PATH, or the manifest revokes a tool version or puts it below its minimum version. |
+| `degraded` | `10` | A use case is degraded, a tool is missing, a shadow copy comes first on PATH, the manifest revokes a tool version or puts it below its minimum version, or the endpoint does not resolve. |
 | `noncompliant` | `1` | A use case is broken for a reason other than a missing tool, such as `SETUP_FAILED`, or a tool is `tampered`. |
 | `not_configured` | `1` | Setup has not run for this user. The issue `SETUP_NOT_RUN` names `safedep setup install`. |
 
@@ -87,6 +93,7 @@ These issues are warnings and do not change the compliance value:
   "config": { "source": "/home/me/.config/safedep/cloud.yml", "tenant": "acme.safedep.io" },
   "suite": { "installed": "26.12.1" },
   "cloud": { "state": "not-in-plan", "key_storage": "keychain" },
+  "endpoint": { "id": "build-box-7", "source": "user-cloud-file" },
   "use_cases": [
     { "id": "packages", "tool": "pmg", "state": "ready" },
     { "id": "inventory", "tool": "vet", "state": "degraded",

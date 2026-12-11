@@ -38,13 +38,11 @@ const (
 	outcomeFailed  = "failed"
 	outcomeSkipped = "skipped"
 
-	reasonWithout     = "named in --without"
-	reasonNoAgent     = "no AI agent found"
-	reasonNoMachineID = "no machine id: set " + endpointsync.EndpointIDEnvVar
+	reasonWithout = "named in --without"
+	reasonNoAgent = "no AI agent found"
 
 	issueConfirmationRequired = "CONFIRMATION_REQUIRED"
 	issuePlanDeclined         = "PLAN_DECLINED"
-	issueInvalidEndpointID    = "INVALID_ENDPOINT_ID"
 )
 
 func confirmationRequired() error {
@@ -66,6 +64,8 @@ type installInput struct {
 	Yes        bool
 	StartTrial bool
 	Check      bool
+	// EndpointID names the endpoint and goes to the user cloud file.
+	EndpointID string
 	Billing    account.BillingDetails
 }
 
@@ -74,7 +74,7 @@ type installService struct {
 	keyStorage  func() (cloud.KeyStorage, error)
 	accountDeps func() (account.Deps, error)
 	agents      []agent.Agent
-	resolver    endpointsync.EndpointIdentityResolver
+	endpoint    endpointResolver
 	mcpURL      string
 	interactive bool
 	// confirm shows the plan and asks the person to accept it.
@@ -134,8 +134,12 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 	if _, err := readRecord(s.recordPath, "setup install"); err != nil && !errors.Is(err, setuprecord.ErrNoRecord) {
 		return nil, err
 	}
+	ep, err := s.planEndpoint(in.EndpointID)
+	if err != nil {
+		return nil, err
+	}
 
-	rep := &installReport{Check: in.Check, KeyStorage: string(storage), UseCases: rows, PathChanged: []string{}, Next: []string{}}
+	rep := &installReport{Check: in.Check, KeyStorage: string(storage), Endpoint: ep, UseCases: rows, PathChanged: []string{}, Next: []string{}}
 	tools := toolsOf(rep.UseCases)
 	var (
 		client *toolrelease.Client
@@ -150,9 +154,7 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 			return nil, err
 		}
 	}
-	if err := s.planMCP(rep); err != nil {
-		return nil, err
-	}
+	s.planMCP(rep)
 
 	if in.Check {
 		return rep, nil
@@ -165,7 +167,17 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 	if err != nil {
 		return nil, err
 	}
-	deps.WriteUserCloudFile = func(tenant string) error { return cloudmode.WriteUserCloudFile(tenant, storage) }
+	// The endpoint id goes in with the tenant, after the person accepts the
+	// plan and before the tools run.
+	deps.WriteUserCloudFile = func(tenant string) error {
+		if err := cloudmode.WriteUserCloudFile(tenant, storage); err != nil {
+			return err
+		}
+		if !ep.Store {
+			return nil
+		}
+		return cloudmode.WriteUserCloudEndpointID(ep.ID)
+	}
 	shown := false
 	deps.Prompts.Confirm = func(lines []string) (bool, error) {
 		rep.AccountPlan = append(rep.AccountPlan, lines...)
@@ -216,7 +228,7 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 			applyTool(ctx, inst, client, m, suite, row, rep)
 		} else {
 			var err error
-			mcp, err = s.applyMCP(acct.Tenant, deps)
+			mcp, err = s.applyMCP(acct.Tenant, ep.ID, deps)
 			row.Agents, row.Outcome = slices.Sorted(maps.Keys(mcp)), outcomeDone
 			if err != nil {
 				row.Outcome, row.Error = outcomeFailed, err.Error()
@@ -297,10 +309,30 @@ func (s *installService) planTools(ctx context.Context, client *toolrelease.Clie
 	return sm.Suite, nil
 }
 
-func (s *installService) planMCP(rep *installReport) error {
+// planEndpoint resolves the endpoint of the run. The run stores an id that
+// the person chose, with --endpoint-id or SAFEDEP_ENDPOINT_ID, so that every
+// tool and every scheduled job of the user names the same endpoint. A CI job,
+// a Kubernetes Pod and the machine name the endpoint again on each run, so
+// the run does not store their id.
+func (s *installService) planEndpoint(endpointID string) (*endpointPlan, error) {
+	id, err := s.endpoint.resolve(endpointID)
+	if err != nil {
+		return nil, err
+	}
+	// A stored id that is not valid fails resolve, unless --endpoint-id or
+	// the variable comes first. The run then replaces it.
+	stored, err := cloud.ReadUserEndpointID()
+	if err != nil && !errors.Is(err, endpointsync.ErrInvalidEndpointID) {
+		return nil, cloudmode.UserCloudFileError(err)
+	}
+	chosen := id.Source == string(endpointsync.EndpointIDSourceTool) || id.Source == string(endpointsync.EndpointIDSourceVariable)
+	return &endpointPlan{endpointIdentity: id, StoredID: stored, Store: chosen && id.ID != stored}, nil
+}
+
+func (s *installService) planMCP(rep *installReport) {
 	row := &rep.UseCases[slices.IndexFunc(rep.UseCases, func(r useCaseRow) bool { return r.ID == useCaseMCP })]
 	if row.Action == actionSkip {
-		return nil
+		return
 	}
 	for _, a := range agent.FilterDetected(s.agents) {
 		if _, ok := a.AsGlobalInjector(); ok {
@@ -309,27 +341,10 @@ func (s *installService) planMCP(rep *installReport) error {
 	}
 	if len(row.Agents) == 0 {
 		row.Action, row.Outcome, row.Reason = actionSkip, outcomeSkipped, reasonNoAgent
-		return nil
-	}
-	// The identity needs no network. Without it each MCP entry would fail only
-	// after the sign-in and the tool installs. An endpoint id that is not valid
-	// is a setup error that pmg also refuses, so the command stops here.
-	_, err := s.resolver.Resolve()
-	switch {
-	case errors.Is(err, endpointsync.ErrNoMachineID):
-		row.Action, row.Outcome, row.Reason = actionSkip, outcomeSkipped, reasonNoMachineID
-		return nil
-	case err != nil:
-		return &account.Refusal{
-			Issue:   issueInvalidEndpointID,
-			Message: "The MCP server entries need a valid endpoint id: " + err.Error(),
-			Fix: "Set " + endpointsync.EndpointIDEnvVar + " to a valid name of this endpoint, " +
-				"or skip the MCP server with --without mcp, then run the command again",
-		}
+		return
 	}
 	row.Action = actionConfigure
 	row.Steps = []string{"add the SafeDep MCP server to the config file of each AI agent"}
-	return nil
 }
 
 func applyTool(ctx context.Context, inst *toolinstall.Installer, client *toolrelease.Client, m schema.Manifest, suite string, row *useCaseRow, rep *installReport) {
@@ -349,7 +364,7 @@ func applyTool(ctx context.Context, inst *toolinstall.Installer, client *toolrel
 	row.Outcome = outcomeDone
 }
 
-func (s *installService) applyMCP(tenant string, deps account.Deps) (map[string]string, error) {
+func (s *installService) applyMCP(tenant, endpointID string, deps account.Deps) (map[string]string, error) {
 	written := map[string]string{}
 	key, err := deps.StoredAPIKey()
 	if err == nil && key == nil {
@@ -362,7 +377,7 @@ func (s *installService) applyMCP(tenant string, deps account.Deps) (map[string]
 	if err != nil {
 		return written, fmt.Errorf("read the API key: %w", err)
 	}
-	cfg, err := endpoint.BuildMCPConfig(s.mcpURL, apiKey, tenant, s.resolver)
+	cfg, err := endpoint.BuildMCPConfig(s.mcpURL, apiKey, tenant, s.endpoint.identity(endpointID))
 	if err != nil {
 		return written, err
 	}
@@ -443,9 +458,6 @@ func (s *installService) nextSteps(rep *installReport) {
 	for _, row := range rep.UseCases {
 		if row.ID == useCaseMCP && row.Outcome == outcomeDone && len(row.Agents) > 0 {
 			next = append(next, "Restart "+strings.Join(row.Agents, ", ")+" to load the SafeDep MCP server")
-		}
-		if row.Reason == reasonNoMachineID {
-			next = append(next, "Set "+endpointsync.EndpointIDEnvVar+" to the name of this endpoint, then run "+s.command)
 		}
 	}
 	next = append(next, rep.Next...)

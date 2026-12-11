@@ -17,13 +17,13 @@ var vetAdapter = adapter{
 	profiled: true,
 	steps: []step{
 		{
-			plan: "vet endpoint audit",
+			plan: "run the first endpoint audit",
 			run: func(ctx context.Context, s *Service) (bool, string, error) {
 				return true, "", s.runSetup(ctx, "vet", s.auditArgs()...)
 			},
 		},
 		{
-			plan:        "add the daily job that runs vet endpoint audit",
+			plan:        "add a daily job that runs the endpoint audit",
 			record:      []string{"safedep:job", inventoryJobID},
 			recordFirst: true,
 			run: func(ctx context.Context, s *Service) (bool, string, error) {

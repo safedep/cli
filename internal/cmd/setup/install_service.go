@@ -11,6 +11,8 @@ import (
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/cloud/endpointsync"
 	"github.com/safedep/dry/release/schema"
+	"github.com/safedep/dry/tui"
+	"github.com/safedep/dry/tui/steps"
 	"github.com/safedep/dry/usefulerror"
 
 	"github.com/safedep/cli/internal/account"
@@ -23,6 +25,7 @@ import (
 	"github.com/safedep/cli/internal/toolowner"
 	"github.com/safedep/cli/internal/toolrelease"
 	"github.com/safedep/cli/internal/toolsetup"
+	clitui "github.com/safedep/cli/internal/tui"
 )
 
 const (
@@ -35,8 +38,13 @@ const (
 	outcomeFailed  = "failed"
 	outcomeSkipped = "skipped"
 
+	reasonWithout     = "named in --without"
+	reasonNoAgent     = "no AI agent found"
+	reasonNoMachineID = "no machine id: set " + endpointsync.EndpointIDEnvVar
+
 	issueConfirmationRequired = "CONFIRMATION_REQUIRED"
 	issuePlanDeclined         = "PLAN_DECLINED"
+	issueInvalidEndpointID    = "INVALID_ENDPOINT_ID"
 )
 
 func confirmationRequired() error {
@@ -69,10 +77,13 @@ type installService struct {
 	resolver    endpointsync.EndpointIdentityResolver
 	mcpURL      string
 	interactive bool
-	confirm     func(*installReport) (bool, error)
-	recordPath  string
-	command     string
-	profile     string
+	// confirm shows the plan and asks the person to accept it.
+	confirm func(*installReport) (bool, error)
+	// ask asks one question after the person accepted the plan.
+	ask        func(question string) (bool, error)
+	recordPath string
+	command    string
+	profile    string
 }
 
 func useCaseIDs() []string {
@@ -98,7 +109,7 @@ func planUseCases(without []string) ([]useCaseRow, error) {
 	for _, uc := range append(toolsetup.UseCases(), toolsetup.UseCase{ID: useCaseMCP}) {
 		row := useCaseRow{ID: uc.ID, Tool: uc.Tool, Steps: []string{}, Agents: []string{}}
 		if slices.Contains(without, uc.ID) {
-			row.Action, row.Outcome = actionSkip, outcomeSkipped
+			row.Action, row.Outcome, row.Reason = actionSkip, outcomeSkipped, reasonWithout
 		}
 		rows = append(rows, row)
 	}
@@ -124,7 +135,7 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 		return nil, err
 	}
 
-	rep := &installReport{Check: in.Check, UseCases: rows, PathChanged: []string{}, Next: []string{}}
+	rep := &installReport{Check: in.Check, KeyStorage: string(storage), UseCases: rows, PathChanged: []string{}, Next: []string{}}
 	tools := toolsOf(rep.UseCases)
 	var (
 		client *toolrelease.Client
@@ -139,7 +150,9 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 			return nil, err
 		}
 	}
-	s.planMCP(rep)
+	if err := s.planMCP(rep); err != nil {
+		return nil, err
+	}
 
 	if in.Check {
 		return rep, nil
@@ -153,11 +166,19 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 		return nil, err
 	}
 	deps.WriteUserCloudFile = func(tenant string) error { return cloudmode.WriteUserCloudFile(tenant, storage) }
+	shown := false
 	deps.Prompts.Confirm = func(lines []string) (bool, error) {
-		rep.AccountPlan = lines
+		rep.AccountPlan = append(rep.AccountPlan, lines...)
 		if in.Yes {
 			return true, nil
 		}
+		// The flow asks again only after the person accepted the plan, and
+		// only for the lines that the tenant adds, such as the trial. A no
+		// stops the setup, so the question says so.
+		if shown {
+			return s.ask(clitui.EscapeLine(strings.Join(lines, ". ")) + " and continue the setup?")
+		}
+		shown = true
 		return s.confirm(rep)
 	}
 	acct, err := account.Ensure(ctx, account.Input{
@@ -170,6 +191,9 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 		return nil, err
 	}
 	rep.Applied, rep.Account = true, acct
+	if !acct.SignedIn {
+		tui.Info("Using the SafeDep Cloud tenant %s", acct.Tenant)
+	}
 
 	// setup uninstall reads the receipts and the record under this lock. It must not run
 	// between the install and the setup of a tool, or between an MCP entry and the record.
@@ -181,11 +205,13 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 	inst.Setup = inst.Setup.WithProfile(s.profile)
 	var failed []string
 	mcp := map[string]string{}
+	flow := steps.New(len(rep.UseCases) - countSkipped(rep.UseCases))
 	for i := range rep.UseCases {
 		row := &rep.UseCases[i]
 		if row.Action == actionSkip {
 			continue
 		}
+		flow.Step("%s: %s", row.ID, row.summary())
 		if row.Tool != "" {
 			applyTool(ctx, inst, client, m, suite, row, rep)
 		} else {
@@ -208,7 +234,22 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 	if len(failed) > 0 {
 		return rep, fmt.Errorf("setup install: use cases failed: %s", strings.Join(failed, ", "))
 	}
+	if len(acct.Issues) > 0 {
+		tui.Warning("SafeDep is set up for this user, with the account warnings below")
+	} else {
+		flow.Done("SafeDep is set up for this user")
+	}
 	return rep, nil
+}
+
+func countSkipped(rows []useCaseRow) int {
+	n := 0
+	for _, r := range rows {
+		if r.Action == actionSkip {
+			n++
+		}
+	}
+	return n
 }
 
 func toolsOf(rows []useCaseRow) []string {
@@ -256,20 +297,39 @@ func (s *installService) planTools(ctx context.Context, client *toolrelease.Clie
 	return sm.Suite, nil
 }
 
-func (s *installService) planMCP(rep *installReport) {
-	i := slices.IndexFunc(rep.UseCases, func(r useCaseRow) bool { return r.ID == useCaseMCP })
-	if rep.UseCases[i].Action == actionSkip {
-		return
+func (s *installService) planMCP(rep *installReport) error {
+	row := &rep.UseCases[slices.IndexFunc(rep.UseCases, func(r useCaseRow) bool { return r.ID == useCaseMCP })]
+	if row.Action == actionSkip {
+		return nil
 	}
-	rep.UseCases[i].Action = actionConfigure
 	for _, a := range agent.FilterDetected(s.agents) {
 		if _, ok := a.AsGlobalInjector(); ok {
-			rep.UseCases[i].Agents = append(rep.UseCases[i].Agents, a.Name())
+			row.Agents = append(row.Agents, a.Name())
 		}
 	}
-	if len(rep.UseCases[i].Agents) > 0 {
-		rep.UseCases[i].Steps = []string{"add the SafeDep MCP server to the config file of each AI agent"}
+	if len(row.Agents) == 0 {
+		row.Action, row.Outcome, row.Reason = actionSkip, outcomeSkipped, reasonNoAgent
+		return nil
 	}
+	// The identity needs no network. Without it each MCP entry would fail only
+	// after the sign-in and the tool installs. An endpoint id that is not valid
+	// is a setup error that pmg also refuses, so the command stops here.
+	_, err := s.resolver.Resolve()
+	switch {
+	case errors.Is(err, endpointsync.ErrNoMachineID):
+		row.Action, row.Outcome, row.Reason = actionSkip, outcomeSkipped, reasonNoMachineID
+		return nil
+	case err != nil:
+		return &account.Refusal{
+			Issue:   issueInvalidEndpointID,
+			Message: "The MCP server entries need a valid endpoint id: " + err.Error(),
+			Fix: "Set " + endpointsync.EndpointIDEnvVar + " to a valid name of this endpoint, " +
+				"or skip the MCP server with --without mcp, then run the command again",
+		}
+	}
+	row.Action = actionConfigure
+	row.Steps = []string{"add the SafeDep MCP server to the config file of each AI agent"}
+	return nil
 }
 
 func applyTool(ctx context.Context, inst *toolinstall.Installer, client *toolrelease.Client, m schema.Manifest, suite string, row *useCaseRow, rep *installReport) {
@@ -337,6 +397,16 @@ func (s *installService) writeRecord(rep *installReport, storage cloud.KeyStorag
 		case outcomeFailed:
 			rec.UseCases = appendNew(rec.UseCases, row.ID)
 			rec.FailedUseCases = appendNew(rec.FailedUseCases, row.ID)
+		case outcomeSkipped:
+			// With no AI agent, a run has nothing to repair. An earlier failure
+			// must not stay, or setup status names a fix that skips the use case.
+			if row.Reason == reasonNoAgent {
+				isRow := func(id string) bool { return id == row.ID }
+				rec.FailedUseCases = slices.DeleteFunc(rec.FailedUseCases, isRow)
+				if len(rec.MCPEntries) == 0 {
+					rec.UseCases = slices.DeleteFunc(rec.UseCases, isRow)
+				}
+			}
 		}
 		// A use case that this run skipped keeps the profile of the run that set it up.
 		if (row.Outcome == outcomeDone || row.Outcome == outcomeFailed) && toolsetup.UsesProfile(row.ID) {
@@ -373,6 +443,9 @@ func (s *installService) nextSteps(rep *installReport) {
 	for _, row := range rep.UseCases {
 		if row.ID == useCaseMCP && row.Outcome == outcomeDone && len(row.Agents) > 0 {
 			next = append(next, "Restart "+strings.Join(row.Agents, ", ")+" to load the SafeDep MCP server")
+		}
+		if row.Reason == reasonNoMachineID {
+			next = append(next, "Set "+endpointsync.EndpointIDEnvVar+" to the name of this endpoint, then run "+s.command)
 		}
 	}
 	next = append(next, rep.Next...)

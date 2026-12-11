@@ -98,7 +98,7 @@ var _ usefulerror.UsefulError = (*NoKeychainError)(nil)
 func (e *NoKeychainError) Error() string { return e.HumanError() }
 
 func (e *NoKeychainError) HumanError() string {
-	return "This machine has no OS keychain to keep the SafeDep credential. safedep changed nothing"
+	return "This machine has no OS keychain to keep the SafeDep credential"
 }
 
 func (e *NoKeychainError) Help() string {

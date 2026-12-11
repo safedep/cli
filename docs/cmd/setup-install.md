@@ -28,7 +28,7 @@ Inherits the root flags `--output` (`table`, `plain`, `json`), `--profile` and
 |----|--------------------------|
 | `packages` | Installs the package guard tool and turns on its cloud connection and its shims. |
 | `inventory` | Installs the inventory tool, runs the first audit and adds a daily audit job. Both audits name the credential profile of the run with `--profile`, so the job uses the same tenant when the scheduler starts it. The setup record keeps the profile. |
-| `mcp` | Adds the SafeDep MCP server to the config file of each AI agent on the machine, as [`safedep setup mcp install`](./setup-mcp-install.md) does. |
+| `mcp` | Adds the SafeDep MCP server to the config file of each AI agent on the machine, as [`safedep setup mcp install`](./setup-mcp-install.md) does. With no AI agent on the machine, the plan skips it. That run clears an earlier failure of the use case, and the setup record keeps the use case only while it names an MCP server entry. With no machine id and nothing else that names the endpoint, as in a container, the plan skips it and the next steps say to set `SAFEDEP_ENDPOINT_ID`. |
 
 The plan names the tool of each use case. All use cases are on by default.
 
@@ -46,26 +46,32 @@ The plan names the tool of each use case. All use cases are on by default.
 5. It fetches and verifies the tool manifest. Each tool version of the suite must be one that the
    current manifest allows and does not revoke. Otherwise the command refuses with exit code 3 and
    the code `SUITE_NOT_ALLOWED`.
-6. It prints the plan. With `--check` it stops here. Without a terminal and without `--yes`, as in
-   agent mode, it prints the plan and stops with exit code 3 and the code `CONFIRMATION_REQUIRED`.
-   With `--yes` or `--check`, the command asks no question, also at a terminal.
+6. It builds the plan: a warning when the credential goes in a plaintext file, the action and the
+   steps of each use case, and why it skips a use case. With `--check` it prints the plan and stops
+   here. Without a terminal and without `--yes`, as in agent mode, it prints the plan and stops with
+   exit code 3 and the code `CONFIRMATION_REQUIRED`. These two plans have no account lines, because
+   the command reads the account only in the next step. With `--yes` or `--check`, the command asks
+   no question, also at a terminal.
 7. It signs you in. It uses the stored sign-in when it is complete. Otherwise it starts the device
    code sign-in, which needs a terminal. Without a terminal, it uses the API key that
    `safedep auth login --api-key` stored. See [Authentication](#authentication). A new account
-   creates its tenant on the same page. Before a
-   new sign-in, the plan has the line `Sign in to SafeDep Cloud` and you accept it first. When you do
-   not accept it, the command exits with code 3 and the code `PLAN_DECLINED`.
+   creates its tenant on the same page. At a terminal, the plan that you accept starts with the
+   account lines: the line `Use the SafeDep Cloud tenant <tenant>` for a stored sign-in or API key,
+   or the line `Sign in to SafeDep Cloud` before a new sign-in, then the trial when the plan has
+   one. When you do not accept it, the command exits with code 3 and the code `PLAN_DECLINED`.
 8. A tenant with no subscription gets the trial when you accept the plan at a terminal. Without a
    terminal, the trial starts only with `--start-trial` and the billing flags. A tenant whose trial
    ended, or a person who is not an Owner, gets no trial. The next steps name the command to run.
-   After a new sign-in, the command asks again only for the trial.
+   After a new sign-in, the command asks again only for the trial. A no stops the setup, as step 9
+   says.
 9. A step that stops the command after a new sign-in, such as a trial that you do not accept or a
    missing billing flag, gives exit code 1. The sign-in, and a new tenant, stay. The message says so.
    The code is `SIGN_IN_KEPT`, or the code of the check that stopped the command, such as
    `BILLING_DETAILS_MISSING`. The next run uses the stored sign-in.
 10. It writes the tenant and the key storage to the user cloud file, so each tool finds the tenant.
 11. It installs each tool of the suite and runs its setup steps. It then writes the MCP server
-    entries. A use case that fails does not stop the others. The command then exits with code 1.
+    entries. It prints a progress line for each use case. A use case that fails does not stop the
+    others. The command then exits with code 1.
 12. It writes the setup record `setup.json` next to the user tool cache. `safedep setup status` and
     `safedep setup uninstall` read it with no network. The record names each use case that the
     command tried, each use case whose last setup failed, and each MCP server entry that the command
@@ -75,9 +81,9 @@ The plan names the tool of each use case. All use cases are on by default.
 The command holds the lock file `tools.lock` of the user tool cache from the install of the first tool
 to the write of the setup record, so a parallel `safedep setup uninstall` waits.
 
-The JSON output holds the plan or the result: the suite, the plan lines of the account, the account
-result, each use case with its tool, versions, action, steps, agents and outcome, the startup files
-that changed, and the next steps.
+The JSON output holds the plan or the result: the suite, the key storage, the plan lines of the
+account, the account result, each use case with its tool, versions, action, the reason for a skip,
+steps, agents and outcome, the startup files that changed, and the next steps.
 
 A second run changes nothing that is in place. It repairs a link, PATH, a setup step or an MCP
 server entry that is missing.
@@ -118,4 +124,4 @@ signs you in.
 |------|---------|
 | `0` | Each use case is set up, or `--check` printed the plan. |
 | `1` | A check, a download, a write or a use case failed, or a step after a new sign-in stopped the command. A new sign-in stays. |
-| `3` | The command refused and changed nothing: a managed endpoint, no OS keychain, a setup record of a newer CLI, a tool of another owner, a suite that the manifest does not allow, a plan with no `--yes` and no terminal, a plan that you did not accept, a sign-in that needs a terminal, or a stored API key that SafeDep Cloud does not accept. |
+| `3` | The command refused and changed nothing: a managed endpoint, no OS keychain, a setup record of a newer CLI, a tool of another owner, a suite that the manifest does not allow, an endpoint id that is not valid, a plan with no `--yes` and no terminal, a plan that you did not accept, a sign-in that needs a terminal, or a stored API key that SafeDep Cloud does not accept. |

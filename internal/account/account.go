@@ -49,7 +49,13 @@ var ErrDeclined = errors.New("account: the plan was not accepted")
 // SignInPlanLine is the plan line of a new sign-in. The person accepts it
 // before the sign-in, because a sign-in stores a credential and a sign-up
 // creates a tenant.
-const SignInPlanLine = "Sign in to SafeDep Cloud. A new account creates its tenant"
+const SignInPlanLine = "Sign in to SafeDep Cloud. A new account also creates a tenant"
+
+// tenantPlanLine names the tenant of a stored sign-in or API key, so the
+// person sees where the tools report before accepting the plan.
+func tenantPlanLine(tenant string) string {
+	return "Use the SafeDep Cloud tenant " + tenant
+}
 
 // Input holds the choices of the person who runs the flow.
 type Input struct {
@@ -114,11 +120,12 @@ type Prompts struct {
 	// Billing asks for the billing details that are missing.
 	Billing func(BillingDetails) (BillingDetails, error)
 	// Confirm shows the plan and returns whether the person accepts it. The
-	// caller adds the lines of its own plan. With a stored sign-in, the flow
-	// calls it one time, with its own lines, which can be none. Before a new
-	// sign-in, the flow calls it with SignInPlanLine, and after the sign-in
-	// again only when the tenant adds lines, such as the trial. With no
-	// prompt, Confirm accepts the plan with --yes and refuses it otherwise.
+	// caller adds the lines of its own plan. With a stored sign-in or API
+	// key, the flow calls it one time, with the line of its tenant first.
+	// Before a new sign-in, the flow calls it with SignInPlanLine, and after
+	// the sign-in again only when the tenant adds lines, such as the trial.
+	// With no prompt, Confirm accepts the plan with --yes and refuses it
+	// otherwise.
 	Confirm func(lines []string) (bool, error)
 }
 
@@ -230,6 +237,9 @@ func linkTenant(ctx context.Context, in Input, deps Deps, sess *session) (*Resul
 	}
 
 	var lines []string
+	if !sess.fresh {
+		lines = append(lines, tenantPlanLine(sess.tenant))
+	}
 	needProfile := false
 	if offer {
 		lines = append(lines, fmt.Sprintf("Start the 30-day SafeDep trial for %s", sess.tenant))
@@ -238,7 +248,7 @@ func linkTenant(ctx context.Context, in Input, deps Deps, sess *session) (*Resul
 		}
 	}
 
-	if !sess.fresh || len(lines) > 0 {
+	if len(lines) > 0 {
 		accepted, err := deps.Prompts.Confirm(lines)
 		if err != nil {
 			return nil, err

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 	msgv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/controltower/v1"
 	"github.com/safedep/dry/cloud"
+	"github.com/safedep/dry/cloud/endpointsync"
 	"github.com/safedep/dry/release/schema"
 	"github.com/safedep/dry/tui/output"
 	"github.com/safedep/dry/usefulerror"
@@ -27,6 +29,7 @@ import (
 	"github.com/safedep/cli/internal/agent"
 	cliauth "github.com/safedep/cli/internal/auth"
 	"github.com/safedep/cli/internal/cloudmode"
+	"github.com/safedep/cli/internal/endpoint"
 	"github.com/safedep/cli/internal/orchestrator"
 	"github.com/safedep/cli/internal/schedule"
 	"github.com/safedep/cli/internal/setuprecord"
@@ -68,9 +71,12 @@ func (f *fakeRunner) Run(_ context.Context, c orchestrator.Command) (orchestrato
 	return orchestrator.Result{}, nil
 }
 
-type fakeResolver struct{}
+type fakeResolver struct{ err error }
 
-func (fakeResolver) Resolve() (*msgv1.EndpointIdentity, error) {
+func (r fakeResolver) Resolve() (*msgv1.EndpointIdentity, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
 	return &msgv1.EndpointIdentity{Identifier: "laptop", MachineId: "machine-1"}, nil
 }
 
@@ -166,6 +172,7 @@ func newHarness(t *testing.T, jobs toolsetup.JobScheduler) *harness {
 		resolver:   fakeResolver{},
 		mcpURL:     "https://mcp.example.test/v1",
 		confirm:    func(*installReport) (bool, error) { return false, errors.New("no person can answer") },
+		ask:        func(string) (bool, error) { return false, errors.New("no person can answer") },
 		recordPath: setuprecord.Path(layout),
 		command:    "safedep setup install",
 		profile:    "work",
@@ -215,9 +222,9 @@ func TestSetupInstallSetsUpEachUseCaseAndASecondRunChangesNothing(t *testing.T) 
 	assert.Equal(t, "26.12.1", rep.Suite)
 	assert.Equal(t, []useCaseRow{
 		{ID: "packages", Tool: "pmg", Version: "0.38.0", Action: "install", Outcome: "done", Agents: []string{},
-			Steps: []string{"pmg config set cloud.enabled true", "pmg setup install"}},
+			Steps: []string{"turn on the SafeDep Cloud connection of pmg", "install the pmg shims of the package managers"}},
 		{ID: "inventory", Tool: "vet", Version: "2.1.0", Action: "install", Outcome: "done", Agents: []string{},
-			Steps: []string{"vet endpoint audit", "add the daily job that runs vet endpoint audit"}},
+			Steps: []string{"run the first endpoint audit", "add a daily job that runs the endpoint audit"}},
 		{ID: "mcp", Action: "configure", Outcome: "done", Agents: []string{"claude-code"},
 			Steps: []string{"add the SafeDep MCP server to the config file of each AI agent"}},
 	}, rep.UseCases)
@@ -361,6 +368,16 @@ func TestSetupInstallRefusesAndChangesNothing(t *testing.T) {
 			prepare:  foreignPMGAtATerminal,
 			in:       installInput{Check: true},
 			wantCode: toolowner.CodeExistingInstall,
+		},
+		{
+			name: "an endpoint id that is not valid",
+			prepare: func(t *testing.T, h *harness) {
+				t.Setenv(endpointsync.EndpointIDEnvVar, "runner 7")
+				h.svc.resolver = endpoint.IdentityResolver()
+			},
+			in:       installInput{Yes: true},
+			wantCode: issueInvalidEndpointID,
+			wantHelp: endpointsync.EndpointIDEnvVar,
 		},
 		{
 			name: "a stored API key that SafeDep Cloud rejects",
@@ -520,7 +537,7 @@ func TestSetupInstallLinksTheTenantOfTheStoredAPIKeyOnlyWithoutASignIn(t *testin
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantAccount, rep.Account)
-			assert.Empty(t, rep.AccountPlan)
+			assert.Equal(t, []string{"Use the SafeDep Cloud tenant " + acme}, rep.AccountPlan, "no sign-in in the plan")
 			assert.Contains(t, h.cloudFile(t), "tenant: "+acme)
 			assert.Contains(t, readFile(t, filepath.Join(h.home, ".claude.json")), "Bearer sk-acme")
 			rec, err := setuprecord.Read(h.svc.recordPath)
@@ -679,6 +696,130 @@ func TestSetupInstallRecordsOnlyTheMCPEntriesThatItWrote(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, rec.MCPEntries)
 	assert.Equal(t, own, readFile(t, claudeJSON))
+}
+
+// A use case that the run cannot set up shows why in the plan, before the
+// sign-in, and gets no MCP entry. With no AI agent there is nothing to repair,
+// so an earlier failure clears, because setup status names setup install as
+// its fix. With no machine id each entry would fail after the sign-in, and
+// SAFEDEP_ENDPOINT_ID names the endpoint instead.
+func TestSetupInstallSkipsTheMCPServerWhenItCannotSetItUp(t *testing.T) {
+	tests := []struct {
+		name         string
+		prepare      func(h *harness)
+		wantRow      useCaseRow
+		wantUseCases []string
+		wantFailed   []string
+		wantNext     string
+	}{
+		{
+			name: "no AI agent",
+			prepare: func(h *harness) {
+				h.svc.agents = []agent.Agent{&fakeAgent{name: "claude-code", undetected: true}}
+			},
+			wantRow: useCaseRow{ID: "mcp", Action: actionSkip, Reason: "no AI agent found", Outcome: outcomeSkipped,
+				Steps: []string{}, Agents: []string{}},
+			wantUseCases: []string{"packages", "inventory"},
+		},
+		{
+			name: "no machine id",
+			prepare: func(h *harness) {
+				h.svc.resolver = fakeResolver{err: fmt.Errorf("%w: open /etc/machine-id: no such file or directory",
+					endpointsync.ErrNoMachineID)}
+			},
+			wantRow: useCaseRow{ID: "mcp", Action: actionSkip, Reason: "no machine id: set SAFEDEP_ENDPOINT_ID",
+				Outcome: outcomeSkipped, Steps: []string{}, Agents: []string{"claude-code"}},
+			wantUseCases: []string{"packages", "inventory", "mcp"},
+			wantFailed:   []string{"mcp"},
+			wantNext:     "Set SAFEDEP_ENDPOINT_ID to the name of this endpoint, then run safedep setup install",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, expectDailyJob(t))
+			tc.prepare(h)
+			require.NoError(t, setuprecord.Write(h.svc.recordPath, setuprecord.Record{
+				UseCases: []string{"mcp"}, FailedUseCases: []string{"mcp"}}))
+
+			rep, err := h.svc.run(context.Background(), installInput{Yes: true})
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantRow, rep.UseCases[2])
+			if tc.wantNext != "" {
+				assert.Contains(t, rep.Next, tc.wantNext)
+			}
+			assert.NoFileExists(t, filepath.Join(h.home, ".claude.json"))
+			rec, err := setuprecord.Read(h.svc.recordPath)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantUseCases, rec.UseCases)
+			assert.ElementsMatch(t, tc.wantFailed, rec.FailedUseCases)
+			assert.Empty(t, rec.MCPEntries)
+		})
+	}
+}
+
+// At a terminal the person sees the plan one time before anything changes,
+// with the sign-in first and a credential in a plaintext file called out.
+// After the sign-in, the flow asks only for what the tenant adds.
+func TestSetupInstallAtATerminalShowsThePlanOnce(t *testing.T) {
+	tests := []struct {
+		name          string
+		acceptPlan    bool
+		wantCode      string
+		wantQuestions []string
+	}{
+		{
+			name:     "a plan that the person does not accept",
+			wantCode: issuePlanDeclined,
+		},
+		{
+			name:          "a trial after the sign-in",
+			acceptPlan:    true,
+			wantCode:      account.IssueSignInKept,
+			wantQuestions: []string{"Start the 30-day SafeDep trial for " + acme + " and continue the setup?"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, mocks.NewJobSchedulerMock(t))
+			h.svc.interactive = true
+			h.svc.keyStorage = func() (cloud.KeyStorage, error) { return cloud.KeyStorageFile, nil }
+			h.cloud.Tenants[acme] = &controlplane.Tenant{Owner: true,
+				Status: msgv1.SubscriptionAccountStatus_SUBSCRIPTION_ACCOUNT_STATUS_FREE}
+			deps := h.svc.accountDeps
+			h.svc.accountDeps = func() (account.Deps, error) {
+				d, err := deps()
+				d.Stored = func() (*account.Session, error) { return nil, nil }
+				d.DeviceFlow = func(context.Context) (*cliauth.DeviceFlowResult, error) {
+					return &cliauth.DeviceFlowResult{AccessToken: "access-new", RefreshToken: "refresh-new"}, nil
+				}
+				d.Prompts.Tenant = func(tenants []string) (string, error) { return tenants[0], nil }
+				return d, err
+			}
+			var plans, questions []string
+			h.svc.confirm = func(r *installReport) (bool, error) {
+				plans = append(plans, r.RenderTable())
+				return tc.acceptPlan, nil
+			}
+			h.svc.ask = func(question string) (bool, error) {
+				questions = append(questions, question)
+				return false, nil
+			}
+
+			_, err := h.svc.run(context.Background(), installInput{})
+
+			uerr, ok := usefulerror.AsUsefulError(err)
+			require.True(t, ok, "error %v", err)
+			assert.Equal(t, tc.wantCode, uerr.Code())
+			require.Len(t, plans, 1)
+			signIn := strings.Index(plans[0], account.SignInPlanLine)
+			assert.True(t, signIn >= 0 && signIn < strings.Index(plans[0], "packages: install pmg 0.38.0"), plans[0])
+			assert.Contains(t, plans[0], "plaintext file")
+			assert.Equal(t, tc.wantQuestions, questions)
+			assert.Empty(t, h.run.calls, "setup commands")
+			assert.NoFileExists(t, h.svc.recordPath)
+		})
+	}
 }
 
 // A setup uninstall that runs in parallel must not remove the receipt of a

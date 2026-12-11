@@ -24,7 +24,7 @@ Inherits root flags `--output`, `--profile`, and `--insecure-keychain-fallback`.
 
 1. Checks for existing credentials (API key + tenant) in the active profile's keychain. If found and `--force` is not set, skips authentication and goes directly to agent configuration.
 2. If no credentials exist (or `--force` is set): runs the OAuth2 device-code flow, prompts for tenant selection (and registration if the account is new), creates an API key, and saves everything to the keychain.
-3. Derives the machine's stable endpoint identity (`X-Endpoint-ID`) from the hardware UUID and hostname.
+3. Derives the endpoint identity (`X-Endpoint-ID`) that the other SafeDep tools on the machine also send. `SAFEDEP_ENDPOINT_ID`, a CI job or a Kubernetes Pod names the endpoint. Otherwise the CLI uses the host name and the machine id. In a container with no machine id, set `SAFEDEP_ENDPOINT_ID`.
 4. Detects which supported AI agents are installed on this machine.
 5. Writes the `mcpServers.safedep` entry into each detected agent's config file. The write is idempotent.
 

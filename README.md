@@ -11,13 +11,19 @@ Built for humans and the agents they work with.
 
 ## TL;DR
 
+Install the CLI and set up SafeDep for the current user in one line.
+
+macOS and Linux:
+
 ```bash
-npx @safedep/cli setup mcp install
+curl -fsSL https://pkg.safedep.io/cli | sh && ~/.local/bin/safedep setup install
 ```
 
-One command authenticates you with SafeDep Cloud, detects your AI coding agents
-(Claude Code, Cursor, Gemini CLI, and more), and injects MCP-based threat protection
-into each one.
+Windows (PowerShell):
+
+```powershell
+irm https://pkg.safedep.io/cli.ps1 | iex; & "$env:LOCALAPPDATA\safedep\bin\safedep.exe" setup install
+```
 
 ## Install
 
@@ -68,10 +74,8 @@ Download prebuilt binaries for Linux, macOS, and Windows from the
 
 </details>
 
-At a terminal, the CLI shows at most one notice a day when the cached tool manifest names a newer CLI.
-The notice names the update command of the tool that installed your copy. Agent mode, `-o json`, a
-stderr that is not a terminal, and a managed endpoint show no notice. An agent reads the same facts
-from [`safedep tool list -o json`](./docs/cmd/tool-list.md).
+At a terminal, the CLI shows at most one notice a day when a newer CLI is available, with the
+command to update it. Agents read this from [`safedep tool list -o json`](./docs/cmd/tool-list.md).
 
 ## Get started
 
@@ -90,7 +94,7 @@ The command shows a plan and asks before it changes anything. It:
 - Turns on pmg for your package managers, so pmg checks each package before it installs.
 - Runs the first vet audit of the packages on your machine and syncs it to SafeDep Cloud. It also
   adds a daily audit job.
-- Adds the SafeDep MCP server to each AI coding agent on your machine.
+- Adds the SafeDep MCP server to each AI coding agent that it detects on your machine.
 
 Run `safedep setup status` to check the setup. Run `safedep setup install` again to repair it.
 

@@ -168,14 +168,17 @@ func isolateHome(env *testscript.Env, home string) error {
 	return nil
 }
 
-// isolateMacKeychain gives the script an unlocked keychain in its own home.
-// go-keyring stores a secret with /usr/bin/security, which looks for the
-// keychain of the home. With no keychain there, security opens a dialog to
-// create one, and on a runner the dialog waits for ever.
+// isolateMacKeychain gives the script an unlocked login keychain in its own
+// home. go-keyring stores a secret with /usr/bin/security, which looks for
+// the keychain of the home. With no keychain there, security opens a dialog
+// to create one, and on a runner the dialog waits for ever. With no default
+// keychain in the preferences of the home, security uses the login keychain.
 func isolateMacKeychain(env *testscript.Env, home string) error {
-	kc := filepath.Join(home, "Library", "Keychains", "acceptance.keychain-db")
-	if err := os.MkdirAll(filepath.Dir(kc), 0o700); err != nil {
-		return err
+	kc := filepath.Join(home, "Library", "Keychains", "login.keychain-db")
+	for _, dir := range []string{filepath.Dir(kc), filepath.Join(home, "Library", "Preferences")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
 	}
 	for _, args := range [][]string{
 		{"create-keychain", "-p", "", kc},

@@ -4,7 +4,6 @@ package acceptance
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -208,8 +207,10 @@ func (h *harness) run(env []string, stdin *strings.Reader, args ...string) (stri
 //   - cloudfree: the free tenant's key is present.
 //   - keychain: the host has an OS keychain.
 //   - root: the run is root, which a managed endpoint file needs.
-//   - jobscheduler: the per-user scheduler of the OS runs, so the daily job of
-//     inventory can run. A Linux runner has no systemd user manager.
+//   - jobscheduler: the per-user scheduler can run the daily job of a script.
+//     It is false on Linux. The CLI writes the timer to the systemd folder of
+//     the script's own home, and the user manager of the runner reads only
+//     the folder of the real home, so it cannot enable the timer.
 func condition(cond string) (bool, error) {
 	switch cond {
 	case "cloud":
@@ -256,25 +257,11 @@ func (c *catalog) selects(id string, sel selector) bool {
 	return true
 }
 
-// systemdManagerStates are the states of a systemd user manager that runs
-// timers. The CLI reads the same states before it enables the daily job.
-var systemdManagerStates = []string{"running", "degraded", "starting", "initializing", "maintenance", "stopping"}
-
 func jobSchedulerRuns() bool {
-	switch runtime.GOOS {
-	case "linux":
-		// is-system-running exits non-zero also for a degraded manager, so the
-		// output decides.
-		out, err := exec.Command("systemctl", "--user", "is-system-running").Output()
-		var exitErr *exec.ExitError
-		if err != nil && !errors.As(err, &exitErr) {
-			return false
-		}
-		return slices.Contains(systemdManagerStates, strings.TrimSpace(string(out)))
-	case "darwin":
+	if runtime.GOOS == "darwin" {
 		return exec.Command("/bin/launchctl", "print", fmt.Sprintf("gui/%d", os.Getuid())).Run() == nil //nolint:gosec // a fixed binary and the uid of the run
 	}
-	return true
+	return runtime.GOOS == "windows"
 }
 
 func selectorFromEnv() selector {

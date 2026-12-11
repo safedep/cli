@@ -87,16 +87,13 @@ Run `safedep setup status` to check the setup, `safedep setup install` again to 
 
 ### Manage SafeDep Cloud
 
-To manage your tenant without setting up your machine, sign in and start with the fleet and the
-policy:
+To manage your tenant without setting up your machine, sign in:
 
 ```bash
 safedep auth login
-safedep endpoint status
-safedep policy show
 ```
 
-The full command reference below covers endpoints, policy, projects, audit events, and billing.
+The full command reference is given below.
 
 ## Learn more
 

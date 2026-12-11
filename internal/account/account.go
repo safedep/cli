@@ -32,6 +32,10 @@ const (
 	CloudLinked     = "linked"
 	CloudActivating = "activating"
 	CloudNotInPlan  = "not-in-plan"
+	// CloudPlanUnchecked is the state of a tenant that the flow linked with
+	// the stored API key and no sign-in. An API key cannot read the plan of
+	// the tenant, so the flow does not read the plan and starts no trial.
+	CloudPlanUnchecked = "plan-unchecked"
 )
 
 const (
@@ -72,7 +76,7 @@ type Deps struct {
 	Stored func() (*Session, error)
 	// StoredAPIKey returns the API key that the keychain holds, or nil.
 	StoredAPIKey func() (*cloud.Credentials, error)
-	// VerifyAPIKey checks a stored key before the flow keeps it.
+	// VerifyAPIKey checks a key before the flow uses it.
 	VerifyAPIKey cliauth.APIKeyVerifier
 	// DeviceFlow runs the device code sign-in. A person with no account
 	// signs up on the same page.
@@ -128,8 +132,8 @@ type Result struct {
 	// Subscription is the status of the account, as in "active-trial".
 	Subscription string `json:"subscription"`
 	TrialStarted bool   `json:"trial_started"`
-	// Cloud is the state of the cloud link: CloudLinked, CloudActivating or
-	// CloudNotInPlan.
+	// Cloud is the state of the cloud link: CloudLinked, CloudActivating,
+	// CloudNotInPlan or CloudPlanUnchecked.
 	Cloud  string  `json:"cloud"`
 	Issues []Issue `json:"issues"`
 }
@@ -176,7 +180,18 @@ func Ensure(ctx context.Context, in Input, deps Deps) (*Result, error) {
 		return linkTenant(ctx, in, deps, sess)
 	}
 	if !in.Interactive {
-		return nil, signInRefusal("No complete SafeDep sign-in is stored for this profile, and the device code sign-in needs a terminal")
+		key, err := storedAPIKey(deps)
+		if err != nil {
+			return nil, err
+		}
+		if key != nil {
+			return linkAPIKey(ctx, in, deps, *key)
+		}
+		return nil, &Refusal{
+			Issue:   IssueSignInRequired,
+			Message: "No complete SafeDep sign-in or usable API key is stored for this profile, and the device code sign-in needs a terminal",
+			Fix:     "Run `safedep auth login` in a terminal, or `safedep auth login --api-key`, then run the command again",
+		}
 	}
 	accepted, err := deps.Prompts.Confirm([]string{SignInPlanLine})
 	if err != nil {

@@ -50,7 +50,9 @@ The plan names the tool of each use case. All use cases are on by default.
    agent mode, it prints the plan and stops with exit code 3 and the code `CONFIRMATION_REQUIRED`.
    With `--yes` or `--check`, the command asks no question, also at a terminal.
 7. It signs you in. It uses the stored sign-in when it is complete. Otherwise it starts the device
-   code sign-in, which needs a terminal. A new account creates its tenant on the same page. Before a
+   code sign-in, which needs a terminal. Without a terminal, it uses the API key that
+   `safedep auth login --api-key` stored. See [Authentication](#authentication). A new account
+   creates its tenant on the same page. Before a
    new sign-in, the plan has the line `Sign in to SafeDep Cloud` and you accept it first. When you do
    not accept it, the command exits with code 3 and the code `PLAN_DECLINED`.
 8. A tenant with no subscription gets the trial when you accept the plan at a terminal. Without a
@@ -86,6 +88,7 @@ server entry that is missing.
 safedep setup install
 safedep setup install --without inventory
 safedep setup install --check -o json
+safedep auth login --api-key && safedep setup install --yes
 safedep setup install --yes --start-trial --company Acme --phone "+1 555 0100" --country US \
   --city "San Jose" --postal 95113 --line1 "1 Main St"
 ```
@@ -94,10 +97,25 @@ safedep setup install --yes --start-trial --company Acme --phone "+1 555 0100" -
 
 The command signs you in when no complete sign-in is stored.
 
+Without a terminal, as in a CI job or a provisioning script, store an API key with
+[`safedep auth login --api-key`](./auth-login.md) first, then pass `--yes`. When no complete sign-in
+is stored, the command uses that key and does not sign in:
+
+- It checks the key with SafeDep Cloud. A key that SafeDep Cloud does not accept stops the command
+  with exit code 3 and the code `API_KEY_REJECTED`. An expired key stops it with the code
+  `SIGN_IN_REQUIRED`.
+- It writes the tenant of the key to the user cloud file.
+- It does not read the plan and starts no trial, because SafeDep Cloud does not show the plan to an
+  API key. `safedep setup status` shows the cloud state `plan unchecked`. With `--start-trial`, the
+  report has the issue `TRIAL_NOT_STARTED`.
+
+A complete stored sign-in wins over the key, because it reads the plan. At a terminal, the command
+signs you in.
+
 ## Exit codes
 
 | Code | Meaning |
 |------|---------|
 | `0` | Each use case is set up, or `--check` printed the plan. |
 | `1` | A check, a download, a write or a use case failed, or a step after a new sign-in stopped the command. A new sign-in stays. |
-| `3` | The command refused and changed nothing: a managed endpoint, no OS keychain, a setup record of a newer CLI, a tool of another owner, a suite that the manifest does not allow, a plan with no `--yes` and no terminal, a plan that you did not accept, or a sign-in that needs a terminal. |
+| `3` | The command refused and changed nothing: a managed endpoint, no OS keychain, a setup record of a newer CLI, a tool of another owner, a suite that the manifest does not allow, a plan with no `--yes` and no terminal, a plan that you did not accept, a sign-in that needs a terminal, or a stored API key that SafeDep Cloud does not accept. |

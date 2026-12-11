@@ -20,6 +20,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/safedep/cli/internal/account"
 	"github.com/safedep/cli/internal/agent"
@@ -360,6 +362,22 @@ func TestSetupInstallRefusesAndChangesNothing(t *testing.T) {
 			in:       installInput{Check: true},
 			wantCode: toolowner.CodeExistingInstall,
 		},
+		{
+			name: "a stored API key that SafeDep Cloud rejects",
+			prepare: func(_ *testing.T, h *harness) {
+				deps := h.svc.accountDeps
+				h.svc.accountDeps = func() (account.Deps, error) {
+					d, err := deps()
+					d.VerifyAPIKey = func(context.Context, cliauth.APIKeyInput) error {
+						return status.Error(codes.Unauthenticated, "invalid API key")
+					}
+					return d, err
+				}
+			},
+			in:       installInput{Yes: true},
+			wantCode: account.IssueAPIKeyRejected,
+			wantHelp: "auth login --api-key",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -400,6 +418,116 @@ func TestSetupInstallRefusesAndChangesNothing(t *testing.T) {
 			assert.NoFileExists(t, filepath.Join(h.home, ".claude.json"))
 			assert.NoFileExists(t, h.svc.recordPath)
 			assert.Empty(t, h.cloudFile(t))
+			d, err := h.svc.accountDeps()
+			require.NoError(t, err)
+			stored, err := d.StoredAPIKey()
+			require.NoError(t, err)
+			key, err := stored.GetAPIKey()
+			require.NoError(t, err)
+			assert.Equal(t, "sk-acme", key, "the stored key")
+		})
+	}
+}
+
+// A CI job or a provisioning script has no person to sign in. It stores an
+// API key with auth login --api-key, and setup links the tenant of that key.
+// A complete stored sign-in wins, because it can read the plan and start a
+// trial. A terminal signs the person in. An expired key links nothing. The
+// flow stores no credential of its own.
+func TestSetupInstallLinksTheTenantOfTheStoredAPIKeyOnlyWithoutASignIn(t *testing.T) {
+	acmeKey := cliauth.APIKeyInput{APIKey: "sk-acme", Tenant: acme}
+	tests := []struct {
+		name         string
+		interactive  bool
+		signedIn     bool
+		expired      bool
+		wantErr      string
+		wantCode     string
+		wantAccount  *account.Result
+		wantVerified []cliauth.APIKeyInput
+		wantCPCalls  bool
+	}{
+		{
+			name:         "without a terminal and a sign-in",
+			wantAccount:  &account.Result{Tenant: acme, Cloud: account.CloudPlanUnchecked, Issues: []account.Issue{}},
+			wantVerified: []cliauth.APIKeyInput{acmeKey},
+		},
+		{
+			name:     "without a terminal, with a complete stored sign-in",
+			signedIn: true,
+			wantAccount: &account.Result{Tenant: acme, Owner: true, Subscription: "active",
+				Cloud: account.CloudLinked, Issues: []account.Issue{}},
+			wantVerified: []cliauth.APIKeyInput{acmeKey},
+			wantCPCalls:  true,
+		},
+		{
+			name:        "at a terminal, without a sign-in",
+			interactive: true,
+			wantErr:     "the device code sign-in ran",
+		},
+		{
+			name:     "without a terminal, with an expired stored key",
+			expired:  true,
+			wantCode: account.IssueSignInRequired,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			jobs := mocks.NewJobSchedulerMock(t)
+			if tc.wantErr == "" && tc.wantCode == "" {
+				jobs = expectDailyJob(t)
+			}
+			h := newHarness(t, jobs)
+			h.svc.interactive = tc.interactive
+			var verified []cliauth.APIKeyInput
+			deps := h.svc.accountDeps
+			d, err := deps()
+			require.NoError(t, err)
+			if tc.expired {
+				require.NoError(t, d.Store.SaveAPIKeyCredentialWithMetadata("sk-acme", acme, cloud.APIKeyMetadata{
+					KeyID: "key-acme", ExpiresAt: time.Now().Add(-time.Hour),
+				}))
+			}
+			h.svc.accountDeps = func() (account.Deps, error) {
+				d, err := deps()
+				if !tc.signedIn {
+					d.Stored = func() (*account.Session, error) { return nil, nil }
+				}
+				d.DeviceFlow = func(context.Context) (*cliauth.DeviceFlowResult, error) {
+					return nil, errors.New("the device code sign-in ran")
+				}
+				d.VerifyAPIKey = func(_ context.Context, in cliauth.APIKeyInput) error {
+					verified = append(verified, in)
+					return nil
+				}
+				return d, err
+			}
+
+			rep, err := h.svc.run(context.Background(), installInput{Yes: true})
+
+			assert.Equal(t, tc.wantVerified, verified)
+			if tc.wantErr != "" || tc.wantCode != "" {
+				if tc.wantErr != "" {
+					require.ErrorContains(t, err, tc.wantErr)
+				} else {
+					uerr, ok := usefulerror.AsUsefulError(err)
+					require.True(t, ok, "error %v", err)
+					assert.Equal(t, tc.wantCode, uerr.Code())
+				}
+				assert.Empty(t, h.cloudFile(t))
+				assert.NoFileExists(t, h.svc.recordPath)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantAccount, rep.Account)
+			assert.Empty(t, rep.AccountPlan)
+			assert.Contains(t, h.cloudFile(t), "tenant: "+acme)
+			assert.Contains(t, readFile(t, filepath.Join(h.home, ".claude.json")), "Bearer sk-acme")
+			rec, err := setuprecord.Read(h.svc.recordPath)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantAccount.Cloud, rec.Cloud)
+			assert.Equal(t, tc.wantCPCalls, h.cloud.Calls > 0, "requests to the control plane")
+			assert.Empty(t, h.cloud.TrialsStarted)
 		})
 	}
 }

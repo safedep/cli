@@ -62,7 +62,7 @@ type Record struct {
 	// file.
 	MCPEntries map[string]string `json:"mcp_entries"`
 	// Cloud is the plan scope result of the tenant at the last run: linked,
-	// activating or not-in-plan.
+	// activating, not-in-plan or plan-unchecked.
 	Cloud string `json:"cloud"`
 	// MissingFeatures names each SafeDep Cloud feature that the plan of the
 	// tenant did not include at the last run, such as policy-management.

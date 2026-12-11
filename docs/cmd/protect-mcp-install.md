@@ -26,7 +26,7 @@ Requires an authenticated session with API key and tenant credentials stored in 
 ## What it does
 
 1. Resolves the active profile's API key and tenant from the keychain.
-2. Derives the machine's stable endpoint identity (`X-Endpoint-ID`) from the hardware UUID and hostname.
+2. Derives the endpoint identity (`X-Endpoint-ID`) that the other SafeDep tools on the machine also send. `SAFEDEP_ENDPOINT_ID`, a CI job or a Kubernetes Pod names the endpoint. Otherwise the CLI uses the host name and the machine id. In a container with no machine id, set `SAFEDEP_ENDPOINT_ID`.
 3. Detects which supported AI agents are installed on this machine.
 4. Writes the `mcpServers.safedep` entry into each detected agent's config file. The write is idempotent — repeated calls update only the `safedep` key; all other keys in the config file are preserved.
 

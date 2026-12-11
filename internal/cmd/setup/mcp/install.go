@@ -4,7 +4,6 @@ import (
 	"github.com/safedep/cli/internal/agent"
 	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/cli/internal/endpoint"
-	"github.com/safedep/dry/cloud/endpointsync"
 	"github.com/spf13/cobra"
 )
 
@@ -32,7 +31,7 @@ func installCmd(a *app.App) *cobra.Command {
 
 			svc := &setupMCPService{
 				agents:   agent.NewRegistry(),
-				resolver: endpointsync.NewEndpointIdentityResolver(),
+				resolver: endpoint.IdentityResolver(),
 			}
 
 			return svc.install(cmd.Context(), installInput{

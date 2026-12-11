@@ -38,8 +38,9 @@ const (
 	outcomeFailed  = "failed"
 	outcomeSkipped = "skipped"
 
-	reasonWithout = "named in --without"
-	reasonNoAgent = "no AI agent found"
+	reasonWithout     = "named in --without"
+	reasonNoAgent     = "no AI agent found"
+	reasonNoMachineID = "no machine id: set " + endpointsync.EndpointIDEnvVar
 
 	issueConfirmationRequired = "CONFIRMATION_REQUIRED"
 	issuePlanDeclined         = "PLAN_DECLINED"
@@ -307,6 +308,12 @@ func (s *installService) planMCP(rep *installReport) {
 		row.Action, row.Outcome, row.Reason = actionSkip, outcomeSkipped, reasonNoAgent
 		return
 	}
+	// The identity needs no network. Without a machine id each MCP entry would
+	// fail only after the sign-in and the tool installs.
+	if _, err := s.resolver.Resolve(); errors.Is(err, endpointsync.ErrNoMachineID) {
+		row.Action, row.Outcome, row.Reason = actionSkip, outcomeSkipped, reasonNoMachineID
+		return
+	}
 	row.Action = actionConfigure
 	row.Steps = []string{"add the SafeDep MCP server to the config file of each AI agent"}
 }
@@ -422,6 +429,9 @@ func (s *installService) nextSteps(rep *installReport) {
 	for _, row := range rep.UseCases {
 		if row.ID == useCaseMCP && row.Outcome == outcomeDone && len(row.Agents) > 0 {
 			next = append(next, "Restart "+strings.Join(row.Agents, ", ")+" to load the SafeDep MCP server")
+		}
+		if row.Reason == reasonNoMachineID {
+			next = append(next, "Set "+endpointsync.EndpointIDEnvVar+" to the name of this endpoint, then run "+s.command)
 		}
 	}
 	next = append(next, rep.Next...)

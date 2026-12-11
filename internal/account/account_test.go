@@ -48,6 +48,7 @@ func TestEnsure(t *testing.T) {
 		name        string
 		in          Input
 		stored      bool // a complete sign-in of acme is in the keychain
+		keyOnly     bool // only an API key of acme is in the keychain
 		tenant      *controlplane.Tenant
 		activateErr error
 		refusal     string
@@ -211,6 +212,14 @@ func TestEnsure(t *testing.T) {
 			wantConfirms: [][]string{signInLine},
 		},
 		{
+			name:         "with no terminal and only a stored API key, a plan that the person does not accept links nothing",
+			in:           Input{},
+			keyOnly:      true,
+			declineAt:    1,
+			wantErr:      ErrDeclined,
+			wantConfirms: [][]string{nil},
+		},
+		{
 			// The sign-up created a tenant and stored a key, so the error
 			// must not say that nothing changed.
 			name:           "a trial that the person does not accept after a new sign-up keeps the sign-in",
@@ -296,6 +305,11 @@ func TestEnsure(t *testing.T) {
 					KeyID: "key-old", ExpiresAt: time.Now().Add(60 * 24 * time.Hour),
 				}))
 				stored = &Session{AccessToken: "access-old", Tenant: acme}
+			}
+			if tc.keyOnly {
+				require.NoError(t, store.SaveAPIKeyCredentialWithMetadata("sk-old", acme, cloud.APIKeyMetadata{
+					KeyID: "key-old", ExpiresAt: time.Now().Add(60 * 24 * time.Hour),
+				}))
 			}
 
 			var (
@@ -393,7 +407,7 @@ func TestEnsure(t *testing.T) {
 			require.NoError(t, err)
 			if !tc.wantNewAPIKey {
 				assert.Equal(t, 0, fc.APIKeysCreated, "API keys created")
-				if !tc.stored {
+				if !tc.stored && !tc.keyOnly {
 					assert.Nil(t, key, "the flow saved an API key")
 				}
 				return

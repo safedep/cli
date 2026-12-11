@@ -58,7 +58,6 @@ func installCmd(a *app.App) *cobra.Command {
 				command:    cmd.CommandPath(),
 				profile:    a.Profile(),
 			}
-			in.APIKey = app.EnvAPIKey()
 			rep, err := svc.run(cmd.Context(), in)
 			if rep != nil {
 				if perr := a.Output.Print(rep); perr != nil {

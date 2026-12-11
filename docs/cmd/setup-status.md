@@ -29,11 +29,11 @@ the setup of the current user.
   cloud file names a tenant.
 - **Base suite.** The newest suite that a tool receipt names.
 - **Cloud.** The state of the cloud link at the last `setup install`: `linked`, `activating`,
-  `not in plan` or `plan unchecked`. An API key cannot read the plan, so a setup that uses
-  `SAFEDEP_API_KEY` in place of a sign-in records `plan unchecked`. It is `off` in `unconfigured`
-  mode and before setup ran. A plan that does not include a SafeDep Cloud feature gives the issue `PLAN_FEATURE_MISSING`,
-  which names the feature and the command `safedep subscription create`. The tools keep their
-  baseline protection, so this issue does not change the compliance value.
+  `not in plan` or `plan unchecked`. An API key cannot read the plan, so a setup that links the
+  stored API key in place of a sign-in records `plan unchecked`. It is `off` in `unconfigured` mode
+  and before setup ran. A plan that does not include a SafeDep Cloud feature gives the issue
+  `PLAN_FEATURE_MISSING`, which names the feature and the command `safedep subscription create`. The
+  tools keep their baseline protection, so this issue does not change the compliance value.
 - **Key storage.** Where the shared credential is: `keychain` or `file`, from the user cloud file.
 - **Use cases.** Each use case with its tool and its state: `ready`, `degraded`, `broken`, or `off` for
   a use case that setup did not try. Each issue has a code, a detail and a fix. A use case whose last

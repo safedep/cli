@@ -141,16 +141,6 @@ func (a *App) StoredAPIKey() (*cloud.Credentials, error) {
 	return cliauth.StoredAPIKey(a.KeychainOptions())
 }
 
-// EnvAPIKey returns SAFEDEP_API_KEY and SAFEDEP_TENANT_ID, or nil unless both
-// are set.
-func EnvAPIKey() *cliauth.APIKeyInput {
-	key, tenant := os.Getenv("SAFEDEP_API_KEY"), os.Getenv("SAFEDEP_TENANT_ID")
-	if key == "" || tenant == "" {
-		return nil
-	}
-	return &cliauth.APIKeyInput{APIKey: key, Tenant: tenant}
-}
-
 // APIKeyResolver returns the API-key credential resolver for the active
 // profile. Initialised lazily. Env vars (SAFEDEP_API_KEY +
 // SAFEDEP_TENANT_ID) win over the keychain, matching the convention

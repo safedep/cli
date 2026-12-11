@@ -13,4 +13,7 @@ stdout '"source": "variable"'
 stdout '"store": true'
 ! exists $LINK_DIR
 ! exists $HOME/.claude.json
-! exists $HOME/.bashrc
+[!windows] ! grep 'safedep' $HOME/.zshrc
+
+# A .zshrc that exists gets the PATH block of setup install on Linux and macOS.
+-- home/.zshrc --

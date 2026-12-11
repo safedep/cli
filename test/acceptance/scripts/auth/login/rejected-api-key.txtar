@@ -3,6 +3,7 @@
 
 stdin key.txt
 ! exec safedep auth login --api-key --from-stdin --tenant acceptance-invalid.safedep.io --insecure-keychain-fallback
+stderr authorization_failed
 ! exec safedep setup install --yes --insecure-keychain-fallback
 stderr SIGN_IN_REQUIRED
 ! exists $LINK_DIR

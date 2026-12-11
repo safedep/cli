@@ -18,11 +18,15 @@ The harness builds the binary, or runs the one that `SAFEDEP_BIN` names. `ACCEPT
 `ACCEPTANCE_LABELS` select scripts. The cloud scripts need `SAFEDEP_CLOUD_API_KEY` and
 `SAFEDEP_CLOUD_TENANT_DOMAIN`, and the free plan scripts the `_FREE` pair. Without them they skip.
 
+Run the cloud scripts only on a CI runner or on a machine that you can discard. The daily job of
+`inventory` is one job for each OS user, whatever the home of the script. `setup install` in a script
+replaces the daily job of your user, and the teardown removes it.
+
 ## Add a case
 
 1. Add a script at `scripts/<category>/<area>/<name>.txtar`. Its id is that path without `.txtar`.
 2. Add an entry with the same id to `catalog.yaml`. `TestCatalogIntegrity` runs under `go test ./...`
-   and fails for a script with no entry. An entry with no script has a `gap` that says why.
+   and fails for a script with no entry, and for an entry with no script and no `gap` that says why.
 
 ## What a script gets
 
@@ -34,7 +38,9 @@ The harness builds the binary, or runs the one that `SAFEDEP_BIN` names. `ACCEPT
 - The command `login`, which signs in with the key of the paid tenant, and `login free` for the free
   tenant. The key goes on stdin. It is in no argument, no env and no log.
 - The conditions `cloud` and `cloudfree` (the key is present), `keychain` (the host has an OS
-  keychain) and `root`.
+  keychain), `root`, and `jobscheduler` (the per-user scheduler can run the daily job of the
+  script).
+- On macOS, its own unlocked keychain in its home.
 - A teardown that runs `safedep setup uninstall --yes` and `safedep auth logout`, also when the
   script fails.
 

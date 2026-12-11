@@ -10,6 +10,8 @@ exists $LINK_DIR
 exec safedep setup uninstall --yes
 ! exists $LINK_DIR/pmg
 ! exists $LINK_DIR/vet
+! exists $LINK_DIR/pmg.exe
+! exists $LINK_DIR/vet.exe
 ! grep 'safedep' $HOME/.claude.json
 [!windows] ! grep 'safedep' $HOME/.zshrc
 exec safedep setup uninstall --yes

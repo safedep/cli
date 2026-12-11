@@ -463,7 +463,7 @@ func TestSetupInstallLinksTheTenantOfTheStoredAPIKeyOnlyWithoutASignIn(t *testin
 		{
 			name:        "at a terminal, without a sign-in",
 			interactive: true,
-			wantErr:     "device code sign-in",
+			wantErr:     "the device code sign-in ran",
 		},
 		{
 			name:     "without a terminal, with an expired stored key",

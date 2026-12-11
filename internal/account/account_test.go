@@ -49,6 +49,7 @@ func TestEnsure(t *testing.T) {
 		in          Input
 		stored      bool // a complete sign-in of acme is in the keychain
 		keyOnly     bool // only an API key of acme is in the keychain
+		verifyErr   error
 		tenant      *controlplane.Tenant
 		activateErr error
 		refusal     string
@@ -212,6 +213,21 @@ func TestEnsure(t *testing.T) {
 			wantConfirms: [][]string{signInLine},
 		},
 		{
+			name:         "with no terminal and only a stored API key, --start-trial gives an issue and no trial",
+			in:           Input{Yes: true, StartTrial: true, Billing: fullBilling},
+			keyOnly:      true,
+			wantResult:   &Result{Tenant: acme, Cloud: CloudPlanUnchecked},
+			wantIssues:   []string{"TRIAL_NOT_STARTED  safedep auth login"},
+			wantConfirms: [][]string{nil},
+		},
+		{
+			name:        "with no terminal and only a stored API key, a check that fails on the network links nothing",
+			in:          Input{Yes: true},
+			keyOnly:     true,
+			verifyErr:   status.Error(codes.Unavailable, "down"),
+			wantErrText: "account: verify the stored API key: rpc error: code = Unavailable desc = down",
+		},
+		{
 			name:         "with no terminal and only a stored API key, a plan that the person does not accept links nothing",
 			in:           Input{},
 			keyOnly:      true,
@@ -321,7 +337,7 @@ func TestEnsure(t *testing.T) {
 				Store:        store,
 				Stored:       func() (*Session, error) { return stored, nil },
 				StoredAPIKey: func() (*cloud.Credentials, error) { return cliauth.StoredAPIKey(opts) },
-				VerifyAPIKey: func(context.Context, cliauth.APIKeyInput) error { return nil },
+				VerifyAPIKey: func(context.Context, cliauth.APIKeyInput) error { return tc.verifyErr },
 				DeviceFlow: func(context.Context) (*cliauth.DeviceFlowResult, error) {
 					deviceFlows++
 					return &cliauth.DeviceFlowResult{AccessToken: "access-new", RefreshToken: "refresh-new"}, nil

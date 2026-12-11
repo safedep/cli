@@ -18,17 +18,20 @@ func storedAPIKey(deps Deps) (*cliauth.APIKeyInput, error) {
 		return nil, err
 	}
 	tenant, err := key.GetTenantDomain()
-	if err != nil || tenant == "" || !usableAPIKey(key, tenant, time.Now()) {
+	if err != nil {
+		return nil, err
+	}
+	if tenant == "" || !usableAPIKey(key, tenant, time.Now()) {
 		return nil, nil
 	}
 	apiKey, err := key.GetAPIKey()
-	if err != nil || apiKey == "" {
-		return nil, nil
+	if err != nil {
+		return nil, err
 	}
 	return &cliauth.APIKeyInput{APIKey: apiKey, Tenant: tenant}, nil
 }
 
-func linkAPIKey(ctx context.Context, deps Deps, key cliauth.APIKeyInput) (*Result, error) {
+func linkAPIKey(ctx context.Context, in Input, deps Deps, key cliauth.APIKeyInput) (*Result, error) {
 	if err := deps.VerifyAPIKey(ctx, key); err != nil {
 		if cliauth.APIKeyRejected(err) {
 			return nil, &Refusal{
@@ -49,5 +52,13 @@ func linkAPIKey(ctx context.Context, deps Deps, key cliauth.APIKeyInput) (*Resul
 	if err := deps.WriteUserCloudFile(key.Tenant); err != nil {
 		return nil, err
 	}
-	return &Result{Tenant: key.Tenant, Cloud: CloudPlanUnchecked, Issues: []Issue{}}, nil
+	res := &Result{Tenant: key.Tenant, Cloud: CloudPlanUnchecked, Issues: []Issue{}}
+	if in.StartTrial {
+		res.Issues = append(res.Issues, Issue{
+			Code:    IssueTrialNotStarted,
+			Message: "An API key cannot start the trial",
+			Fix:     "safedep auth login",
+		})
+	}
+	return res, nil
 }

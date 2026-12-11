@@ -185,11 +185,11 @@ func Ensure(ctx context.Context, in Input, deps Deps) (*Result, error) {
 			return nil, err
 		}
 		if key != nil {
-			return linkAPIKey(ctx, deps, *key)
+			return linkAPIKey(ctx, in, deps, *key)
 		}
 		return nil, &Refusal{
 			Issue:   IssueSignInRequired,
-			Message: "No SafeDep sign-in or API key is stored for this profile, and the device code sign-in needs a terminal",
+			Message: "No complete SafeDep sign-in or usable API key is stored for this profile, and the device code sign-in needs a terminal",
 			Fix:     "Run `safedep auth login` in a terminal, or `safedep auth login --api-key`, then run the command again",
 		}
 	}

@@ -106,7 +106,8 @@ is stored, the command uses that key and does not sign in:
   `SIGN_IN_REQUIRED`.
 - It writes the tenant of the key to the user cloud file.
 - It does not read the plan and starts no trial, because SafeDep Cloud does not show the plan to an
-  API key. `safedep setup status` shows the cloud state `plan unchecked`.
+  API key. `safedep setup status` shows the cloud state `plan unchecked`. With `--start-trial`, the
+  report has the issue `TRIAL_NOT_STARTED`.
 
 A complete stored sign-in wins over the key, because it reads the plan. At a terminal, the command
 signs you in.

@@ -174,7 +174,7 @@ func isolateHome(env *testscript.Env, home string) error {
 // to create one, and on a runner the dialog waits for ever. With no default
 // keychain in the preferences of the home, security uses the login keychain.
 func isolateMacKeychain(env *testscript.Env, home string) error {
-	kc := filepath.Join(home, "Library", "Keychains", "login.keychain-db")
+	kc := filepath.Join(home, "Library", "Keychains", "acceptance.keychain-db")
 	for _, dir := range []string{filepath.Dir(kc), filepath.Join(home, "Library", "Preferences")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err

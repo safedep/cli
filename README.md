@@ -9,22 +9,6 @@
 telemetry, harden AI coding agents, and integrate with your security toolchain.
 Built for humans and the agents they work with.
 
-## TL;DR
-
-Install the CLI and set up SafeDep for the current user in one line.
-
-macOS and Linux:
-
-```bash
-curl -fsSL https://pkg.safedep.io/cli | sh && ~/.local/bin/safedep setup install
-```
-
-Windows (PowerShell):
-
-```powershell
-irm https://pkg.safedep.io/cli.ps1 | iex; & "$env:LOCALAPPDATA\safedep\bin\safedep.exe" setup install
-```
-
 ## Install
 
 macOS and Linux:
@@ -79,7 +63,9 @@ command to update it. Agents read this from [`safedep tool list -o json`](./docs
 
 ## Get started
 
-Set up SafeDep on your machine with one command:
+### Protect your machine
+
+Set up SafeDep for the current user with one command:
 
 ```bash
 safedep setup install
@@ -87,8 +73,8 @@ safedep setup install
 
 The command shows a plan and asks before it changes anything. It:
 
-- Signs you in to SafeDep Cloud. A new account creates its tenant on the same sign-in page.
-- Starts the free trial for a new tenant.
+- Signs you in to SafeDep Cloud, or creates your account.
+- Starts the free trial for a new account.
 - Installs [pmg](https://github.com/safedep/pmg) and [vet](https://github.com/safedep/vet) for the
   current user.
 - Turns on pmg for your package managers, so pmg checks each package before it installs.
@@ -96,7 +82,21 @@ The command shows a plan and asks before it changes anything. It:
   adds a daily audit job.
 - Adds the SafeDep MCP server to each AI coding agent that it detects on your machine.
 
-Run `safedep setup status` to check the setup. Run `safedep setup install` again to repair it.
+Run `safedep setup status` to check the setup, `safedep setup install` again to repair it, or
+`safedep setup uninstall` to remove it.
+
+### Manage SafeDep Cloud
+
+To manage your tenant without setting up your machine, sign in and start with the fleet and the
+policy:
+
+```bash
+safedep auth login
+safedep endpoint status
+safedep policy show
+```
+
+The full command reference below covers endpoints, policy, projects, audit events, and billing.
 
 ## Learn more
 

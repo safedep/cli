@@ -22,7 +22,7 @@ func uninstallCmd(a *app.App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "uninstall",
 		Short: "Remove the SafeDep setup of the current user",
-		Long:  "Undo each change that setup made for the current user, in reverse order. A tool of another owner stays.",
+		Long:  "Undo every change that setup made for the current user, newest first. Tools installed by something else are left alone.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			u, err := newUninstaller(a)
@@ -38,8 +38,8 @@ func uninstallCmd(a *app.App) *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().BoolVar(&in.Purge, "purge", false, "also remove the stored credential and the user cloud file")
-	cmd.Flags().BoolVar(&in.Yes, "yes", false, "apply the plan with no prompt")
+	cmd.Flags().BoolVar(&in.Purge, "purge", false, "also remove saved credentials and cloud.yml")
+	cmd.Flags().BoolVar(&in.Yes, "yes", false, "skip the confirmation prompt")
 	return cmd
 }
 

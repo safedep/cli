@@ -28,9 +28,9 @@ func TestRunRuleCreate_Provider(t *testing.T) {
 	acme := activeProvider("prov_acme", "acme")
 	beta := githubProvider("prov_beta", "Beta",
 		controltowerv1.WorkloadIdentityProviderLinkState_WORKLOAD_IDENTITY_PROVIDER_LINK_STATE_SUSPENDED)
-	listed := "The providers of the tenant:\n" +
-		"  github-actions:acme  id prov_acme, link active\n" +
-		"  github-actions:Beta  id prov_beta, link suspended"
+	listed := "Your tenant's providers:\n" +
+		"  github-actions:acme  ID prov_acme, link active\n" +
+		"  github-actions:Beta  ID prov_beta, link suspended"
 	acmeTwin := activeProvider("prov_acme2", "ACME")
 	tests := []struct {
 		name       string
@@ -45,8 +45,8 @@ func TestRunRuleCreate_Provider(t *testing.T) {
 			providers: []*controltowerv1.WorkloadIdentityProvider{acme},
 			wantErr: usefulErrorWant{
 				code: usefulerror.ErrBadRequest,
-				human: "--provider is required. The CLI never picks a provider. The providers of the tenant:\n" +
-					"  github-actions:acme  id prov_acme, link active",
+				human: "--provider is required. The CLI never picks a provider. Your tenant's providers:\n" +
+					"  github-actions:acme  ID prov_acme, link active",
 				help: "Run the command again with --provider github-actions:acme",
 			},
 		},
@@ -73,7 +73,7 @@ func TestRunRuleCreate_Provider(t *testing.T) {
 			provider:  "github-actions:gamma",
 			wantErr: usefulErrorWant{
 				code:  usefulerror.ErrBadRequest,
-				human: "--provider github-actions:gamma is not a provider of the tenant. " + listed,
+				human: "--provider github-actions:gamma is not in your tenant. " + listed,
 				help:  "Run the command again with --provider github-actions:acme",
 			},
 		},
@@ -89,9 +89,9 @@ func TestRunRuleCreate_Provider(t *testing.T) {
 			provider:  "github-actions:acme",
 			wantErr: usefulErrorWant{
 				code: usefulerror.ErrBadRequest,
-				human: "--provider github-actions:acme names more than one provider. Pass the id of one of them:\n" +
-					"  github-actions:acme  id prov_acme, link active\n" +
-					"  github-actions:ACME  id prov_acme2, link active",
+				human: "--provider github-actions:acme matches more than one provider. Pass the ID of one of them:\n" +
+					"  github-actions:acme  ID prov_acme, link active\n" +
+					"  github-actions:ACME  ID prov_acme2, link active",
 				help: "Run the command again with --provider prov_acme",
 			},
 		},
@@ -259,7 +259,7 @@ func TestRunRuleCreate_ServerErrors(t *testing.T) {
 			want: usefulErrorWant{
 				code:  usefulerror.ErrAuthorizationFailed,
 				human: "Only an Admin can manage workload identity",
-				help:  "Ask an Admin of the tenant to run the command",
+				help:  "Ask a tenant Admin to run the command",
 			},
 		},
 	}

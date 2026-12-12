@@ -333,7 +333,7 @@ func TestSetupUninstallPurgeRemovesTheCredentialAndTheUserCloudFile(t *testing.T
 				return
 			}
 			assert.NoFileExists(t, file)
-			assert.Equal(t, []string{"done clear the stored credential", "done remove the user cloud file"}, stepNames(res))
+			assert.Equal(t, []string{"done clear the stored credential", "done remove cloud.yml"}, stepNames(res))
 		})
 	}
 }

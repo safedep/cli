@@ -31,9 +31,9 @@ func (e *ExistingInstallError) Error() string {
 func (e *ExistingInstallError) HumanError() string {
 	parts := make([]string, 0, len(e.Copies)+1)
 	for _, c := range e.Copies {
-		parts = append(parts, fmt.Sprintf("%s at %s is installed by %s.", c.Tool, visiblePath(c.Path), channelName(c.Channel)))
+		parts = append(parts, fmt.Sprintf("%s is already installed at %s by %s.", c.Tool, visiblePath(c.Path), channelName(c.Channel)))
 	}
-	parts = append(parts, "safedep installs no second copy and changed nothing.")
+	parts = append(parts, "Nothing was changed.")
 	return strings.Join(parts, " ")
 }
 
@@ -41,7 +41,7 @@ func (e *ExistingInstallError) HumanError() string {
 // run them.
 func (e *ExistingInstallError) Help() string {
 	var b strings.Builder
-	b.WriteString("Run these commands in order, then run the safedep command again:")
+	b.WriteString("Run these commands in order, then try again:")
 	n := 0
 	for _, c := range e.Copies {
 		for _, step := range c.Steps {
@@ -51,7 +51,7 @@ func (e *ExistingInstallError) Help() string {
 	}
 	for _, c := range e.Copies {
 		if c.Tool == "vet" {
-			fmt.Fprintf(&b, "\nsafedep installs vet v2, which replaces the vet at %s.", visiblePath(c.Path))
+			fmt.Fprintf(&b, "\nsafedep then installs vet v2 in place of the vet at %s.", visiblePath(c.Path))
 		}
 	}
 	return b.String()
@@ -148,16 +148,16 @@ func (e *OwnedByOtherError) Error() string {
 func (e *OwnedByOtherError) HumanError() string {
 	parts := make([]string, 0, len(e.Copies)+1)
 	for _, c := range e.Copies {
-		parts = append(parts, fmt.Sprintf("%s at %s is installed by %s.", c.Tool, visiblePath(c.Path), channelName(c.Channel)))
+		parts = append(parts, fmt.Sprintf("%s at %s was installed by %s.", c.Tool, visiblePath(c.Path), channelName(c.Channel)))
 	}
-	parts = append(parts, fmt.Sprintf("safedep does not own %s and changed nothing.", e.Tool))
+	parts = append(parts, fmt.Sprintf("safedep did not install %s, so it was left alone.", e.Tool))
 	return strings.Join(parts, " ")
 }
 
 // Help lists the commands of the owners in the order to run them.
 func (e *OwnedByOtherError) Help() string {
 	var b strings.Builder
-	b.WriteString("Use the commands of the owner. To remove the tool, run these commands in order:")
+	b.WriteString("To remove it, run these commands in order:")
 	n := 0
 	for _, c := range e.Copies {
 		for _, step := range c.Steps {

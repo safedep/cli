@@ -35,11 +35,11 @@ the setup of the current user.
   `PLAN_FEATURE_MISSING`, which names the feature and the command `safedep subscription create`. The
   tools keep their baseline protection, so this issue does not change the compliance value.
 - **Key storage.** Where the shared credential is: `keychain` or `file`, from the user cloud file.
-- **Endpoint.** The endpoint id that the tools send and its source: `SAFEDEP_ENDPOINT_ID`, the user
-  cloud file, a CI job, a Kubernetes Pod, or the host name and machine id. See
-  [Endpoint id](./setup-install.md#endpoint-id). An endpoint that does not resolve gives the issue
-  `INVALID_ENDPOINT_ID`, or `ENDPOINT_ID_REQUIRED` when nothing names it and the host has no machine
-  id. pmg and vet cannot sync then, so the compliance value is `degraded`. The fix is
+- **Endpoint.** The endpoint ID that the tools send and its source: `SAFEDEP_ENDPOINT_ID`, the user
+  cloud file, a CI job, a Kubernetes Pod, or the hostname and machine ID. See
+  [Endpoint ID](./setup-install.md#endpoint-id). An endpoint that does not resolve gives the issue
+  `INVALID_ENDPOINT_ID`, or `ENDPOINT_ID_REQUIRED` when the machine has no machine ID and no endpoint
+  ID is set. pmg and vet cannot sync then, so the compliance value is `degraded`. The fix is
   `safedep setup install --endpoint-id <name>`.
 - **Use cases.** Each use case with its tool and its state: `ready`, `degraded`, `broken`, or `off` for
   a use case that setup did not try. Each issue has a code, a detail and a fix. A use case whose last
@@ -79,9 +79,9 @@ These issues are warnings and do not change the compliance value:
 
 | Code | Meaning |
 |------|---------|
-| `PLAN_FEATURE_MISSING` | The plan of the tenant does not include a SafeDep Cloud feature. |
+| `PLAN_FEATURE_MISSING` | Your plan doesn't include a SafeDep Cloud feature. |
 | `LINK_DIR_NOT_ON_PATH` | The user link folder is not on PATH in this shell. Run `exec $SHELL -l`, or open a new terminal on Windows. |
-| `MANIFEST_NOT_CACHED` | No verified tool manifest is in the cache. Run `safedep tool manifest sync`. |
+| `MANIFEST_NOT_CACHED` | No tool manifest is cached. Run `safedep tool manifest sync`. |
 
 ## JSON
 
@@ -97,7 +97,7 @@ These issues are warnings and do not change the compliance value:
   "use_cases": [
     { "id": "packages", "tool": "pmg", "state": "ready" },
     { "id": "inventory", "tool": "vet", "state": "degraded",
-      "issues": [ { "code": "PER_USER_JOB_MISSING", "detail": "the daily audit job is not in the systemd scheduler",
+      "issues": [ { "code": "PER_USER_JOB_MISSING", "detail": "the daily audit job is missing from systemd",
                     "fix": "safedep setup install" } ] },
     { "id": "mcp", "state": "ready" }
   ],
@@ -109,7 +109,7 @@ These issues are warnings and do not change the compliance value:
   "shadow_copies": [],
   "issues": [
     { "code": "PLAN_FEATURE_MISSING", "feature": "policy-management",
-      "detail": "The plan of the tenant does not include policy-management. The tools keep their baseline protection",
+      "detail": "Your plan doesn't include policy-management. The tools still provide baseline protection",
       "fix": "safedep subscription create" }
   ]
 }

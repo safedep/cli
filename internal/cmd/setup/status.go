@@ -26,7 +26,7 @@ func statusCmd(a *app.App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
 		Short: "Show the SafeDep setup and its compliance for the current user",
-		Long:  "Show the setup of the current user from local files only. The exit code follows the compliance value.",
+		Long:  "Show the SafeDep setup for the current user. Reads local files only. Exits non-zero when the setup is not compliant.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			insp, err := toolstate.NewInspector()
@@ -88,7 +88,7 @@ func (r *statusReport) exitError() error {
 			break
 		}
 	}
-	return &complianceError{compliance: r.Compliance, fix: "Read the issues of the report, or run: " + fix}
+	return &complianceError{compliance: r.Compliance, fix: "See the issues above, or run: " + fix}
 }
 
 func (r *statusReport) RenderJSON() ([]byte, error) {

@@ -20,7 +20,7 @@ func Register(root *cobra.Command, a *app.App) {
 	event := &cobra.Command{
 		Use:   "event",
 		Short: "List audit events",
-		Long:  "List the audit events of the tenant, newest first, with filters for time, action, resource and actor.",
+		Long:  "List your tenant's audit events, newest first, with filters for time, action, resource and actor.",
 	}
 	event.AddCommand(eventListCmd(a))
 	parent.AddCommand(event)

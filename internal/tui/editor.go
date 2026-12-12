@@ -15,7 +15,7 @@ import (
 func RunEditor(ctx context.Context, command, path string) error {
 	parts := strings.Fields(command)
 	if len(parts) == 0 {
-		return errors.New("no editor is set: set VISUAL or EDITOR, as in EDITOR=vi")
+		return errors.New("no editor is set: set VISUAL or EDITOR, e.g. EDITOR=vi")
 	}
 	args := append(append([]string{}, parts[1:]...), path)
 	//nolint:gosec // G204: the user picks the editor through VISUAL or EDITOR.

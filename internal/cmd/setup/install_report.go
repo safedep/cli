@@ -75,13 +75,13 @@ type endpointPlan struct {
 func (p *endpointPlan) line() string {
 	switch {
 	case p.Store && p.StoredID != "":
-		return "Store the endpoint id " + p.ID + " for every SafeDep tool, in place of " + p.StoredID
+		return "Set endpoint ID to " + p.ID + " (was " + p.StoredID + ")"
 	case p.Store:
-		return "Store the endpoint id " + p.ID + " for every SafeDep tool"
+		return "Save endpoint ID " + p.ID + " for all SafeDep tools"
 	case p.ID == "":
-		return "Name the endpoint with the host name and machine id"
+		return "Identify this machine by its hostname and machine ID"
 	}
-	return "Use the endpoint id " + p.label()
+	return "Endpoint ID: " + p.label()
 }
 
 type installReport struct {
@@ -128,7 +128,7 @@ func (r *installReport) renderPlan() string {
 		acct = append(acct, bulleted(e(r.Endpoint.line())))
 	}
 	if r.KeyStorage == string(cloud.KeyStorageFile) {
-		acct = append(acct, "  "+style.Warning("The credential is kept in a plaintext file that only your user can read"))
+		acct = append(acct, "  "+style.Warning("Your credential will be saved in a plaintext file only you can read"))
 	}
 	if len(acct) > 0 {
 		parts = append(parts, section.Titled("SafeDep Cloud", strings.Join(acct, "\n")))
@@ -142,7 +142,7 @@ func (r *installReport) renderPlan() string {
 		parts = append(parts, section.Titled(e(u.ID+": "+u.summary()), strings.Join(steps, "\n")))
 	}
 	if r.Check {
-		parts = append(parts, section.Hint("Run the command again without --check to apply this plan"))
+		parts = append(parts, section.Hint("Run without --check to apply"))
 	}
 	return section.Join(parts...)
 }

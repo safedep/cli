@@ -96,6 +96,25 @@ Operational commands (no structured result) call `dry/tui` directly and do not i
 - No direct use of `fmt.Println`, `fmt.Printf`, `os.Stdout`, or `os.Stderr` outside `internal/tui` and `dry/tui` call sites in commands. **(lint, depguard)** The single allowed exception is the top-level error path in `cmd/safedep/main.go`, which writes the fatal error to stderr before exit.
 - Reusable visual components (tables, banners, diffs, badges, spinners, progress) come from `dry/tui` sub-packages. Do not reimplement.
 
+### Copy
+
+Text that a person reads (messages, errors and their fixes, plan lines, status details, help and
+flag descriptions) reads like a developer talking to another developer. Code comments and docs keep
+their own style.
+
+- Talk to the reader: "You're not signed in", "Your plan doesn't include X". Contractions are fine.
+- Say what happened, then what to do: "Setup cancelled. Nothing was changed" with the fix "Run the
+  command again to set up SafeDep". Write "Nothing was changed", never "safedep changed nothing".
+- Prefer the short form: "the installed suite", not "the base suite of the installed tools". Avoid
+  chains of "of the".
+- Use verbs a person uses. A manifest "lists" versions and a file "says" something. A command does
+  not "name" a suite.
+- Keep internal terms out of output: no "receipt", "floor record" or "user cloud file". Say
+  `cloud.yml`, "the installed copy", "the tool manifest".
+- Write "ID", not "id". Give examples with "e.g.": "e.g. build-box-7".
+- A flag description says what the flag does in a few words. Edge cases go in the doc page.
+- End a fix with "then try again" rather than "then run the command again".
+
 ### Humanized values
 
 `RenderTable` humanizes machine values through [`dry/tui/humanize`](https://github.com/safedep/dry/tree/main/tui/humanize):

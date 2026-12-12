@@ -164,7 +164,7 @@ func requireKnownFields(p *policyv1.Policy) error {
 	return usefulerror.NewUsefulError().
 		WithCode(usefulerror.ErrBadRequest).
 		WithHumanError(err.Error() + ". An edit would drop them").
-		WithHelp("Update the safedep CLI to the latest release, then run the command again").
+		WithHelp("Update safedep to the latest release, then try again").
 		Wrap(err)
 }
 

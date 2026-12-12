@@ -17,7 +17,7 @@ import (
 
 // ErrNoCachedManifest is returned when the cache holds no verified tool
 // manifest that matches the floor record.
-var ErrNoCachedManifest = errors.New("the CLI cache holds no verified tool manifest")
+var ErrNoCachedManifest = errors.New("no tool manifest is cached")
 
 // CachedManifest returns the manifest that the last sync verified and stored.
 // It makes no network call. It does not check the signature again: the sync
@@ -52,7 +52,7 @@ func CachedManifest(ctx context.Context, dirs Dirs) (schema.Manifest, error) {
 		return schema.Manifest{}, fmt.Errorf("%w: %s: %w", ErrNoCachedManifest, dirs.cachePath(), err)
 	}
 	if verifier.SHA256Hex(cached.Manifest) != floor.Digest {
-		return schema.Manifest{}, fmt.Errorf("%w: %s is not the manifest of the floor record", ErrNoCachedManifest, dirs.cachePath())
+		return schema.Manifest{}, fmt.Errorf("%w: %s does not match the last verified manifest", ErrNoCachedManifest, dirs.cachePath())
 	}
 	m, err := schema.ParseManifest(cached.Manifest)
 	if err != nil {

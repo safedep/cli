@@ -33,7 +33,7 @@ func revisionListCmd(a *app.App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List policy revisions, newest first",
-		Long: "List the policy revisions of the tenant, newest first, with the author, the source, the change " +
+		Long: "List your tenant's policy revisions, newest first, with the author, the source, the change " +
 			"direction and the publish message. The command reads one page. Pass --page-token to " +
 			"read the next page.",
 		Args: cobra.NoArgs,

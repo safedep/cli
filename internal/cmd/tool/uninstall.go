@@ -23,9 +23,9 @@ func uninstallCmd(a *app.App) *cobra.Command {
 	var check bool
 	cmd := &cobra.Command{
 		Use:   "uninstall <tool>",
-		Short: "Remove a SafeDep tool that this CLI installed",
-		Long: "Undo each change that the receipt of the tool names. A tool of another owner, " +
-			"or a managed endpoint, stops the command with exit code 3.",
+		Short: "Remove a SafeDep tool that safedep installed",
+		Long: "Remove the tool and undo the changes that safedep made for it. A tool installed by something " +
+			"else, or a managed endpoint, stops the command with exit code 3.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			inst, err := userInstaller()
@@ -39,7 +39,7 @@ func uninstallCmd(a *app.App) *cobra.Command {
 			return a.Output.Print(res)
 		},
 	}
-	cmd.Flags().BoolVar(&check, "check", false, "print what the command would remove and change nothing")
+	cmd.Flags().BoolVar(&check, "check", false, "show what would be removed without removing anything")
 	return cmd
 }
 
@@ -121,9 +121,9 @@ func (r *uninstallResult) RenderJSON() ([]byte, error) {
 func (r *uninstallResult) RenderTable() string {
 	var b strings.Builder
 	if r.Check {
-		fmt.Fprintf(&b, "safedep would remove %s %s and its receipt. Nothing changed.", r.Tool, r.Version)
+		fmt.Fprintf(&b, "Would remove %s %s. Nothing was changed.", r.Tool, r.Version)
 		for _, args := range r.Setup {
-			fmt.Fprintf(&b, "\nUndo the setup step: %s %s", r.Tool, strings.Join(args, " "))
+			fmt.Fprintf(&b, "\nUndo: %s %s", r.Tool, strings.Join(args, " "))
 		}
 		for _, p := range r.Removed {
 			fmt.Fprintf(&b, "\nRemove: %s", p)
@@ -132,10 +132,10 @@ func (r *uninstallResult) RenderTable() string {
 	}
 	fmt.Fprintf(&b, "%s %s is uninstalled.", r.Tool, r.Version)
 	if len(r.Kept) > 0 {
-		fmt.Fprintf(&b, "\nsafedep kept these paths, because it did not place what they hold now: %s", strings.Join(r.Kept, ", "))
+		fmt.Fprintf(&b, "\nKept, because they were changed after install: %s", strings.Join(r.Kept, ", "))
 	}
 	if len(r.Leftover) > 0 {
-		fmt.Fprintf(&b, "\nThe running safedep holds these copies. Delete them after safedep exits: %s", strings.Join(r.Leftover, ", "))
+		fmt.Fprintf(&b, "\nIn use. Delete these after this command finishes: %s", strings.Join(r.Leftover, ", "))
 	}
 	return clitui.EscapeText(b.String())
 }

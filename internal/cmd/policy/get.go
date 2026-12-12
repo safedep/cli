@@ -32,7 +32,7 @@ func getCmd(a *app.App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get",
 		Short: "Write the policy settings document as YAML",
-		Long: "Write the policy settings document of the tenant as YAML: the policy base and every policy " +
+		Long: "Write your tenant's policy settings document as YAML: the policy base and every policy " +
 			"override. Package rules are not in it. By default the command writes the head revision. " +
 			"Use --revision for an older one. With --output json, the command writes the same document " +
 			"as JSON.",

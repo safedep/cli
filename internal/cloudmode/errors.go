@@ -25,7 +25,7 @@ var _ usefulerror.UsefulError = (*ManagedEndpointError)(nil)
 func (e *ManagedEndpointError) Error() string { return e.HumanError() }
 
 func (e *ManagedEndpointError) HumanError() string {
-	return fmt.Sprintf("A managed config controls SafeDep on this machine (%s). safedep changed nothing", e.Source)
+	return fmt.Sprintf("Your IT team manages SafeDep on this machine (%s). Nothing was changed", e.Source)
 }
 
 func (e *ManagedEndpointError) Help() string {
@@ -65,11 +65,11 @@ func (e *UntrustedManagedSourceError) Error() string { return e.Err.Error() }
 func (e *UntrustedManagedSourceError) Unwrap() error { return e.Err }
 
 func (e *UntrustedManagedSourceError) HumanError() string {
-	return fmt.Sprintf("safedep changed nothing: %v", e.Err)
+	return fmt.Sprintf("%v. Nothing was changed", e.Err)
 }
 
 func (e *UntrustedManagedSourceError) Help() string {
-	return "Fix the owner or the access rules of the managed source as the message says, or ask the IT team that manages this machine"
+	return "Fix the file's owner or permissions, or ask your IT team"
 }
 
 func (e *UntrustedManagedSourceError) AdditionalHelp() string { return "" }
@@ -102,7 +102,7 @@ func (e *NoKeychainError) HumanError() string {
 }
 
 func (e *NoKeychainError) Help() string {
-	return "Run the command again with --insecure-keychain-fallback to keep the credential in a file that only your user can read"
+	return "Run the command again with --insecure-keychain-fallback to save the credential in a file only you can read"
 }
 
 func (e *NoKeychainError) AdditionalHelp() string { return "" }

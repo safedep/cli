@@ -37,7 +37,7 @@ func free() msgv1.SubscriptionAccountStatus {
 // control plane. Each case checks what the flow returns, and what it changed
 // in SafeDep Cloud and in the keychain.
 func TestEnsure(t *testing.T) {
-	trialLine := []string{"Start the 30-day SafeDep trial for " + acme}
+	trialLine := []string{"Start a 30-day trial for " + acme}
 	signInLine := []string{SignInPlanLine}
 	tenantLine := []string{"Use the SafeDep Cloud tenant " + acme}
 	tenantAndTrialLines := []string{tenantLine[0], trialLine[0]}
@@ -390,7 +390,7 @@ func TestEnsure(t *testing.T) {
 				require.Error(t, err)
 				assert.NotErrorAs(t, err, new(*Refusal), "a refusal says that nothing changed")
 				assert.NotErrorIs(t, err, ErrDeclined, "a declined plan says that nothing changed")
-				assert.ErrorContains(t, err, "The sign-in to "+acme+" stays stored")
+				assert.ErrorContains(t, err, "You're still signed in to "+acme)
 				uerr, ok := usefulerror.AsUsefulError(err)
 				require.True(t, ok, "error %v", err)
 				assert.Equal(t, tc.wantKept, uerr.Code())

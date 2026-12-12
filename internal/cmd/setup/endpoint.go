@@ -25,14 +25,14 @@ type endpointIdentity struct {
 var endpointSourceLabels = map[endpointsync.EndpointIDSource]string{
 	endpointsync.EndpointIDSourceTool:          "--endpoint-id",
 	endpointsync.EndpointIDSourceVariable:      endpointsync.EndpointIDEnvVar,
-	endpointsync.EndpointIDSourceUserCloudFile: "user cloud file",
+	endpointsync.EndpointIDSourceUserCloudFile: "cloud.yml",
 	endpointsync.EndpointIDSourceCI:            "CI job",
 	endpointsync.EndpointIDSourceKubernetes:    "Kubernetes Pod",
 }
 
 func (e endpointIdentity) label() string {
 	if e.ID == "" {
-		return "host name and machine id"
+		return "hostname and machine ID"
 	}
 	source, ok := endpointSourceLabels[endpointsync.EndpointIDSource(e.Source)]
 	if !ok {
@@ -68,20 +68,20 @@ func (r endpointResolver) resolve(toolID string) (endpointIdentity, error) {
 	if toolID != "" {
 		if err := endpointsync.ValidateEndpointID(toolID); err != nil {
 			return endpointIdentity{}, &account.Refusal{Issue: issueInvalidEndpointID,
-				Message: "--endpoint-id: " + err.Error(), Fix: "Pass a valid name of this endpoint to --endpoint-id"}
+				Message: "--endpoint-id: " + err.Error(), Fix: "Use an --endpoint-id with no spaces, up to 200 characters"}
 		}
 	}
 	resolved, err := endpointsync.ResolveEndpointID(toolID, r.env)
 	if err != nil {
 		return endpointIdentity{}, &account.Refusal{Issue: issueInvalidEndpointID,
-			Message: "The endpoint id is not valid: " + err.Error(),
-			Fix:     "Pass a valid name of this endpoint to --endpoint-id, or set " + endpointsync.EndpointIDEnvVar}
+			Message: "The endpoint ID is not valid: " + err.Error(),
+			Fix:     "Set a valid endpoint ID with --endpoint-id or " + endpointsync.EndpointIDEnvVar}
 	}
 	if _, err := r.identity(resolved.ID).Resolve(); err != nil {
 		if errors.Is(err, endpointsync.ErrNoMachineID) {
 			return endpointIdentity{}, &account.Refusal{Issue: issueEndpointIDRequired,
-				Message: "Nothing names this endpoint, and the host has no machine id, as in a container",
-				Fix:     "Name the endpoint with --endpoint-id <name> or " + endpointsync.EndpointIDEnvVar + ", then run the command again"}
+				Message: "Cannot identify this machine because it has no machine ID. This is common in containers",
+				Fix:     "Set an endpoint ID with --endpoint-id <name> or " + endpointsync.EndpointIDEnvVar + ", then try again"}
 		}
 		return endpointIdentity{}, err
 	}

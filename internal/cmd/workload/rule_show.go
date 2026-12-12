@@ -15,8 +15,8 @@ func ruleShowCmd(a *app.App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "show RULE",
 		Short: "Show one workload trust rule",
-		Long: "Show one workload trust rule by its id or its name: the provider, the grant, each repository " +
-			"with its numeric id, the conditions, how a repository with no project gets a project, the " +
+		Long: "Show one workload trust rule by its ID or its name: the provider, the grant, each repository " +
+			"with its numeric ID, the conditions, how a repository with no project gets a project, the " +
 			"longest life of a credential, and when the rule last gave a credential.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

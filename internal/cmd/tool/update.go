@@ -38,9 +38,9 @@ func updateCmd(a *app.App) *cobra.Command {
 	var check bool
 	cmd := &cobra.Command{
 		Use:   "update",
-		Short: "Move the installed SafeDep tools to the newest suite",
-		Long: "Move each tool that this CLI installed to its version in the newest suite of the signed tool manifest. " +
-			"A tool of another owner stays as it is, and the command prints the commands of its owner.",
+		Short: "Update the installed SafeDep tools to the newest suite",
+		Long: "Update each tool that safedep installed to its version in the newest suite. " +
+			"Tools installed by something else are left alone, and the command shows how to update them.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			inst, err := userInstaller()
@@ -56,7 +56,7 @@ func updateCmd(a *app.App) *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().BoolVar(&check, "check", false, "print the plan and change no tool file, link or PATH")
+	cmd.Flags().BoolVar(&check, "check", false, "show what would change without changing anything")
 	return cmd
 }
 
@@ -156,9 +156,9 @@ func planUpdate(p *toolPlan, m schema.Manifest) {
 		p.Action = changeNotInstalled
 	case p.Action == toolinstall.ChangeDowngrade:
 		// The suite does not allow every version above it, so a repair of such a version can be refused.
-		p.Note = fmt.Sprintf("The suite names %s. tool update does not move a tool to a lower version.", p.To)
+		p.Note = fmt.Sprintf("The suite has an older version (%s). tool update never downgrades.", p.To)
 		if p.missing {
-			p.Note += fmt.Sprintf(" The link or the binary of %s is gone. Run safedep tool install %s to install the version of the suite.", p.Name, p.Name)
+			p.Note += fmt.Sprintf(" %s is missing. Run safedep tool install %s to reinstall it.", p.Name, p.Name)
 		}
 		p.Action, p.To = toolinstall.ChangeNone, p.From
 	case p.Action == toolinstall.ChangeNone && p.missing:
@@ -190,7 +190,7 @@ func (i *installer) apply(ctx context.Context, client *toolrelease.Client, m sch
 		p.Action, p.To, p.Note = changeSkipped, p.From, noteChanged
 	default:
 		p.Action, p.To = kept, p.From
-		p.Note = fmt.Sprintf("No newer version than %s has an archive for this platform.", p.From)
+		p.Note = "No newer version is available for this platform."
 	}
 	return false, nil
 }
@@ -212,7 +212,7 @@ func (i *installer) moveSuite(ctx context.Context, m schema.Manifest, p *toolPla
 	return err == nil, err
 }
 
-const noteChanged = "Another safedep run changed the tool after the plan."
+const noteChanged = "Another safedep process changed this tool. Run the command again."
 
 func keepUnless(action, from string) toolinstall.Accept {
 	return func(r *toolcache.Receipt, rel toolcache.Release) string {
@@ -244,11 +244,11 @@ func (e *partialUpdateError) HumanError() string {
 	if errors.As(e.Err, &u) {
 		cause = u.HumanError()
 	}
-	return fmt.Sprintf("safedep tool update changed other tools and then stopped at %s: %s", e.Tool, cause)
+	return fmt.Sprintf("The update stopped at %s after it updated other tools: %s", e.Tool, cause)
 }
 
 func (e *partialUpdateError) Help() string {
-	return "The result lists each tool that changed. Fix the cause, then run safedep tool update again."
+	return "Fix the problem, then run safedep tool update again."
 }
 
 func (e *partialUpdateError) AdditionalHelp() string { return "" }
@@ -273,11 +273,11 @@ var _ usefulerror.UsefulError = (*suiteRollbackError)(nil)
 func (e *suiteRollbackError) Error() string { return e.HumanError() }
 
 func (e *suiteRollbackError) HumanError() string {
-	return fmt.Sprintf("The tool manifest names suite %s, which is older than the base suite %s of the installed tools. safedep changed nothing.", e.Manifest, e.Base)
+	return fmt.Sprintf("The manifest (suite %s) is older than your installed suite %s. Nothing was changed.", e.Manifest, e.Base)
 }
 
 func (e *suiteRollbackError) Help() string {
-	return "A mirror or a proxy can serve an old manifest. Check the network path to the SafeDep package host, then run the command again."
+	return "A proxy or mirror may be serving a stale manifest. Check your network, then try again."
 }
 
 func (e *suiteRollbackError) AdditionalHelp() string { return "" }
@@ -313,9 +313,9 @@ func (r *planResult) RenderTable() string {
 			notes = append(notes, t.Name+": "+t.Note)
 		}
 		if t.Action == toolinstall.ChangeOtherOwner {
-			note := fmt.Sprintf("safedep does not change %s. Its owner is %s.", t.Name, t.Owner)
+			note := fmt.Sprintf("%s was installed by %s, so it was left alone.", t.Name, t.Owner)
 			if len(t.OwnerSteps) > 0 {
-				note += " The commands of the owner: " + strings.Join(t.OwnerSteps, ", then ")
+				note += " To update it: " + strings.Join(t.OwnerSteps, ", then ")
 			}
 			notes = append(notes, note)
 		}
@@ -325,7 +325,7 @@ func (r *planResult) RenderTable() string {
 		title = "Version outside the suite"
 	}
 	if r.Check {
-		title += ", plan only, nothing changed"
+		title += " (plan only, nothing was changed)"
 	}
 	if len(r.PathChanged) > 0 {
 		notes = append(notes, fmt.Sprintf("PATH changed in %s. Open a new terminal.", strings.Join(r.PathChanged, ", ")))

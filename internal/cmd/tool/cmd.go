@@ -16,13 +16,13 @@ func Register(root *cobra.Command, a *app.App) {
 	manifest := &cobra.Command{
 		Use:   "manifest",
 		Short: "Work with the signed tool manifest",
-		Long:  "The signed tool manifest names the tool versions that the CLI may install.",
+		Long:  "The signed tool manifest lists the tool versions that safedep can install.",
 	}
 	manifest.AddCommand(manifestSyncCmd(a))
 	suite := &cobra.Command{
 		Use:   "suite",
 		Short: "Show the tool suite",
-		Long:  "A suite names one version of each tool that SafeDep tested together.",
+		Long:  "A suite is a set of tool versions that SafeDep tested together.",
 	}
 	suite.AddCommand(suiteShowCmd(a))
 	parent.AddCommand(manifest, suite, installCmd(a), updateCmd(a), uninstallCmd(a), listCmd(a), showCmd(a))

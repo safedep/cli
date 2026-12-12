@@ -13,7 +13,7 @@ import (
 // maxPackageNameLen is the longest package name that the server accepts.
 const maxPackageNameLen = 255
 
-const packageHelp = "Give a PURL with no version, as in --package pkg:npm/lodash or pkg:maven/org.example/lib"
+const packageHelp = "Give a PURL with no version, e.g. --package pkg:npm/lodash or pkg:maven/org.example/lib"
 
 // parseDecisionPackage reads the --package PURL. The server compares the
 // stored package name exactly, so the command keeps the name as the user
@@ -81,7 +81,7 @@ func parseDecisionPackage(purl string) (*packagev1.Package, error) {
 	name := strings.Join(segments, "/")
 	if ecosystem == packagev1.Ecosystem_ECOSYSTEM_MAVEN {
 		if len(segments) != 2 {
-			return fail(errors.New("a Maven PURL needs the group and the artifact, as in pkg:maven/org.example/lib"))
+			return fail(errors.New("a Maven PURL needs the group and the artifact, e.g. pkg:maven/org.example/lib"))
 		}
 		name = segments[0] + ":" + segments[1]
 	}

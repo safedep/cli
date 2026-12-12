@@ -10,7 +10,7 @@ safedep tool list [--outdated] [flags]
 
 | Flag | Meaning |
 |------|---------|
-| `--outdated` | Show only the tools whose installed version is older than the latest version of the cached tool manifest. |
+| `--outdated` | Show only tools with a newer version available in the cached tool manifest. |
 
 Inherits the root flag `--output` (`table`, `plain`, `json`).
 

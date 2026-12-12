@@ -49,7 +49,7 @@ var ErrDeclined = errors.New("account: the plan was not accepted")
 // SignInPlanLine is the plan line of a new sign-in. The person accepts it
 // before the sign-in, because a sign-in stores a credential and a sign-up
 // creates a tenant.
-const SignInPlanLine = "Sign in to SafeDep Cloud. A new account also creates a tenant"
+const SignInPlanLine = "Sign in to SafeDep Cloud. New accounts get their own tenant"
 
 // tenantPlanLine names the tenant of a stored sign-in or API key, so the
 // person sees where the tools report before accepting the plan.
@@ -196,8 +196,8 @@ func Ensure(ctx context.Context, in Input, deps Deps) (*Result, error) {
 		}
 		return nil, &Refusal{
 			Issue:   IssueSignInRequired,
-			Message: "No complete SafeDep sign-in or usable API key is stored for this profile, and the device code sign-in needs a terminal",
-			Fix:     "Run `safedep auth login` in a terminal, or `safedep auth login --api-key`, then run the command again",
+			Message: "You're not signed in, and signing in needs a terminal",
+			Fix:     "Run `safedep auth login` in a terminal, or `safedep auth login --api-key`, then try again",
 		}
 	}
 	accepted, err := deps.Prompts.Confirm([]string{SignInPlanLine})
@@ -242,7 +242,7 @@ func linkTenant(ctx context.Context, in Input, deps Deps, sess *session) (*Resul
 	}
 	needProfile := false
 	if offer {
-		lines = append(lines, fmt.Sprintf("Start the 30-day SafeDep trial for %s", sess.tenant))
+		lines = append(lines, fmt.Sprintf("Start a 30-day trial for %s", sess.tenant))
 		if needProfile, err = checkBillingProfile(ctx, in, acct, sess.tenant); err != nil {
 			return nil, err
 		}

@@ -70,10 +70,10 @@ func resolveProvider(
 	case 1:
 		return matches[0], nil
 	case 0:
-		return nil, providerError(fmt.Sprintf("--provider %s is not a provider of the tenant", tui.EscapeLine(ref)),
+		return nil, providerError(fmt.Sprintf("--provider %s is not in your tenant", tui.EscapeLine(ref)),
 			providers, false)
 	}
-	return nil, providerError(fmt.Sprintf("--provider %s names more than one provider", tui.EscapeLine(ref)),
+	return nil, providerError(fmt.Sprintf("--provider %s matches more than one provider", tui.EscapeLine(ref)),
 		matches, true)
 }
 
@@ -85,13 +85,13 @@ func providerError(problem string, providers []*controltowerv1.WorkloadIdentityP
 	if len(providers) == 0 {
 		return invalidInputError(problem+". The tenant has no workload identity provider", noProvidersHelp)
 	}
-	title, suggestion := "The providers of the tenant:", providerName(providers[0])
+	title, suggestion := "Your tenant's providers:", providerName(providers[0])
 	if ambiguous {
-		title, suggestion = "Pass the id of one of them:", providers[0].GetProviderId()
+		title, suggestion = "Pass the ID of one of them:", providers[0].GetProviderId()
 	}
 	lines := []string{problem + ". " + title}
 	for _, p := range providers {
-		lines = append(lines, fmt.Sprintf("  %s  id %s, link %s", tui.EscapeLine(providerName(p)),
+		lines = append(lines, fmt.Sprintf("  %s  ID %s, link %s", tui.EscapeLine(providerName(p)),
 			tui.EscapeLine(p.GetProviderId()), tui.EnumToken(p.GetLinkState().String(), linkStatePrefix)))
 	}
 	return invalidInputError(strings.Join(lines, "\n"),

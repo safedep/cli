@@ -277,7 +277,7 @@ func TestSetupStatusReportsADegradedSetupWithExitCode10(t *testing.T) {
 		{
 			name: "the daily job is gone", pmg: "0.38.0",
 			wantUseCase: statusUseCase{ID: "inventory", Tool: "vet", State: "degraded", Issues: []toolsetup.Issue{{
-				Code: "PER_USER_JOB_MISSING", Detail: "the daily audit job is not in the systemd scheduler", Fix: "safedep setup install",
+				Code: "PER_USER_JOB_MISSING", Detail: "the daily audit job is missing from systemd", Fix: "safedep setup install",
 			}}},
 			wantIssues: []string{},
 		},
@@ -288,7 +288,7 @@ func TestSetupStatusReportsADegradedSetupWithExitCode10(t *testing.T) {
 		},
 		{
 			// pmg and vet cannot sync with no endpoint.
-			name: "nothing names the endpoint and the host has no machine id", pmg: "0.38.0", jobInstalled: true, noMachineID: true,
+			name: "a machine with no machine ID and no endpoint ID", pmg: "0.38.0", jobInstalled: true, noMachineID: true,
 			wantUseCase: statusUseCase{ID: "inventory", Tool: "vet", State: "ready"},
 			wantIssues:  []string{"ENDPOINT_ID_REQUIRED"},
 		},
@@ -330,7 +330,7 @@ func TestSetupStatusShowsAPlanWithoutTheCloudFeatureAsCompliant(t *testing.T) {
 	assert.Equal(t, statusCloud{State: "not-in-plan", KeyStorage: "file"}, rep.Cloud)
 	assert.Equal(t, []statusIssue{{
 		Code: "PLAN_FEATURE_MISSING", Feature: "policy-management",
-		Detail: "The plan of the tenant does not include policy-management. The tools keep their baseline protection",
+		Detail: "Your plan doesn't include policy-management. The tools still provide baseline protection",
 		Fix:    "safedep subscription create",
 	}}, rep.Issues)
 	assert.Contains(t, rep.RenderTable(), "not in plan")
@@ -428,7 +428,7 @@ func TestSetupStatusReportsAUseCaseWhoseLastSetupFailedAsBroken(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, statusUseCase{ID: "mcp", State: "broken", Issues: []toolsetup.Issue{{
-		Code: "SETUP_FAILED", Detail: "the last setup install of this use case failed", Fix: "safedep setup install",
+		Code: "SETUP_FAILED", Detail: "the last setup install failed for this use case", Fix: "safedep setup install",
 	}}}, rep.UseCases[2])
 	assert.Equal(t, "noncompliant", rep.Compliance)
 	assert.Equal(t, 1, exitCodeOf(t, rep.exitError()))
@@ -449,7 +449,7 @@ func TestSetupStatusReportsAReplacedLinkOnTheUseCase(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, statusUseCase{ID: "packages", Tool: "pmg", State: "broken", Issues: []toolsetup.Issue{{
-		Code: "TOOL_TAMPERED", Detail: link + " is not the file that the CLI installed", Fix: "safedep setup install",
+		Code: "TOOL_TAMPERED", Detail: link + " was changed after install", Fix: "safedep setup install",
 	}}}, rep.UseCases[0])
 	assert.Empty(t, issueCodes(rep.Issues))
 	assert.Equal(t, "noncompliant", rep.Compliance)

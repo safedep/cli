@@ -11,9 +11,7 @@ func Register(root *cobra.Command, a *app.App) {
 	parent := &cobra.Command{
 		Use:   "setup",
 		Short: "Set up SafeDep for first-time use",
-		Long: "Guided onboarding that authenticates with SafeDep Cloud, provisions an API key, " +
-			"and configures AI coding agents on this machine in a single flow. " +
-			"Composes auth + MCP configuration so new users need only one command.",
+		Long:  "Set up SafeDep on this machine: sign in, install pmg and vet, and configure your AI coding agents.",
 	}
 	parent.AddCommand(installCmd(a), statusCmd(a))
 	mcp.Register(parent, a)

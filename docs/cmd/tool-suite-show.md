@@ -1,6 +1,6 @@
 # safedep tool suite show
 
-Show the suite of the cached tool manifest. A suite names one version of each tool that SafeDep
+Show the suite of the cached tool manifest. A suite is a set of tool versions that SafeDep
 tested together, such as suite `26.12.1`.
 
 ## Synopsis
@@ -73,4 +73,4 @@ None.
 | Code | Meaning |
 |------|---------|
 | `0` | The command printed the suite. |
-| `1` | No verified tool manifest is in the cache, a read failed, or a receipt names a suite that is not `<yy>.<mm>.<n>`. |
+| `1` | No tool manifest is cached, a read failed, or a receipt names a suite that is not `<yy>.<mm>.<n>`. |

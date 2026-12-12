@@ -174,7 +174,7 @@ func mapChangeError(op, changeID string, err error) error {
 		case codes.PermissionDenied:
 			return newPolicyError(usefulerror.ErrAuthorizationFailed,
 				"Your role cannot change the policy",
-				"Ask an Admin of the tenant to do it",
+				"Ask a tenant Admin to do it",
 				cause)
 		case codes.FailedPrecondition:
 			return failedPreconditionError(err, changePreconditionHelp(op, changeID), cause)
@@ -246,7 +246,7 @@ func mapRuleError(op, ruleID string, err error) error {
 		case codes.PermissionDenied:
 			return newPolicyError(usefulerror.ErrAuthorizationFailed,
 				"Your role cannot change package rules",
-				"Ask an Admin of the tenant to do it",
+				"Ask a tenant Admin to do it",
 				cause)
 		case codes.FailedPrecondition:
 			return failedPreconditionError(err, "List the rules: safedep policy rule list", cause)
@@ -279,7 +279,7 @@ func mapDecisionListError(err error) error {
 	case codes.PermissionDenied:
 		return newPolicyError(usefulerror.ErrAuthorizationFailed,
 			"Your role cannot read the policy decision log",
-			"Ask an Admin of the tenant for a role that can read the policy",
+			"Ask a tenant Admin for a role that can read the policy",
 			cause)
 	case codes.InvalidArgument:
 		if violatesField(err, "pagination.page_token") {

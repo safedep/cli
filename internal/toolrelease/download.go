@@ -71,12 +71,12 @@ func firstForPlatform(ctx context.Context, m schema.Manifest, tool string, versi
 	if len(versions) == 1 {
 		return "", schema.ManifestArtifact{}, fmt.Errorf("%s %s has no release for %s", tool, versions[0], platform)
 	}
-	return "", schema.ManifestArtifact{}, fmt.Errorf("%s: no version that the manifest allows has a release for %s", tool, platform)
+	return "", schema.ManifestArtifact{}, fmt.Errorf("%s: no allowed version has a release for %s", tool, platform)
 }
 
 func checkFiles(want map[string]string, dir, binary string) ([]toolcache.File, error) {
 	if _, ok := want[binary]; !ok {
-		return nil, fmt.Errorf("the manifest names no file %s", binary)
+		return nil, fmt.Errorf("the manifest has no file %s", binary)
 	}
 	names := make([]string, 0, len(want))
 	for name := range want {
@@ -87,7 +87,7 @@ func checkFiles(want map[string]string, dir, binary string) ([]toolcache.File, e
 	for _, name := range names {
 		// Refuse now a name that the tool cache would refuse after the download.
 		if !validSegment(name) || toolcache.CheckFileName(name) != nil {
-			return nil, fmt.Errorf("the manifest names the file %s", printable(name))
+			return nil, fmt.Errorf("the manifest has an invalid file name %s", printable(name))
 		}
 		p := filepath.Join(dir, name)
 		got, err := safefile.SHA256(p)
@@ -95,7 +95,7 @@ func checkFiles(want map[string]string, dir, binary string) ([]toolcache.File, e
 			return nil, fmt.Errorf("file %s of the manifest: %w", name, err)
 		}
 		if got != want[name] {
-			return nil, fmt.Errorf("file %s: digest %s, the manifest gives %s", name, got, want[name])
+			return nil, fmt.Errorf("file %s: digest %s, expected %s", name, got, want[name])
 		}
 		files = append(files, toolcache.File{Name: name, Source: p, Link: name == binary})
 	}

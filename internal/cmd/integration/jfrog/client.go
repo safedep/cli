@@ -230,7 +230,7 @@ func buildEvent(report *threatintelv1.PackageReport) (jfrogEvent, string, bool) 
 	// delete and Stage 3 update can reconstruct it.
 	id := issueID(report)
 	if len(id) > maxIssueIDLen {
-		return jfrogEvent{}, fmt.Sprintf("issue id %q exceeds JFrog %d-char limit", id, maxIssueIDLen), false
+		return jfrogEvent{}, fmt.Sprintf("issue ID %q exceeds JFrog %d-char limit", id, maxIssueIDLen), false
 	}
 
 	// XRay summary is a synthesized headline, not the feed's title. The feed

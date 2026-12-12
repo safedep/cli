@@ -38,7 +38,7 @@ const (
 	outcomeFailed  = "failed"
 	outcomeSkipped = "skipped"
 
-	reasonWithout = "named in --without"
+	reasonWithout = "--without"
 	reasonNoAgent = "no AI agent found"
 
 	issueConfirmationRequired = "CONFIRMATION_REQUIRED"
@@ -48,14 +48,14 @@ const (
 func confirmationRequired() error {
 	return &account.Refusal{
 		Issue:   issueConfirmationRequired,
-		Message: "No person can accept the plan without a terminal, so nothing changed",
-		Fix:     "Read the plan, then run the command again with --yes",
+		Message: "Can't ask for confirmation without a terminal. Nothing was changed",
+		Fix:     "Review the plan, then run the command again with --yes",
 	}
 }
 
 func planDeclined() error {
-	return &account.Refusal{Issue: issuePlanDeclined, Message: "The plan was not accepted, so nothing changed",
-		Fix: "Run the command again and accept the plan"}
+	return &account.Refusal{Issue: issuePlanDeclined, Message: "Setup cancelled. Nothing was changed",
+		Fix: "Run the command again to set up SafeDep"}
 }
 
 type installInput struct {
@@ -188,7 +188,7 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 		// only for the lines that the tenant adds, such as the trial. A no
 		// stops the setup, so the question says so.
 		if shown {
-			return s.ask(clitui.EscapeLine(strings.Join(lines, ". ")) + " and continue the setup?")
+			return s.ask(clitui.EscapeLine(strings.Join(lines, ". ")) + " and continue?")
 		}
 		shown = true
 		return s.confirm(rep)
@@ -204,7 +204,7 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 	}
 	rep.Applied, rep.Account = true, acct
 	if !acct.SignedIn {
-		tui.Info("Using the SafeDep Cloud tenant %s", acct.Tenant)
+		tui.Info("Using tenant %s", acct.Tenant)
 	}
 
 	// setup uninstall reads the receipts and the record under this lock. It must not run
@@ -247,9 +247,9 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 		return rep, fmt.Errorf("setup install: use cases failed: %s", strings.Join(failed, ", "))
 	}
 	if len(acct.Issues) > 0 {
-		tui.Warning("SafeDep is set up for this user, with the account warnings below")
+		tui.Warning("SafeDep is set up, with warnings (see below)")
 	} else {
-		flow.Done("SafeDep is set up for this user")
+		flow.Done("SafeDep is set up")
 	}
 	return rep, nil
 }
@@ -344,7 +344,7 @@ func (s *installService) planMCP(rep *installReport) {
 		return
 	}
 	row.Action = actionConfigure
-	row.Steps = []string{"add the SafeDep MCP server to the config file of each AI agent"}
+	row.Steps = []string{"add the SafeDep MCP server to each AI agent"}
 }
 
 func applyTool(ctx context.Context, inst *toolinstall.Installer, client *toolrelease.Client, m schema.Manifest, suite string, row *useCaseRow, rep *installReport) {
@@ -450,7 +450,7 @@ func (s *installService) nextSteps(rep *installReport) {
 	var next []string
 	if len(rep.PathChanged) > 0 {
 		if s.inst.Layout.GOOS == "windows" {
-			next = append(next, "Open a new terminal, so that PATH names the SafeDep tools")
+			next = append(next, "Open a new terminal to use the SafeDep tools")
 		} else {
 			next = append(next, "Open a new terminal, or run: exec $SHELL -l")
 		}

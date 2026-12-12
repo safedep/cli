@@ -72,7 +72,7 @@ func (c *Client) SuiteManifest(ctx context.Context, m schema.Manifest, suite str
 	}
 	serial := parts[2]
 	if serial > m.Serial {
-		return schema.Manifest{}, &SuiteNotAllowedError{Suite: suite, Reasons: []string{fmt.Sprintf("the newest suite of the channel is %s", m.Suite)}}
+		return schema.Manifest{}, &SuiteNotAllowedError{Suite: suite, Reasons: []string{fmt.Sprintf("the newest suite is %s", m.Suite)}}
 	}
 	manifestURL := fmt.Sprintf("%s/manifest/%s/history/%d.json", c.baseURL, channel, serial)
 	data, err := c.fetcher.Fetch(ctx, manifestURL)
@@ -88,7 +88,7 @@ func (c *Client) SuiteManifest(ctx context.Context, m schema.Manifest, suite str
 		return schema.Manifest{}, fmt.Errorf("%w: suite %s: %w", ErrManifestRejected, suite, err)
 	}
 	if old.Serial != serial || old.Suite != suite {
-		return schema.Manifest{}, fmt.Errorf("%w: the history record %d names suite %s with serial %d", ErrManifestRejected, serial, old.Suite, old.Serial)
+		return schema.Manifest{}, fmt.Errorf("%w: history record %d has suite %s with serial %d", ErrManifestRejected, serial, old.Suite, old.Serial)
 	}
 	return old, nil
 }
@@ -102,13 +102,13 @@ func SuiteVersions(m, s schema.Manifest, tools []string) (map[string]string, err
 	for _, tool := range tools {
 		t, ok := s.Tools[tool]
 		if !ok {
-			reasons = append(reasons, fmt.Sprintf("the suite names no version of %s", tool))
+			reasons = append(reasons, fmt.Sprintf("the suite has no version of %s", tool))
 			continue
 		}
 		state, ok := StateOf(m, tool, t.Version)
 		switch {
 		case !ok:
-			reasons = append(reasons, fmt.Sprintf("the tool manifest names no %s", tool))
+			reasons = append(reasons, fmt.Sprintf("the tool manifest has no %s", tool))
 		case state != VersionCurrent && state != VersionAllowed:
 			reasons = append(reasons, fmt.Sprintf("%s %s is %s", tool, t.Version, strings.ReplaceAll(string(state), "_", " ")))
 		default:
@@ -133,11 +133,11 @@ var _ usefulerror.UsefulError = (*SuiteNotAllowedError)(nil)
 func (e *SuiteNotAllowedError) Error() string { return e.HumanError() }
 
 func (e *SuiteNotAllowedError) HumanError() string {
-	return fmt.Sprintf("The tool manifest does not allow suite %s: %s. safedep changed nothing.", e.Suite, strings.Join(e.Reasons, ", "))
+	return fmt.Sprintf("Suite %s can't be installed: %s. Nothing was changed.", e.Suite, strings.Join(e.Reasons, ", "))
 }
 
 func (e *SuiteNotAllowedError) Help() string {
-	return "Run safedep tool suite show to see the newest suite, then name a suite that the manifest allows, or leave out --suite."
+	return "Run safedep tool suite show to see the newest suite, or leave out --suite to use it."
 }
 
 func (e *SuiteNotAllowedError) AdditionalHelp() string { return "" }

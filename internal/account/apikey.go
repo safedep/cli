@@ -37,7 +37,7 @@ func linkAPIKey(ctx context.Context, in Input, deps Deps, key cliauth.APIKeyInpu
 			return nil, &Refusal{
 				Issue:   IssueAPIKeyRejected,
 				Message: fmt.Sprintf("SafeDep Cloud does not accept the stored API key for tenant %s", key.Tenant),
-				Fix:     "Run `safedep auth login --api-key` with a valid key, then run the command again",
+				Fix:     "Run `safedep auth login --api-key` with a valid key, then try again",
 			}
 		}
 		return nil, fmt.Errorf("account: verify the stored API key: %w", err)

@@ -169,7 +169,7 @@ func TestUninstallCheckNamesTheSetupStepThatItUndoes(t *testing.T) {
 	plan, err := inst.uninstall(context.Background(), "pmg", true)
 
 	require.NoError(t, err)
-	assert.Contains(t, plan.RenderTable(), "Undo the setup step: pmg setup install")
+	assert.Contains(t, plan.RenderTable(), "Undo: pmg setup install")
 }
 
 // On Windows a copy of the running CLI can stay under another name. A person
@@ -187,6 +187,6 @@ func TestUninstallReportsTheCopiesThatStayWhileTheCLIRuns(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(data, &got))
 	assert.Equal(t, []string{aside}, got.Leftover)
-	assert.Contains(t, res.RenderTable(), "Delete them after safedep exits: "+aside)
+	assert.Contains(t, res.RenderTable(), "Delete these after this command finishes: "+aside)
 	assert.Contains(t, res.RenderPlain(), "leftover\t"+aside)
 }

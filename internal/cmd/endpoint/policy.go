@@ -55,7 +55,7 @@ func policyShowCmd(a *app.App) *cobra.Command {
 			return a.Output.Print(res)
 		},
 	}
-	cmd.Flags().StringSliceVar(&fields, "field", nil, "show only this contract path and the paths below it, as in package_admission.cooldown.min_age (repeatable)")
+	cmd.Flags().StringSliceVar(&fields, "field", nil, "show only this contract path and the paths below it, e.g. package_admission.cooldown.min_age (repeatable)")
 	return cmd
 }
 

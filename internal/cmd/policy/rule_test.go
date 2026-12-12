@@ -48,7 +48,7 @@ func TestValidateRuleCreate(t *testing.T) {
 		{"unknown scope", func(in *ruleCreateInput) { in.Scopes = []string{"secrets"} }, trust, `unknown trust scope "secrets"`},
 		{"license", func(in *ruleCreateInput) { in.Scopes = []string{"license"} }, trust, ""},
 		{"named vulnerability needs ids", func(in *ruleCreateInput) { in.Scopes = []string{"named-vulnerability"} }, trust,
-			"--scope named-vulnerability is not a value of create: it needs vulnerability ids"},
+			"--scope named-vulnerability is not a value of create: it needs vulnerability IDs"},
 		{"named vulnerability after all", func(in *ruleCreateInput) { in.Scopes = []string{"all", "named-vulnerability"} }, trust,
 			"--scope named-vulnerability is not a value of create"},
 		{"named vulnerability before all", func(in *ruleCreateInput) { in.Scopes = []string{"named-vulnerability", "all"} }, trust,

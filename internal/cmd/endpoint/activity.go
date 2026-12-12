@@ -98,7 +98,7 @@ func activityListCmd(a *app.App) *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVar(&typeFlag, "type", string(ActivityTypeGuard), "activity type: all|guard|inventory")
-	f.Var(duration.NewValue(&since, 7*24*time.Hour), "since", "trailing window length, as in 7d, 24h or 30m")
+	f.Var(duration.NewValue(&since, 7*24*time.Hour), "since", "trailing window length, e.g. 7d, 24h or 30m")
 	f.StringSliceVar(&endpoints, "endpoint", nil, "filter by endpoint (ULID or cached hostname); repeatable")
 	f.StringSliceVar(&actionsRaw, "action", nil, "guard-only action filter: blocked|confirmed|trusted|cooldown-blocked. Setting this implies --type=guard unless --type is set explicitly.")
 	f.StringVar(&toolFlag, "tool", "", "client-side filter by tool_name")

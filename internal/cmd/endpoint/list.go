@@ -90,14 +90,14 @@ func listCmd(a *app.App) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.Var(duration.NewValue(&since, 7*24*time.Hour), "since", "trailing window length, as in 7d, 24h or 30m")
+	f.Var(duration.NewValue(&since, 7*24*time.Hour), "since", "trailing window length, e.g. 7d, 24h or 30m")
 	f.StringSliceVar(&capabilitiesRaw, "capability", nil, "filter by capability (guard|tracer|advisor|inventory); repeatable")
 	f.BoolVar(&onlyBlocked, "blocked", false, "only endpoints with at least one blocked install in the window")
 	f.Var(duration.NewValue(&silentFor, 0), "silent-for",
-		"only endpoints not seen for at least this duration, as in 7d (client-side, best-effort within --limit)")
+		"only endpoints not seen for at least this duration, e.g. 7d (client-side, best-effort within --limit)")
 	f.StringVar(&searchFlag, "search", "", "case-insensitive substring match on hostname/name (client-side; best-effort within --limit)")
-	f.StringVar(&selectorFlag, "selector", "", "filter: a label selector, as in reported/os=darwin,custom/team=release")
-	f.StringVar(&appliedFlag, "applied-revision", "", "filter: '<N' keeps endpoints where a tool applies a policy revision lower than N, as in '<48'")
+	f.StringVar(&selectorFlag, "selector", "", "filter: a label selector, e.g. reported/os=darwin,custom/team=release")
+	f.StringVar(&appliedFlag, "applied-revision", "", "filter: '<N' keeps endpoints where a tool applies a policy revision lower than N, e.g. '<48'")
 	f.Uint32Var(&pageSize, "limit", 0, "page size, or the server default when 0")
 	f.StringVar(&pageTokenFlag, "page-token", "", "continuation token from a prior response")
 	return cmd
@@ -414,7 +414,7 @@ func parsePolicyFilters(selector, applied string) (*messagescontroltowerv1.Label
 	text, ok := strings.CutPrefix(strings.TrimSpace(applied), "<")
 	n, err := strconv.ParseUint(strings.TrimSpace(text), 10, 64)
 	if !ok || err != nil || n < 2 {
-		return nil, 0, fmt.Errorf("--applied-revision %q: write '<N' with N of 2 or more, as in '<48', "+
+		return nil, 0, fmt.Errorf("--applied-revision %q: write '<N' with N of 2 or more, e.g. '<48', "+
 			"for the endpoints where a tool applies a policy revision lower than N", applied)
 	}
 	return sel, n, nil

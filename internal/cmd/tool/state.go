@@ -8,8 +8,8 @@ func noManifestError(err error) error {
 	return usefulerror.NewUsefulError().
 		Wrap(err).
 		WithCode(usefulerror.ErrNotFound).
-		WithHumanError("No verified tool manifest is in the cache.").
-		WithHelp("Run safedep tool manifest sync, then run this command again.")
+		WithHumanError("No tool manifest is cached.").
+		WithHelp("Run safedep tool manifest sync, then try again.")
 }
 
 func baseSuiteLabel(suite string) string {

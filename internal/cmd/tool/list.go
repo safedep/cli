@@ -38,7 +38,7 @@ func listCmd(a *app.App) *cobra.Command {
 			return a.Output.Print(res)
 		},
 	}
-	cmd.Flags().BoolVar(&outdated, "outdated", false, "show only the tools whose version is older than the latest version of the cached tool manifest")
+	cmd.Flags().BoolVar(&outdated, "outdated", false, "show only tools with a newer version available")
 	return cmd
 }
 
@@ -111,7 +111,7 @@ func (r *listResult) RenderTable() string {
 		Title("SafeDep tools").
 		Headers("TOOL", "VERSION", "OWNER", "INTEGRITY", "LATEST", "MANIFEST", "PATH").
 		Rows(clitui.EscapeCells(rows)...).
-		EmptyMessage("No tool is older than the latest version of the tool manifest.").
+		EmptyMessage("All tools are up to date.").
 		Footer(clitui.EscapeText(footer)).
 		Render()
 }
@@ -142,7 +142,7 @@ func shadowNote(c toolstate.Copy) string {
 
 func manifestFooter(m *toolstate.ManifestInfo) string {
 	if m == nil {
-		return "No verified tool manifest is in the cache. Run safedep tool manifest sync to see the latest versions."
+		return "No tool manifest is cached. Run safedep tool manifest sync to see the latest versions."
 	}
 	now := time.Now()
 	return fmt.Sprintf("Tool manifest %s, serial %d, suite %s. Issued %s. Expires %s.",

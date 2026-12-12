@@ -57,8 +57,8 @@ func Register(root *cobra.Command, a *app.App) {
 	decision := &cobra.Command{
 		Use:   "decision",
 		Short: "Read the decisions that the policy made",
-		Long: "Read the decision log: the decisions that pmg and the pull request check made with the policy " +
-			"of the tenant. Each decision cites the policy revision and the rule or field that decided, and " +
+		Long: "Read the decision log: the decisions that pmg and the pull request check made with your " +
+			"tenant's policy. Each decision cites the policy revision and the rule or field that decided, and " +
 			"says where it happened. The roles that can read the policy can read the decision log.",
 	}
 	decision.AddCommand(decisionListCmd(a))

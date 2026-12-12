@@ -49,7 +49,7 @@ func getCmd(a *app.App) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&scanID, "scan-id", "", "address the scan directly by id (skips target resolution)")
+	f.StringVar(&scanID, "scan-id", "", "address the scan directly by ID (skips target resolution)")
 	f.StringVar(&flags.Ecosystem, "ecosystem", "", "package ecosystem; use with --name/--version")
 	f.StringVar(&flags.Name, "name", "", "package name")
 	f.StringVar(&flags.Version, "version", "", "package version")

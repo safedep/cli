@@ -68,7 +68,7 @@ func (r endpointResolver) resolve(toolID string) (endpointIdentity, error) {
 	if toolID != "" {
 		if err := endpointsync.ValidateEndpointID(toolID); err != nil {
 			return endpointIdentity{}, &account.Refusal{Issue: issueInvalidEndpointID,
-				Message: "--endpoint-id: " + err.Error(), Fix: "Use a name with no spaces, up to 200 characters"}
+				Message: "--endpoint-id: " + err.Error(), Fix: "Use an --endpoint-id with no spaces, up to 200 characters"}
 		}
 	}
 	resolved, err := endpointsync.ResolveEndpointID(toolID, r.env)

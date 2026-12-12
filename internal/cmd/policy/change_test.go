@@ -363,7 +363,7 @@ func TestRunChangePublish_Errors(t *testing.T) {
 			name:     "role",
 			err:      status.Error(codes.PermissionDenied, "no"),
 			wantText: "Your role cannot change the policy",
-			wantHelp: "Ask an Admin",
+			wantHelp: "Ask a tenant Admin",
 		},
 	}
 	for _, tt := range tests {

@@ -288,7 +288,7 @@ func TestRunEdit_RefusesFieldsThatThisCLIDoesNotKnow(t *testing.T) {
 	ue, ok := usefulerror.AsUsefulError(err)
 	require.True(t, ok)
 	assert.Contains(t, ue.HumanError(), "the policy holds fields that this safedep CLI does not know: at base.scan_gate")
-	assert.Contains(t, ue.Help(), "Update the safedep CLI")
+	assert.Contains(t, ue.Help(), "Update safedep to the latest release")
 }
 
 func TestRunEdit_PermissionDenied(t *testing.T) {

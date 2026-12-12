@@ -390,7 +390,7 @@ func TestEnsure(t *testing.T) {
 				require.Error(t, err)
 				assert.NotErrorAs(t, err, new(*Refusal), "a refusal says that nothing changed")
 				assert.NotErrorIs(t, err, ErrDeclined, "a declined plan says that nothing changed")
-				assert.ErrorContains(t, err, "The sign-in to "+acme+" stays stored")
+				assert.ErrorContains(t, err, "You're still signed in to "+acme)
 				uerr, ok := usefulerror.AsUsefulError(err)
 				require.True(t, ok, "error %v", err)
 				assert.Equal(t, tc.wantKept, uerr.Code())

@@ -187,6 +187,6 @@ func TestUninstallReportsTheCopiesThatStayWhileTheCLIRuns(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(data, &got))
 	assert.Equal(t, []string{aside}, got.Leftover)
-	assert.Contains(t, res.RenderTable(), "Delete them after safedep exits: "+aside)
+	assert.Contains(t, res.RenderTable(), "Delete these after this command finishes: "+aside)
 	assert.Contains(t, res.RenderPlain(), "leftover\t"+aside)
 }

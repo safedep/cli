@@ -275,7 +275,7 @@ func (s *Service) Status(ctx context.Context, tool string) (Status, error) {
 		return a.statusOf(StateBroken, Issue{Code: IssueToolMissing, Detail: err.Error(), Fix: repairCommand}), nil
 	}
 	if !s.store.Owns(tool, bin) {
-		return a.statusOf(StateBroken, Issue{Code: IssueToolTampered, Detail: bin + " is not the file that the CLI installed", Fix: repairCommand}), nil
+		return a.statusOf(StateBroken, Issue{Code: IssueToolTampered, Detail: bin + " was changed after install", Fix: repairCommand}), nil
 	}
 	r, err := s.store.Receipt(tool)
 	if err != nil {

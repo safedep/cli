@@ -254,7 +254,7 @@ func TestInstallWaitsForAnotherRunAndSaysSo(t *testing.T) {
 		require.Fail(t, "the install did not say that it waits")
 	}
 
-	assert.Contains(t, stderr.String(), "safedep waits for another safedep run to finish")
+	assert.Contains(t, stderr.String(), "Waiting for another safedep process to finish")
 	_, err = inst.Store.Receipt("pmg")
 	require.ErrorIs(t, err, toolcache.ErrNoReceipt, "the install writes no receipt while it waits")
 	assert.NoDirExists(t, inst.Layout.Links)

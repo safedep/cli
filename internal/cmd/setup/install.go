@@ -24,7 +24,7 @@ func installCmd(a *app.App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "install",
 		Short: "Set up SafeDep for the current user",
-		Long:  "Sign in to SafeDep Cloud, install the tools of a suite and set up each use case for the current user.",
+		Long:  "Sign in to SafeDep Cloud, install pmg and vet, and set up each use case for the current user.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			layout, err := toolcache.UserLayout()
@@ -64,12 +64,12 @@ func installCmd(a *app.App) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&in.Suite, "suite", "", "install the tool versions of this suite, as in 26.12.1 (default: the newest suite)")
+	f.StringVar(&in.Suite, "suite", "", "suite to install, e.g. 26.12.1 (default: latest)")
 	f.StringSliceVar(&in.Without, "without", nil, "skip these use cases: "+strings.Join(useCaseIDs(), ", "))
-	f.BoolVar(&in.Yes, "yes", false, "accept the plan without a prompt. Without a terminal, no trial starts and no tenant is created")
-	f.BoolVar(&in.StartTrial, "start-trial", false, "start the trial of a tenant with no subscription when no prompt can ask")
-	f.BoolVar(&in.Check, "check", false, "print the plan and change nothing")
-	f.StringVar(&in.EndpointID, "endpoint-id", "", "name this endpoint for every SafeDep tool of the user, as in build-box-7. Setup stores it in the user cloud file")
+	f.BoolVar(&in.Yes, "yes", false, "skip the confirmation prompt")
+	f.BoolVar(&in.StartTrial, "start-trial", false, "start the free trial without asking")
+	f.BoolVar(&in.Check, "check", false, "show the plan without changing anything")
+	f.StringVar(&in.EndpointID, "endpoint-id", "", "endpoint ID for this machine, e.g. build-box-7 (saved for all SafeDep tools)")
 	account.AddBillingFlags(f, &in.Billing)
 	return cmd
 }

@@ -38,7 +38,7 @@ exit code 3 and the code `MANAGED_ENDPOINT` or `UNTRUSTED_MANAGED_SOURCE`, with 
    | `update` | `safedep` owns the tool, and the newest suite names a higher version. |
    | `repair` | `safedep` owns the tool at the version of the suite, but its link or its cached binary is gone. The command installs the version of the receipt again. |
    | `none` | The tool is up to date. A tool above the version of the suite also stays as it is, with a note. The command never moves a tool to a lower version. It does not repair such a tool, because the manifest need not allow its version. The note gives the `safedep tool install` command that installs the version of the suite. |
-   | `skipped` | Another safedep run changed the tool after the plan. The command leaves the version of that run. |
+   | `skipped` | Another safedep process changed the tool after the plan. The command leaves the version of that run. |
    | `other_owner` | Another owner, such as Homebrew, npm or an MSI, owns the tool. The command changes nothing and prints the commands of that owner. |
    | `not_installed` | No copy of the tool is on the machine. The command installs nothing. Use `safedep tool install`. |
    | `not_in_suite` | The manifest does not name the tool. |

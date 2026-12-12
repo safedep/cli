@@ -396,14 +396,14 @@ func TestCheckRefusesACopyOfAnotherOwnerAndNeverRemovesIt(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, "EXISTING_INSTALL", useful.Code())
 		assert.Equal(t, 3, refusal.ExitCode())
-		assert.Equal(t, "pmg at "+pmg+" is installed by Homebrew. "+
-			"vet at "+vet+" is installed by an unknown owner. "+
-			"safedep installs no second copy and changed nothing.", useful.HumanError())
-		assert.Equal(t, "Run these commands in order, then run the safedep command again:\n"+
+		assert.Equal(t, "pmg is already installed at "+pmg+" by Homebrew. "+
+			"vet is already installed at "+vet+" by an unknown owner. "+
+			"Nothing was changed.", useful.HumanError())
+		assert.Equal(t, "Run these commands in order, then try again:\n"+
 			"  1. '"+pmg+"' setup remove\n"+
 			"  2. brew uninstall --cask pmg\n"+
 			"  3. rm '"+vet+"'\n"+
-			"safedep installs vet v2, which replaces the vet at "+vet+".", useful.Help())
+			"safedep then installs vet v2 in place of the vet at "+vet+".", useful.Help())
 		assert.FileExists(t, pmg)
 		assert.FileExists(t, vet)
 	})

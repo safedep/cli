@@ -21,7 +21,7 @@ var pmgAdapter = adapter{
 	useCase: "packages",
 	steps: []step{
 		{
-			plan:   "turn on the SafeDep Cloud connection of pmg",
+			plan:   "connect pmg to SafeDep Cloud",
 			record: pmgCloudAction,
 			run:    pmgEnableCloud,
 			undo: func(ctx context.Context, s *Service) error {
@@ -29,7 +29,7 @@ var pmgAdapter = adapter{
 			},
 		},
 		{
-			plan:   "install the pmg shims of the package managers",
+			plan:   "install pmg shims for your package managers",
 			record: pmgShimsAction,
 			// pmg setup install can fail after it wrote some shims, and
 			// pmg setup remove is safe when no shim is there.
@@ -71,8 +71,8 @@ func pmgStatus(_ context.Context, _ *Service, r toolcache.Receipt) Status {
 		return st
 	}
 	if !hasSetup(r, pmgCloudAction) {
-		st.add(StateDegraded, Issue{Code: IssueCloudOff, Detail: "the receipt does not show that pmg applies the cloud policy of the tenant", Fix: repairCommand})
+		st.add(StateDegraded, Issue{Code: IssueCloudOff, Detail: "pmg is not connected to SafeDep Cloud", Fix: repairCommand})
 	}
-	st.add(StateBroken, Issue{Code: IssueSetupStepMissing, Detail: "the receipt of pmg does not record pmg setup install, so the pmg shims are not in place", Fix: repairCommand})
+	st.add(StateBroken, Issue{Code: IssueSetupStepMissing, Detail: "pmg shims are not installed", Fix: repairCommand})
 	return st
 }

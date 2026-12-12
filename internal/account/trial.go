@@ -20,7 +20,7 @@ const (
 	fixSubscribe   = "safedep subscription create"
 	fixOwnerTrial  = "safedep subscription trial enable"
 	fixStartTrial  = "--start-trial"
-	trialUsedIntro = "The trial of %s ended, and the tenant has no subscription"
+	trialUsedIntro = "The trial for %s has ended, and there is no subscription"
 )
 
 // cloudFeatures are the plan features that the cloud link of the tools
@@ -42,7 +42,7 @@ func trialStep(in Input, sess *session, st *accountState) (bool, *Issue) {
 	case !sess.owner:
 		return false, &Issue{
 			Code:    IssueTrialOwnerRequired,
-			Message: fmt.Sprintf("%s has no subscription. Only an Owner of the tenant can start the trial", sess.tenant),
+			Message: fmt.Sprintf("%s has no subscription, and only a tenant Owner can start the trial", sess.tenant),
 			Fix:     fixOwnerTrial,
 		}
 	case in.StartTrial || prompting(in):
@@ -50,7 +50,7 @@ func trialStep(in Input, sess *session, st *accountState) (bool, *Issue) {
 	default:
 		return false, &Issue{
 			Code:    IssueTrialNotStarted,
-			Message: fmt.Sprintf("%s has no subscription. Without a prompt, the trial starts only with %s", sess.tenant, fixStartTrial),
+			Message: fmt.Sprintf("%s has no subscription. Pass %s to start the trial without a prompt", sess.tenant, fixStartTrial),
 			Fix:     fixStartTrial,
 		}
 	}
@@ -67,7 +67,7 @@ func trialUsedIssue(tenant string, features []msgv1.Feature) *Issue {
 	}
 	return &Issue{
 		Code:    IssueTrialUsed,
-		Message: fmt.Sprintf(trialUsedIntro+". The plan includes: %s", tenant, includes),
+		Message: fmt.Sprintf(trialUsedIntro+". Your plan includes: %s", tenant, includes),
 		Fix:     fixSubscribe,
 	}
 }
@@ -89,8 +89,8 @@ func checkBillingProfile(ctx context.Context, in Input, acct *Cloud, tenant stri
 	if missing := MissingBillingFlags(in.Billing); len(missing) > 0 {
 		return false, &Refusal{
 			Issue:   IssueBillingDetailsMissing,
-			Message: fmt.Sprintf("%s has no billing profile, and the trial needs one", tenant),
-			Fix:     "Give the billing details with " + strings.Join(missing, ", "),
+			Message: fmt.Sprintf("The trial needs a billing profile for %s", tenant),
+			Fix:     "Add the missing billing details: " + strings.Join(missing, ", "),
 		}
 	}
 	return true, nil
@@ -117,7 +117,7 @@ func startTrial(ctx context.Context, in Input, deps Deps, acct *Cloud, st *accou
 		case codes.PermissionDenied:
 			res.Issues = append(res.Issues, Issue{
 				Code:    IssueTrialOwnerRequired,
-				Message: fmt.Sprintf("SafeDep Cloud refused the trial for %s. Only an Owner of the tenant can start it", res.Tenant),
+				Message: fmt.Sprintf("SafeDep Cloud refused the trial for %s. Only a tenant Owner can start it", res.Tenant),
 				Fix:     fixOwnerTrial,
 			})
 			return st, "", nil
@@ -131,14 +131,14 @@ func startTrial(ctx context.Context, in Input, deps Deps, acct *Cloud, st *accou
 	if active, ok := waitForTrial(ctx, acct, wait, durationOr(deps.PollEvery, defaultPollEvery)); ok {
 		return active, "", nil
 	}
-	drytui.Info("SafeDep Cloud did not send the entitlements in %s. The tools get the cloud policy at their next fetch.", wait)
+	drytui.Info("The trial is still activating after %s. The tools will pick up the policy on their next sync.", wait)
 	return st, CloudActivating, nil
 }
 
 func createBillingProfile(ctx context.Context, in Input, deps Deps, acct *Cloud) error {
 	var prompt func(BillingDetails) (BillingDetails, error)
 	if prompting(in) {
-		drytui.Info("The trial needs a billing profile of the tenant.")
+		drytui.Info("The trial needs a billing profile.")
 		prompt = deps.Prompts.Billing
 	}
 	_, err := CreateBillingProfile(ctx, acct, in.Billing, prompt)
@@ -198,9 +198,9 @@ func applyPlanScope(res *Result, st *accountState, cloudState string) {
 // PlanFeatureIssue is the issue of a SafeDep Cloud feature that the plan of the
 // tenant does not include. feature is empty when the reply names none.
 func PlanFeatureIssue(feature string) Issue {
-	msg := "The plan of the tenant does not include a SafeDep Cloud feature. The tools keep their baseline protection"
+	msg := "Your plan doesn't include a SafeDep Cloud feature. The tools still provide baseline protection"
 	if feature != "" {
-		msg = fmt.Sprintf("The plan of the tenant does not include %s. The tools keep their baseline protection", feature)
+		msg = fmt.Sprintf("Your plan doesn't include %s. The tools still provide baseline protection", feature)
 	}
 	return Issue{Code: IssuePlanFeatureMissing, Feature: feature, Message: msg, Fix: fixSubscribe}
 }

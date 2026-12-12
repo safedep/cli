@@ -72,14 +72,14 @@ type signInKeptError struct {
 
 func signInKept(tenant string, err error) error {
 	e := &signInKeptError{tenant: tenant, code: IssueSignInKept, message: err.Error(),
-		help: "Fix the cause, then run the command again. It uses the stored sign-in"}
+		help: "Fix the problem and run the command again. You won't need to sign in again"}
 	var r *Refusal
 	switch {
 	case errors.As(err, &r):
 		e.code, e.message, e.help = r.Issue, r.Message, r.Fix
 	case errors.Is(err, ErrDeclined):
-		e.message = "The plan was not accepted"
-		e.help = "Run the command again and accept the plan, or run safedep auth logout to remove the sign-in"
+		e.message = "You declined the plan"
+		e.help = "Run the command again and accept the plan, or run safedep auth logout to sign out"
 	default:
 		e.cause = err
 	}
@@ -88,7 +88,7 @@ func signInKept(tenant string, err error) error {
 
 func (e *signInKeptError) Error() string { return "account: " + e.HumanError() }
 func (e *signInKeptError) HumanError() string {
-	return fmt.Sprintf("The sign-in to %s stays stored, but the command stopped. %s", e.tenant, e.message)
+	return fmt.Sprintf("The command stopped. You're still signed in to %s. %s", e.tenant, e.message)
 }
 func (e *signInKeptError) Help() string           { return e.help }
 func (e *signInKeptError) AdditionalHelp() string { return "" }

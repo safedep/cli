@@ -97,7 +97,7 @@ func (u *uninstaller) run(ctx context.Context, in uninstallInput) (*uninstallRes
 		if u.confirm == nil {
 			return res, confirmationRequired()
 		}
-		ok, err := u.confirm(res.RenderTable() + "\nRun these steps now?")
+		ok, err := u.confirm(res.RenderTable() + "\nRemove these now?")
 		if err != nil {
 			return nil, err
 		}
@@ -161,7 +161,7 @@ func (u *uninstaller) plan(store *toolcache.Store, purge bool) (*uninstallResult
 		// The user cloud file says where the credential is, so the clear goes first.
 		res.Steps = append(res.Steps,
 			step{Name: "clear the stored credential", Kind: stepCredential, Paths: []string{}},
-			step{Name: "remove the user cloud file", Kind: stepCloudFile, Paths: []string{file}})
+			step{Name: "remove cloud.yml", Kind: stepCloudFile, Paths: []string{file}})
 	}
 	res.Steps = append(res.Steps, cli...)
 	for i := range res.Steps {
@@ -277,8 +277,8 @@ const issueNewerSetupRecord = "NEWER_SETUP_RECORD"
 func readRecord(path, command string) (setuprecord.Record, error) {
 	rec, err := setuprecord.Read(path)
 	if errors.Is(err, setuprecord.ErrNewerFormat) {
-		return rec, &account.Refusal{Issue: issueNewerSetupRecord, Message: fmt.Sprintf("A newer safedep CLI wrote the setup record at %s, so nothing changed", path),
-			Fix: "Run " + command + " with the safedep CLI that wrote the record"}
+		return rec, &account.Refusal{Issue: issueNewerSetupRecord, Message: fmt.Sprintf("The setup record at %s was written by a newer safedep. Nothing was changed", path),
+			Fix: "Update safedep, then run " + command + " again"}
 	}
 	return rec, err
 }
@@ -290,12 +290,12 @@ func (r *uninstallResult) RenderJSON() ([]byte, error) {
 func (r *uninstallResult) RenderTable() string {
 	var b strings.Builder
 	if r.Plan {
-		b.WriteString("Plan only. safedep changed nothing.")
+		b.WriteString("Plan only. Nothing was changed.")
 	} else {
 		b.WriteString("safedep setup uninstall:")
 	}
 	if len(r.Steps) == 0 {
-		b.WriteString("\nsafedep has nothing to remove for this user.")
+		b.WriteString("\nNothing to remove.")
 	}
 	for _, st := range r.Steps {
 		fmt.Fprintf(&b, "\n%-8s %s", stateLabel(st.State), st.Name)
@@ -309,17 +309,17 @@ func (r *uninstallResult) RenderTable() string {
 			fmt.Fprintf(&b, "\n         agents: %s", strings.Join(st.Agents, ", "))
 		}
 		if len(st.Kept) > 0 {
-			fmt.Fprintf(&b, "\n         kept, because safedep did not place what they hold now: %s", strings.Join(st.Kept, ", "))
+			fmt.Fprintf(&b, "\n         kept, because they were changed after setup: %s", strings.Join(st.Kept, ", "))
 		}
 		if len(st.Leftover) > 0 {
-			fmt.Fprintf(&b, "\n         delete after safedep exits: %s", strings.Join(st.Leftover, ", "))
+			fmt.Fprintf(&b, "\n         in use, delete after this command finishes: %s", strings.Join(st.Leftover, ", "))
 		}
 		if st.Error != "" {
 			fmt.Fprintf(&b, "\n         error: %s", st.Error)
 		}
 	}
 	for _, c := range r.OtherOwners {
-		fmt.Fprintf(&b, "\nsafedep does not change %s at %s. Its owner is %s.", c.Tool, c.Path, c.Owner)
+		fmt.Fprintf(&b, "\n%s at %s was installed by %s, so it was left alone.", c.Tool, c.Path, c.Owner)
 		if len(c.Steps) > 0 {
 			fmt.Fprintf(&b, " To remove it, run: %s", strings.Join(c.Steps, ", then "))
 		}

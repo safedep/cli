@@ -90,11 +90,11 @@ func UserCloudFileError(err error) error {
 	}
 	path, perr := cloud.UserCloudFilePath()
 	if perr != nil {
-		path = "the user cloud file"
+		path = "cloud.yml"
 	}
 	return usefulerror.NewUsefulError().
 		WithCode(CodeInvalidUserCloudFile).
-		WithHumanError(fmt.Sprintf("The SafeDep user cloud file %s is not valid", path)).
-		WithHelp(fmt.Sprintf("Fix or remove %s, then run the command again", path)).
+		WithHumanError(fmt.Sprintf("%s is not valid", path)).
+		WithHelp(fmt.Sprintf("Fix or remove %s, then try again", path)).
 		Wrap(err)
 }

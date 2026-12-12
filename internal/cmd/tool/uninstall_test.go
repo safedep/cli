@@ -169,7 +169,7 @@ func TestUninstallCheckNamesTheSetupStepThatItUndoes(t *testing.T) {
 	plan, err := inst.uninstall(context.Background(), "pmg", true)
 
 	require.NoError(t, err)
-	assert.Contains(t, plan.RenderTable(), "Undo the setup step: pmg setup install")
+	assert.Contains(t, plan.RenderTable(), "Undo: pmg setup install")
 }
 
 // On Windows a copy of the running CLI can stay under another name. A person

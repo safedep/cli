@@ -17,13 +17,13 @@ var vetAdapter = adapter{
 	profiled: true,
 	steps: []step{
 		{
-			plan: "run the first endpoint audit",
+			plan: "run an audit now",
 			run: func(ctx context.Context, s *Service) (bool, string, error) {
 				return true, "", s.runSetup(ctx, "vet", s.auditArgs()...)
 			},
 		},
 		{
-			plan:        "add a daily job that runs the endpoint audit",
+			plan:        "schedule a daily audit",
 			record:      []string{"safedep:job", inventoryJobID},
 			recordFirst: true,
 			run: func(ctx context.Context, s *Service) (bool, string, error) {
@@ -71,13 +71,13 @@ func vetStatus(ctx context.Context, s *Service, _ toolcache.Receipt) Status {
 	case err != nil:
 		st.add(StateDegraded, Issue{Code: IssuePerUserJobMissing, Detail: err.Error(), Fix: repairCommand})
 	case !job.Installed:
-		st.add(StateDegraded, Issue{Code: IssuePerUserJobMissing, Detail: "the daily audit job is not in the " + job.Scheduler + " scheduler", Fix: repairCommand})
+		st.add(StateDegraded, Issue{Code: IssuePerUserJobMissing, Detail: "the daily audit job is missing from " + job.Scheduler, Fix: repairCommand})
 	case !job.Enabled:
 		fix := repairCommand
 		if job.Next != "" {
 			fix = job.Next
 		}
-		st.add(StateDegraded, Issue{Code: IssuePerUserJobMissing, Detail: "the " + job.Scheduler + " scheduler does not run the daily audit job", Fix: fix})
+		st.add(StateDegraded, Issue{Code: IssuePerUserJobMissing, Detail: "the daily audit job is not enabled in " + job.Scheduler, Fix: fix})
 	}
 	return st
 }

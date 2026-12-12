@@ -134,7 +134,7 @@ func tenantPicker(in Input, deps Deps) cliauth.TenantPicker {
 		return deps.Prompts.Tenant
 	}
 	return func([]string) (string, error) {
-		return "", signInRefusal("The account has more than one tenant, and the choice of the tenant needs a prompt")
+		return "", signInRefusal("Your account has several tenants. Run the command in a terminal to pick one")
 	}
 }
 
@@ -143,7 +143,7 @@ func tenantPicker(in Input, deps Deps) cliauth.TenantPicker {
 func signUp(in Input, deps Deps, accessToken string) func() (*cliauth.RegistrationInput, error) {
 	if !prompting(in) {
 		return func() (*cliauth.RegistrationInput, error) {
-			return nil, signInRefusal("The account has no tenant, and a new tenant needs a prompt")
+			return nil, signInRefusal("Your account has no tenant yet. Run the command in a terminal to create one")
 		}
 	}
 	return func() (*cliauth.RegistrationInput, error) {
@@ -155,6 +155,6 @@ func signInRefusal(message string) *Refusal {
 	return &Refusal{
 		Issue:   IssueSignInRequired,
 		Message: message,
-		Fix:     "Run `safedep auth login` in a terminal, then run the command again",
+		Fix:     "Run `safedep auth login` in a terminal, then try again",
 	}
 }

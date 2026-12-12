@@ -244,7 +244,7 @@ func (i *Installer) Place(ctx context.Context, client *toolrelease.Client, m sch
 
 // WaitNotice tells the person that the run waits for the lock of the tool cache.
 func WaitNotice() {
-	tui.Info("safedep waits for another safedep run to finish")
+	tui.Info("Waiting for another safedep process to finish...")
 }
 
 func pathListSeparator(goos string) string {

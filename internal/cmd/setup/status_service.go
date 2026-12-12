@@ -213,7 +213,7 @@ func (s *statusService) useCases(ctx context.Context, rep *statusReport, rec set
 		if slices.Contains(rec.UseCases, uc.ID) && slices.Contains(rec.FailedUseCases, uc.ID) {
 			row.State = string(toolsetup.StateBroken)
 			row.Issues = append(row.Issues, toolsetup.Issue{Code: issueSetupFailed,
-				Detail: "the last setup install of this use case failed", Fix: repairCommand})
+				Detail: "the last setup install failed for this use case", Fix: repairCommand})
 		}
 		rep.UseCases = append(rep.UseCases, row)
 	}
@@ -266,7 +266,7 @@ func (s *statusService) tools(ctx context.Context, rep *statusReport) error {
 	updates := toolupdate.Updates{}
 	if m == nil {
 		rep.Issues = append(rep.Issues, statusIssue{Code: issueManifestNotCached,
-			Detail: "No verified tool manifest is in the cache, so the latest versions are not known",
+			Detail: "No tool manifest is cached, so the latest versions are unknown",
 			Fix:    "safedep tool manifest sync"})
 	} else {
 		if updates, err = toolupdate.Find(*m, s.insp.Store); err != nil {
@@ -298,18 +298,18 @@ func (s *statusService) toolIssues(rep *statusReport, t toolstate.Tool) {
 	switch t.Integrity {
 	case toolstate.IntegrityTampered:
 		if !useCaseReports(rep, t.Name, toolsetup.IssueToolTampered) {
-			add(toolsetup.IssueToolTampered, complianceNoncompliant, t.Path+" is not the file that the CLI installed", repairCommand)
+			add(toolsetup.IssueToolTampered, complianceNoncompliant, t.Path+" was changed after install", repairCommand)
 		}
 	case toolstate.IntegrityMissing:
 		if !useCaseReports(rep, t.Name, toolsetup.IssueToolMissing) {
-			add(toolsetup.IssueToolMissing, complianceDegraded, "the copy that the CLI installed is gone", repairCommand)
+			add(toolsetup.IssueToolMissing, complianceDegraded, "the installed copy is missing", repairCommand)
 		}
 	}
 	switch toolrelease.VersionState(t.VersionState()) {
 	case toolrelease.VersionRevoked:
-		add(issueToolRevoked, complianceDegraded, "the tool manifest revokes version "+t.Version, toolupdate.Command)
+		add(issueToolRevoked, complianceDegraded, "version "+t.Version+" was revoked", toolupdate.Command)
 	case toolrelease.VersionBelowMin:
-		add(issueBelowMinVersion, complianceDegraded, "version "+t.Version+" is below the minimum version of the tool manifest", toolupdate.Command)
+		add(issueBelowMinVersion, complianceDegraded, "version "+t.Version+" is no longer supported", toolupdate.Command)
 	}
 }
 

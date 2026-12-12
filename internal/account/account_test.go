@@ -37,7 +37,7 @@ func free() msgv1.SubscriptionAccountStatus {
 // control plane. Each case checks what the flow returns, and what it changed
 // in SafeDep Cloud and in the keychain.
 func TestEnsure(t *testing.T) {
-	trialLine := []string{"Start the 30-day SafeDep trial for " + acme}
+	trialLine := []string{"Start a 30-day trial for " + acme}
 	signInLine := []string{SignInPlanLine}
 	tenantLine := []string{"Use the SafeDep Cloud tenant " + acme}
 	tenantAndTrialLines := []string{tenantLine[0], trialLine[0]}

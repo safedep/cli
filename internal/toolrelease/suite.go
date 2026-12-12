@@ -133,11 +133,11 @@ var _ usefulerror.UsefulError = (*SuiteNotAllowedError)(nil)
 func (e *SuiteNotAllowedError) Error() string { return e.HumanError() }
 
 func (e *SuiteNotAllowedError) HumanError() string {
-	return fmt.Sprintf("The tool manifest does not allow suite %s: %s. safedep changed nothing.", e.Suite, strings.Join(e.Reasons, ", "))
+	return fmt.Sprintf("Suite %s can't be installed: %s. Nothing was changed.", e.Suite, strings.Join(e.Reasons, ", "))
 }
 
 func (e *SuiteNotAllowedError) Help() string {
-	return "Run safedep tool suite show to see the newest suite, then name a suite that the manifest allows, or leave out --suite."
+	return "Run safedep tool suite show to see the newest suite, or leave out --suite to use it."
 }
 
 func (e *SuiteNotAllowedError) AdditionalHelp() string { return "" }

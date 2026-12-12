@@ -48,7 +48,7 @@ func installCmd(a *app.App) *cobra.Command {
 			return a.Output.Print(res)
 		},
 	}
-	cmd.Flags().BoolVar(&check, "check", false, "print the plan and change no tool file, link or PATH")
+	cmd.Flags().BoolVar(&check, "check", false, "show what would change without changing anything")
 	return cmd
 }
 

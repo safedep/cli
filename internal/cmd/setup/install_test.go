@@ -242,11 +242,11 @@ func TestSetupInstallSetsUpEachUseCaseAndASecondRunChangesNothing(t *testing.T) 
 	assert.Equal(t, "26.12.1", rep.Suite)
 	assert.Equal(t, []useCaseRow{
 		{ID: "packages", Tool: "pmg", Version: "0.38.0", Action: "install", Outcome: "done", Agents: []string{},
-			Steps: []string{"turn on the SafeDep Cloud connection of pmg", "install the pmg shims of the package managers"}},
+			Steps: []string{"connect pmg to SafeDep Cloud", "install pmg shims for your package managers"}},
 		{ID: "inventory", Tool: "vet", Version: "2.1.0", Action: "install", Outcome: "done", Agents: []string{},
-			Steps: []string{"run the first endpoint audit", "add a daily job that runs the endpoint audit"}},
+			Steps: []string{"run an audit now", "schedule a daily audit"}},
 		{ID: "mcp", Action: "configure", Outcome: "done", Agents: []string{"claude-code"},
-			Steps: []string{"add the SafeDep MCP server to the config file of each AI agent"}},
+			Steps: []string{"add the SafeDep MCP server to each AI agent"}},
 	}, rep.UseCases)
 	assert.Equal(t, account.CloudLinked, rep.Account.Cloud)
 	assert.Equal(t, []string{filepath.Join(h.home, ".bashrc")}, rep.PathChanged)
@@ -409,7 +409,7 @@ func TestSetupInstallRefusesAndChangesNothing(t *testing.T) {
 		{
 			// pmg and vet cannot sync with no endpoint, so the run must not
 			// install them and fail later.
-			name: "a host that nothing names and that has no machine id",
+			name: "a machine with no machine ID and no endpoint ID",
 			prepare: func(_ *testing.T, h *harness) {
 				h.svc.endpoint.identity = func(string) endpointsync.EndpointIdentityResolver {
 					return fakeResolver{err: fmt.Errorf("%w: open /etc/machine-id: no such file or directory", endpointsync.ErrNoMachineID)}
@@ -840,7 +840,7 @@ func TestSetupInstallAtATerminalShowsThePlanOnce(t *testing.T) {
 			name:          "a trial after the sign-in",
 			acceptPlan:    true,
 			wantCode:      account.IssueSignInKept,
-			wantQuestions: []string{"Start the 30-day SafeDep trial for " + acme + " and continue the setup?"},
+			wantQuestions: []string{"Start a 30-day trial for " + acme + " and continue?"},
 		},
 	}
 	for _, tc := range tests {

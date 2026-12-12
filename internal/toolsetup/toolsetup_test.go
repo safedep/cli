@@ -202,7 +202,7 @@ func TestAFailedStepStopsTheSetupAndRecordsOnlyWhatUndoNeeds(t *testing.T) {
 		res, err := f.svc.Setup(context.Background(), "pmg")
 
 		require.Error(t, err)
-		assert.Equal(t, []string{"turn on the SafeDep Cloud connection of pmg"}, res.Done)
+		assert.Equal(t, []string{"connect pmg to SafeDep Cloud"}, res.Done)
 		assert.Equal(t, [][]string{{"config", "set", "cloud.enabled", "true"}, {"setup", "install"}}, f.setupActions(t, "pmg"))
 		f.run.calls = nil
 		_, err = f.store.Uninstall("pmg", f.svc.Undo(context.Background(), "pmg"))
@@ -307,13 +307,13 @@ func TestPmgStatusComesFromTheReceiptAndRunsNoPmg(t *testing.T) {
 		"the shims are not recorded": {
 			actions: [][]string{pmgCloudAction},
 			want: Status{Tool: "pmg", UseCase: "packages", State: StateBroken, Issues: []Issue{
-				{Code: IssueSetupStepMissing, Detail: "the receipt of pmg does not record pmg setup install, so the pmg shims are not in place", Fix: "safedep setup install"},
+				{Code: IssueSetupStepMissing, Detail: "pmg shims are not installed", Fix: "safedep setup install"},
 			}},
 		},
 		"setup did not run": {
 			want: Status{Tool: "pmg", UseCase: "packages", State: StateBroken, Issues: []Issue{
-				{Code: IssueCloudOff, Detail: "the receipt does not show that pmg applies the cloud policy of the tenant", Fix: "safedep setup install"},
-				{Code: IssueSetupStepMissing, Detail: "the receipt of pmg does not record pmg setup install, so the pmg shims are not in place", Fix: "safedep setup install"},
+				{Code: IssueCloudOff, Detail: "pmg is not connected to SafeDep Cloud", Fix: "safedep setup install"},
+				{Code: IssueSetupStepMissing, Detail: "pmg shims are not installed", Fix: "safedep setup install"},
 			}},
 		},
 		"a person replaced the link": {
@@ -332,7 +332,7 @@ func TestPmgStatusComesFromTheReceiptAndRunsNoPmg(t *testing.T) {
 			if tc.replace {
 				require.NoError(t, os.Remove(link))
 				require.NoError(t, os.WriteFile(link, []byte("#!/bin/sh\n"), 0o600))
-				tc.want.Issues = []Issue{{Code: IssueToolTampered, Detail: link + " is not the file that the CLI installed", Fix: "safedep setup install"}}
+				tc.want.Issues = []Issue{{Code: IssueToolTampered, Detail: link + " was changed after install", Fix: "safedep setup install"}}
 			}
 
 			st, err := f.svc.Status(context.Background(), "pmg")
@@ -370,19 +370,19 @@ func TestVetStatusComesFromTheDailyJob(t *testing.T) {
 		"missing": {
 			job: schedule.State{Scheduler: "systemd"},
 			want: Status{Tool: "vet", UseCase: "inventory", State: StateDegraded, Issues: []Issue{
-				{Code: IssuePerUserJobMissing, Detail: "the daily audit job is not in the systemd scheduler", Fix: "safedep setup install"},
+				{Code: IssuePerUserJobMissing, Detail: "the daily audit job is missing from systemd", Fix: "safedep setup install"},
 			}},
 		},
 		"not loaded": {
 			job: schedule.State{Scheduler: "launchd", Installed: true},
 			want: Status{Tool: "vet", UseCase: "inventory", State: StateDegraded, Issues: []Issue{
-				{Code: IssuePerUserJobMissing, Detail: "the launchd scheduler does not run the daily audit job", Fix: "safedep setup install"},
+				{Code: IssuePerUserJobMissing, Detail: "the daily audit job is not enabled in launchd", Fix: "safedep setup install"},
 			}},
 		},
 		"no scheduler to start it": {
 			job: schedule.State{Scheduler: "systemd", Installed: true, Next: "systemctl --user enable --now safedep-user-inventory.timer"},
 			want: Status{Tool: "vet", UseCase: "inventory", State: StateDegraded, Issues: []Issue{
-				{Code: IssuePerUserJobMissing, Detail: "the systemd scheduler does not run the daily audit job", Fix: "systemctl --user enable --now safedep-user-inventory.timer"},
+				{Code: IssuePerUserJobMissing, Detail: "the daily audit job is not enabled in systemd", Fix: "systemctl --user enable --now safedep-user-inventory.timer"},
 			}},
 		},
 	}

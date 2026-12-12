@@ -525,7 +525,7 @@ func decodeFormatted(n *yaml.Node, m protoreflect.Message, path string) error {
 
 func decodeDuration(n *yaml.Node, m protoreflect.Message, path string) error {
 	if n.Kind != yaml.ScalarNode {
-		return errAt(n, path, "expected a duration, as in 168h or 7d")
+		return errAt(n, path, "expected a duration, e.g. 168h or 7d")
 	}
 	d, err := duration.Parse(n.Value)
 	if err != nil {
@@ -540,7 +540,7 @@ func decodeDuration(n *yaml.Node, m protoreflect.Message, path string) error {
 
 func decodeTimestamp(n *yaml.Node, m protoreflect.Message, path string) error {
 	if n.Kind != yaml.ScalarNode {
-		return errAt(n, path, "expected a time, as in 2026-12-31T00:00:00Z")
+		return errAt(n, path, "expected a time, e.g. 2026-12-31T00:00:00Z")
 	}
 	t, err := ParseTime(n.Value)
 	if err != nil {
@@ -563,7 +563,7 @@ func ParseTime(s string) (time.Time, error) {
 	if t, err := time.Parse(time.DateOnly, text); err == nil {
 		return t, nil
 	}
-	return time.Time{}, fmt.Errorf("invalid time %q: use RFC 3339, as in 2027-01-26T00:00:00Z, or a date, as in 2027-01-26", s)
+	return time.Time{}, fmt.Errorf("invalid time %q: use RFC 3339, e.g. 2027-01-26T00:00:00Z, or a date, e.g. 2027-01-26", s)
 }
 
 func decodeSelector(n *yaml.Node, m protoreflect.Message, path string) error {

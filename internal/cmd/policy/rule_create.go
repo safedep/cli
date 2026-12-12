@@ -53,7 +53,7 @@ func ruleCreateCmd(a *app.App) *cobra.Command {
 		Short: "Create a trust entry or block entries, and publish at once",
 		Long: "Create a package rule and publish it at once as a new policy revision. A block entry " +
 			"stops new installs of the packages that it selects. It can select a prefix that ends with " +
-			"/* or .*, as in pkg:npm/@acme/*. Use --block -f FILE to block up to 1,000 selectors in one " +
+			"/* or .*, e.g. pkg:npm/@acme/*. Use --block -f FILE to block up to 1,000 selectors in one " +
 			"revision: one PURL on each line, with an optional vers range after a space. A trust entry " +
 			"selects one package and waives the verdicts of its --scope. It needs --expires. It never " +
 			"waives verified malware. --scope all expands to every trust scope that this CLI knows. " +
@@ -85,16 +85,16 @@ func ruleCreateCmd(a *app.App) *cobra.Command {
 	f.BoolVar(&in.Block, "block", false, "create block entries")
 	f.BoolVar(&in.Trust, "trust", false, "create a trust entry")
 	f.StringVarP(&in.File, "file", "f", "", "with --block: a file of selectors, one on each line, or - for stdin")
-	f.StringVar(&in.Vers, "vers", "", "a version range, as in '>=1.2.0' or 'vers:npm/>=1.2.0|<2.0.0'")
+	f.StringVar(&in.Vers, "vers", "", "a version range, e.g. '>=1.2.0' or 'vers:npm/>=1.2.0|<2.0.0'")
 	f.StringSliceVar(&in.Scopes, "scope", nil,
 		"with --trust: a verdict to waive, one of "+strings.Join(createScopeTokens(), ", ")+", or all (repeatable)")
 	f.StringSliceVar(&in.Vulnerabilities, "vulnerability", nil,
 		"with --scope vulnerability: waive only this id, as CVE-2024-3094, with an optional :JUSTIFICATION, one of "+
 			strings.Join(justificationNames(), ", ")+" (repeatable, or comma-separated)")
 	f.StringVar(&in.Reason, "reason", "", "why the rule exists, which tools show in a block message (required)")
-	f.StringVar(&in.Ticket, "ticket", "", "a ticket or incident reference, as in IR-2291")
+	f.StringVar(&in.Ticket, "ticket", "", "a ticket or incident reference, e.g. IR-2291")
 	f.StringVar(&in.RequestedBy, "requested-by", "", "the team or person that asked for the rule")
-	f.StringVar(&in.Expires, "expires", "", "when the rule stops: a duration, as in 30d, or a date (required with --trust)")
+	f.StringVar(&in.Expires, "expires", "", "when the rule stops: a duration, e.g. 30d, or a date (required with --trust)")
 	f.StringVar(&in.Override, "override", "", "the policy override that the rule attaches to, or the policy base when empty")
 	f.StringVarP(&in.Message, "message", "m", "", "the publish message, or a message that the server writes when empty")
 	return cmd
@@ -161,7 +161,7 @@ func runRuleCreate(
 // announceRuleCreate says what the rule does before the publish.
 func announceRuleCreate(in ruleCreateInput, creates []*policyv1.PackageRuleCreate) {
 	if in.Override == "" {
-		tui.Info("Applies to every endpoint and project of the tenant (base). Use --override NAME to narrow it.")
+		tui.Info("Applies to every endpoint and project in your tenant (base). Use --override NAME to narrow it.")
 	} else {
 		tui.Info("Applies to the subjects that policy override %q selects.", clitui.EscapeLine(in.Override))
 	}

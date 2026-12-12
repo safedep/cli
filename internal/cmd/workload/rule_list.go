@@ -34,8 +34,8 @@ func ruleListCmd(a *app.App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List workload trust rules",
-		Long: "List the workload trust rules of the tenant, oldest first, with the repositories and the " +
-			"conditions of each rule. --provider takes a provider id or KIND:ACCOUNT, as in " +
+		Long: "List your tenant's workload trust rules, oldest first, with the repositories and the " +
+			"conditions of each rule. --provider takes a provider ID or KIND:ACCOUNT, e.g. " +
 			"github-actions:acme. The command reads one page. Pass --page-token to read the next page.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -51,7 +51,7 @@ func ruleListCmd(a *app.App) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&in.Provider, "provider", "", "filter: rules of this provider, as in github-actions:acme")
+	f.StringVar(&in.Provider, "provider", "", "filter: rules of this provider, e.g. github-actions:acme")
 	f.Uint32Var(&in.PageSize, "limit", 0, "page size, or the server default when 0")
 	f.StringVar(&in.PageToken, "page-token", "", "continuation token from a prior response")
 	return cmd

@@ -42,7 +42,7 @@ func projectListCmd(a *app.App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List SafeDep projects with their labels",
-		Long: "List the projects of the tenant with their labels. --selector takes a label selector, as a " +
+		Long: "List your tenant's projects with their labels. --selector takes a label selector, as a " +
 			"policy override does, so you can see which projects an override selects: " +
 			"key=value, key!=value, key in (a,b), key notin (a,b), key or !key, separated by commas. " +
 			"The terms AND together. The command reads one page. Pass --page-token to read " +
@@ -67,7 +67,7 @@ func projectListCmd(a *app.App) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&in.Selector, "selector", "", "filter: a label selector, as in custom/criticality=high,scm/forge=github")
+	f.StringVar(&in.Selector, "selector", "", "filter: a label selector, e.g. custom/criticality=high,scm/forge=github")
 	f.StringArrayVar(&in.Sources, "source", nil,
 		"filter: project source, one of "+strings.Join(projectSourceTokens(), ", ")+" (repeatable)")
 	f.StringArrayVar(&in.Names, "name", nil,
@@ -87,7 +87,7 @@ func newProjectListRequest(in projectListInput) (*controltowerv1.ListProjectsReq
 	if in.Selector != "" {
 		selector, err := cloudpolicy.ParseSelector(in.Selector)
 		if err != nil {
-			return nil, invalidProjectSelectionError(err, "Write the selector as key=value, as in custom/team=release")
+			return nil, invalidProjectSelectionError(err, "Write the selector as key=value, e.g. custom/team=release")
 		}
 		filter.SetLabelSelector(selector)
 		set = true

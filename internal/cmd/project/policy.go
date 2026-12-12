@@ -61,7 +61,7 @@ func policyShowCmd(a *app.App) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&in.ProjectID, "project-id", "", "the project ID instead of a name")
-	cmd.Flags().StringSliceVar(&in.Fields, "field", nil, "show only this contract path and the paths below it, as in scan_gate.fail_on (repeatable)")
+	cmd.Flags().StringSliceVar(&in.Fields, "field", nil, "show only this contract path and the paths below it, e.g. scan_gate.fail_on (repeatable)")
 	return cmd
 }
 

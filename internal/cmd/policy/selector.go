@@ -52,11 +52,11 @@ func buildSelector(purl, vers string, effect corev1.Effect) (*corev1.PackageSele
 
 func validatePURL(purl string, effect corev1.Effect) error {
 	if !strings.HasPrefix(purl, "pkg:") || len(purl) < minSelectorLength || len(purl) > maxSelectorLength {
-		return fmt.Errorf("selector %q: write a PURL of %d to %d characters, as in pkg:npm/name",
+		return fmt.Errorf("selector %q: write a PURL of %d to %d characters, e.g. pkg:npm/name",
 			purl, minSelectorLength, maxSelectorLength)
 	}
 	if !purlTypePattern.MatchString(purl) {
-		return fmt.Errorf("selector %q: a PURL has a type and a name, as in pkg:npm/name", purl)
+		return fmt.Errorf("selector %q: a PURL has a type and a name, e.g. pkg:npm/name", purl)
 	}
 	if encodedStarPattern.MatchString(purl) {
 		return fmt.Errorf("selector %q: do not encode '*' as %%2A", purl)
@@ -70,7 +70,7 @@ func validatePURL(purl string, effect corev1.Effect) error {
 	}
 	if strings.Count(purl, "*") > 1 || !prefixPattern.MatchString(purl) {
 		return fmt.Errorf("selector %q: a prefix has one '*', at the end, after '/' or '.', "+
-			"as in pkg:npm/@acme/* or pkg:maven/org.apache.*. It has no qualifiers or subpath", purl)
+			"e.g. pkg:npm/@acme/* or pkg:maven/org.apache.*. It has no qualifiers or subpath", purl)
 	}
 	if prefixVersionPattern.MatchString(purl) {
 		return fmt.Errorf("selector %q: a prefix has no version. Use --vers for a range", purl)
@@ -102,13 +102,13 @@ func selectorText(s *corev1.PackageSelector) string {
 func parseExpiry(text string, now time.Time) (time.Time, error) {
 	if d, err := duration.Parse(text); err == nil {
 		if d <= 0 {
-			return time.Time{}, fmt.Errorf("--expires %q: give a duration after now, as in 30d", text)
+			return time.Time{}, fmt.Errorf("--expires %q: give a duration after now, e.g. 30d", text)
 		}
 		return now.Add(d).UTC(), nil
 	}
 	t, err := cloudpolicy.ParseTime(text)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("--expires %q: give a duration, as in 30d, or a date, as in 2027-01-26", text)
+		return time.Time{}, fmt.Errorf("--expires %q: give a duration, e.g. 30d, or a date, e.g. 2027-01-26", text)
 	}
 	if !t.After(now) {
 		return time.Time{}, fmt.Errorf("--expires %q: the time is in the past", text)

@@ -116,7 +116,7 @@ func TestRunExchangeList_RuleThatNamesNoLiveRule(t *testing.T) {
 		{
 			name:       "a name of no live rule and no exchange",
 			rule:       "web-old",
-			wantNotice: "No live rule has the name or id web-old. To list the exchanges of a deleted rule, pass its rule id",
+			wantNotice: "No live rule has the name or ID web-old. To list the exchanges of a deleted rule, pass its rule ID",
 			wantEmpty:  "No workload exchanges match.",
 		},
 		{

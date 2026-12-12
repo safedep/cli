@@ -29,7 +29,7 @@ func Parse(s string) (time.Duration, error) {
 	if match == nil {
 		d, err := time.ParseDuration(text)
 		if err != nil {
-			return 0, fmt.Errorf("invalid duration %q: use a number and a unit, as in 30d, 12h or 90m", s)
+			return 0, fmt.Errorf("invalid duration %q: use a number and a unit, e.g. 30d, 12h or 90m", s)
 		}
 		return d, nil
 	}
@@ -44,7 +44,7 @@ func Parse(s string) (time.Duration, error) {
 	}
 	rest, err := time.ParseDuration(match[2])
 	if err != nil || rest < 0 {
-		return 0, fmt.Errorf("invalid duration %q: use a number and a unit, as in 30d, 12h or 90m", s)
+		return 0, fmt.Errorf("invalid duration %q: use a number and a unit, e.g. 30d, 12h or 90m", s)
 	}
 	return total + rest, nil
 }

@@ -47,11 +47,11 @@ func eventListCmd(a *app.App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List audit events, newest first",
-		Long: "List the audit events of the tenant, newest first. --since and --until take a duration " +
-			"before now, as in 7d or 12h. --action takes a prefix of the action: --action policy. lists " +
+		Long: "List your tenant's audit events, newest first. --since and --until take a duration " +
+			"before now, e.g. 7d or 12h. --action takes a prefix of the action: --action policy. lists " +
 			"every policy action, and --action policy.rule. lists the package rule actions. --resource " +
-			"takes a resource kind, as in policy_change, package_rule, endpoint or project, or a kind and " +
-			"an id, as in policy_change/18. --actor matches the actor id or the display name exactly. " +
+			"takes a resource kind, e.g. policy_change, package_rule, endpoint or project, or a kind and " +
+			"an ID, e.g. policy_change/18. --actor matches the actor ID or the display name exactly. " +
 			"The command reads one page. Pass --page-token to read the next page.",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if err := cobra.NoArgs(cmd, args); err != nil {
@@ -73,12 +73,12 @@ func eventListCmd(a *app.App) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.Var(duration.NewValue(&in.Since, 0), "since", "only events in this time before now, as in 7d or 12h")
-	f.Var(duration.NewValue(&in.Until, 0), "until", "only events older than this time before now, as in 1d")
-	f.StringVar(&in.Action, "action", "", "only events whose action starts with this text, as in policy. for the policy actions")
+	f.Var(duration.NewValue(&in.Since, 0), "since", "only events in this time before now, e.g. 7d or 12h")
+	f.Var(duration.NewValue(&in.Until, 0), "until", "only events older than this time before now, e.g. 1d")
+	f.StringVar(&in.Action, "action", "", "only events whose action starts with this text, e.g. policy. for the policy actions")
 	f.StringVar(&in.Resource, "resource", "",
-		"only events about a resource: KIND (policy_change, package_rule, endpoint, project) or KIND/ID, as in policy_change/18")
-	f.StringVar(&in.Actor, "actor", "", "only events of this actor id or display name, as in alice@acme.io")
+		"only events about a resource: KIND (policy_change, package_rule, endpoint, project) or KIND/ID, e.g. policy_change/18")
+	f.StringVar(&in.Actor, "actor", "", "only events of this actor ID or display name, e.g. alice@acme.io")
 	f.Uint32Var(&in.PageSize, "limit", 0, "page size, or the server default when 0")
 	f.StringVar(&in.PageToken, "page-token", "", "continuation token from a prior response")
 	return cmd
@@ -170,7 +170,7 @@ func mapListError(err error) error {
 		return usefulerror.NewUsefulError().
 			WithCode(usefulerror.ErrAuthorizationFailed).
 			WithHumanError("Only an Admin can read the audit log").
-			WithHelp("Ask an Admin of the tenant to run the command").
+			WithHelp("Ask a tenant Admin to run the command").
 			Wrap(cause)
 	case codes.InvalidArgument:
 		// The generic conversion shows only "Invalid request", and the user

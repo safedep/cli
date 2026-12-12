@@ -303,7 +303,7 @@ func TestRunEdit_PermissionDenied(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, usefulerror.ErrAuthorizationFailed, ue.Code())
 	assert.Contains(t, ue.HumanError(), "Your role cannot change the policy")
-	assert.Contains(t, ue.Help(), "Ask an Admin of the tenant to do it")
+	assert.Contains(t, ue.Help(), "Ask a tenant Admin to do it")
 	assert.Contains(t, ue.Help(), "Your edit is in")
 }
 

@@ -25,7 +25,7 @@ func Register(root *cobra.Command, a *app.App) {
 	provider := &cobra.Command{
 		Use:   "provider",
 		Short: "Inspect workload identity providers",
-		Long: "Inspect the workload identity providers of the tenant. A verified GitHub App link creates the " +
+		Long: "Inspect your tenant's workload identity providers. A verified GitHub App link creates the " +
 			"provider of its GitHub account. No command creates a provider.",
 	}
 	provider.AddCommand(providerListCmd(a))
@@ -41,7 +41,7 @@ func Register(root *cobra.Command, a *app.App) {
 	exchange := &cobra.Command{
 		Use:   "exchange",
 		Short: "Inspect workload exchanges",
-		Long: "Inspect the workload exchanges of the tenant: each time a CI job asked for a credential, and " +
+		Long: "Inspect your tenant's workload exchanges: each time a CI job asked for a credential, and " +
 			"whether SafeDep issued or denied it.",
 	}
 	exchange.AddCommand(exchangeListCmd(a))

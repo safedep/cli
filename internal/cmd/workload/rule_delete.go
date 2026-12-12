@@ -27,7 +27,7 @@ func ruleDeleteCmd(a *app.App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "delete RULE",
 		Short: "Delete a workload trust rule",
-		Long: "Delete a workload trust rule by its id or its name. Every workload credential that the rule " +
+		Long: "Delete a workload trust rule by its ID or its name. Every workload credential that the rule " +
 			"gave stops working within 30 seconds, and the CI jobs that the rule admits lose access to SafeDep " +
 			"Cloud. The command asks for a confirmation in a terminal, and needs --yes when no terminal is " +
 			"present. The exchanges of the rule stay in `safedep workload exchange list`.",

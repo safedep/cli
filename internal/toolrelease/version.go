@@ -12,13 +12,13 @@ import (
 
 var (
 	// ErrRevoked is returned for a version that the manifest revokes.
-	ErrRevoked = errors.New("the tool manifest revokes this version")
+	ErrRevoked = errors.New("this version was revoked")
 	// ErrBelowMinVersion is returned for a version below the min_version of the tool.
-	ErrBelowMinVersion = errors.New("the version is below the minimum version of the tool manifest")
+	ErrBelowMinVersion = errors.New("this version is older than the minimum supported version")
 	// ErrNotAllowed is returned for a version that the allowed list does not name.
-	ErrNotAllowed = errors.New("the tool manifest does not allow this version")
+	ErrNotAllowed = errors.New("this version is not allowed")
 	// ErrNoVersion is returned when the manifest gives no version to install.
-	ErrNoVersion = errors.New("the tool manifest gives no version to install")
+	ErrNoVersion = errors.New("no version is available to install")
 )
 
 func resolveVersions(m schema.Manifest, tool, requested string) ([]string, error) {

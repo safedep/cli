@@ -34,7 +34,7 @@ func changeListCmd(a *app.App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List policy changes, newest first",
-		Long: "List the policy changes of the tenant, newest first. Filter by state. The command reads one page. " +
+		Long: "List your tenant's policy changes, newest first. Filter by state. The command reads one page. " +
 			"Pass --page-token to read the next page.",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if err := cobra.NoArgs(cmd, args); err != nil {

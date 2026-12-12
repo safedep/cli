@@ -39,7 +39,7 @@ func mapError(command string, err error) error {
 	case codes.PermissionDenied:
 		return newWorkloadError(usefulerror.ErrAuthorizationFailed,
 			"Only an Admin can manage workload identity",
-			"Ask an Admin of the tenant to run the command",
+			"Ask a tenant Admin to run the command",
 			cause)
 	case codes.InvalidArgument:
 		// The generic conversion shows only "Invalid request", and the user
@@ -87,7 +87,7 @@ func mapRuleCreateError(name, provider string, err error) error {
 	switch status.Code(err) {
 	case codes.NotFound:
 		return newWorkloadError(usefulerror.ErrNotFound,
-			fmt.Sprintf("Workload identity provider %s is not a provider of the tenant", provider),
+			fmt.Sprintf("Workload identity provider %s is not in your tenant", provider),
 			"List the providers: safedep workload provider list",
 			cause)
 	case codes.FailedPrecondition:

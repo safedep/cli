@@ -92,9 +92,9 @@ func TestDownloadResolvesOnlyAVersionThatTheManifestAllows(t *testing.T) {
 	}{
 		{name: "the newest allowed version when the current version is revoked", want: "0.38.0"},
 		{name: "a version with a leading v", requested: "v0.38.0", want: "0.38.0"},
-		{name: "a revoked version", requested: "0.39.0", wantErr: ErrRevoked, errText: "pmg 0.39.0: the tool manifest revokes this version"},
+		{name: "a revoked version", requested: "0.39.0", wantErr: ErrRevoked, errText: "pmg 0.39.0: this version was revoked"},
 		{name: "a version below min_version", requested: "0.37.0", wantErr: ErrBelowMinVersion,
-			errText: "pmg 0.37.0: the version is below the minimum version of the tool manifest 0.38.0"},
+			errText: "pmg 0.37.0: this version is older than the minimum supported version 0.38.0"},
 		{name: "a version that allowed does not name", requested: "0.40.0", wantErr: ErrNotAllowed},
 		{name: "not a version", requested: "latest", errText: "pmg latest: not a semantic version"},
 	}
@@ -187,7 +187,7 @@ func TestDownloadByDefaultSkipsAVersionWithNoReleaseForThePlatform(t *testing.T)
 
 		_, err := newTestClient(t, h).Download(context.Background(), m, "pmg", "", "windows/amd64", t.TempDir())
 
-		assert.EqualError(t, err, "pmg: no version that the manifest allows has a release for windows/amd64")
+		assert.EqualError(t, err, "pmg: no allowed version has a release for windows/amd64")
 	})
 
 	t.Run("a release record that fails its digest", func(t *testing.T) {
@@ -253,14 +253,14 @@ func TestDownloadRefusesAnArchiveThatFailsVerification(t *testing.T) {
 			change: func(_ *pkghost.Host, a *schema.ManifestArtifact) {
 				delete(a.Files, "pmg")
 			},
-			want: "the manifest names no file pmg",
+			want: "the manifest has no file pmg",
 		},
 		{
 			name: "a Windows device name in the files of the manifest",
 			change: func(_ *pkghost.Host, a *schema.ManifestArtifact) {
 				a.Files["aux.txt"] = strings.Repeat("a", 64)
 			},
-			want: `the manifest names the file "aux.txt"`,
+			want: `the manifest has an invalid file name "aux.txt"`,
 		},
 		{
 			name: "a file name that the tool cache does not take",
@@ -268,7 +268,7 @@ func TestDownloadRefusesAnArchiveThatFailsVerification(t *testing.T) {
 				*a = h.Release("pmg", "0.38.0", "linux/amd64", pkghost.PMG("0.38.0"),
 					map[string]string{"pmg": "pmg-bin", ".license": "license"})
 			},
-			want: `the manifest names the file ".license"`,
+			want: `the manifest has an invalid file name ".license"`,
 		},
 		{
 			name: "a file of the manifest that the archive lacks",

@@ -68,11 +68,11 @@ func decisionListCmd(a *app.App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List the decisions that the policy made, newest first",
-		Long: "List the decisions that pmg and the pull request check made with the policy of the tenant, " +
+		Long: "List the decisions that pmg and the pull request check made with your tenant's policy, " +
 			"newest first. Each row says which policy revision and which rule or field decided, and where: " +
 			"the endpoint and the user for pmg, the repository and the pull request for a check. " +
-			"--since and --until take a duration before now, as in 7d or 12h. --override takes the name " +
-			"or the id of a policy override. --package takes a PURL with no version, as in pkg:npm/lodash. " +
+			"--since and --until take a duration before now, e.g. 7d or 12h. --override takes the name " +
+			"or the ID of a policy override. --package takes a PURL with no version, e.g. pkg:npm/lodash. " +
 			"The command reads one page. Pass --page-token to read the next page.",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if err := cobra.NoArgs(cmd, args); err != nil {
@@ -95,16 +95,16 @@ func decisionListCmd(a *app.App) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.Var(duration.NewValue(&in.Since, 0), "since", "only decisions in this time before now, as in 7d or 12h")
-	f.Var(duration.NewValue(&in.Until, 0), "until", "only decisions older than this time before now, as in 1d")
+	f.Var(duration.NewValue(&in.Since, 0), "since", "only decisions in this time before now, e.g. 7d or 12h")
+	f.Var(duration.NewValue(&in.Until, 0), "until", "only decisions older than this time before now, e.g. 1d")
 	f.StringVar(&in.Tool, "tool", "", "filter: the tool that decided ("+strings.Join(decisionToolTokens(), ", ")+")")
 	f.StringVar(&in.Outcome, "outcome", "", "filter: what the decision did ("+strings.Join(decisionOutcomeTokens(), ", ")+")")
 	f.Uint64Var(&in.Revision, "revision", 0, "filter: decisions that applied this policy revision")
-	f.StringVar(&in.Rule, "rule", "", "filter: decisions that this package rule made, by rule id")
-	f.StringVar(&in.Override, "override", "", "filter: decisions that this policy override made, by name or id")
-	f.StringVar(&in.Path, "path", "", "filter: decisions that this field made, as in package_admission.cooldown.min_age")
-	f.StringVar(&in.Package, "package", "", "filter: decisions about this package in all its versions, as in pkg:npm/lodash")
-	f.StringVar(&in.Project, "project", "", "filter: decisions at a repository that is bound to this project id")
+	f.StringVar(&in.Rule, "rule", "", "filter: decisions that this package rule made, by rule ID")
+	f.StringVar(&in.Override, "override", "", "filter: decisions that this policy override made, by name or ID")
+	f.StringVar(&in.Path, "path", "", "filter: decisions that this field made, e.g. package_admission.cooldown.min_age")
+	f.StringVar(&in.Package, "package", "", "filter: decisions about this package in all its versions, e.g. pkg:npm/lodash")
+	f.StringVar(&in.Project, "project", "", "filter: decisions at a repository that is bound to this project ID")
 	f.StringVar(&in.Endpoint, "endpoint", "", "filter: decisions that pmg made on this endpoint ID")
 	f.Uint32Var(&in.PageSize, "limit", 0, "page size, or the server default when 0")
 	f.StringVar(&in.PageToken, "page-token", "", "continuation token from a prior response")

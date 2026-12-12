@@ -34,7 +34,7 @@ func linkCreateCmd(a *app.App) *cobra.Command {
 		Long: "Issue the short-lived, single-use code a Bitbucket workspace admin pastes into " +
 			"the workspace's SafeDep settings page (added by the SafeDep Forge app) to link the " +
 			"workspace to the active tenant. The code is shown once. Issuing a new code " +
-			"invalidates every earlier unredeemed code of the tenant.",
+			"invalidates every earlier unredeemed code in your tenant.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			client, err := a.ControlPlane()
 			if err != nil {

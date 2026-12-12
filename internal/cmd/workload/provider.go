@@ -75,8 +75,8 @@ func providerListCmd(a *app.App) *cobra.Command {
 	var in providerListInput
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List the workload identity providers of the tenant",
-		Long: "List the workload identity providers of the tenant, with the KIND:ACCOUNT name that " +
+		Short: "List your tenant's workload identity providers",
+		Long: "List your tenant's workload identity providers, with the KIND:ACCOUNT name that " +
 			"`safedep workload rule create --provider` takes, and the state of the link that each provider " +
 			"trusts. A CI job gets a credential only through a provider whose link is active. The command " +
 			"reads one page. Pass --page-token to read the next page.",

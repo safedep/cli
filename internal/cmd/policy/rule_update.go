@@ -62,7 +62,7 @@ func ruleUpdateCmd(a *app.App) *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVar(&in.Reason, "reason", "", "the new reason")
-	f.StringVar(&in.Expires, "expires", "", "the new expiry: a duration from now, as in 90d, or a date")
+	f.StringVar(&in.Expires, "expires", "", "the new expiry: a duration from now, e.g. 90d, or a date")
 	f.StringVar(&in.Ticket, "ticket", "", "the new ticket or incident reference")
 	f.StringVar(&in.RequestedBy, "requested-by", "", "the new team or person that asked for the rule")
 	f.StringVarP(&in.Message, "message", "m", "", "the publish message, or a message that the server writes when empty")
@@ -87,7 +87,7 @@ func buildRuleUpdate(id string, in ruleUpdateInput, now time.Time) (*policyv1.Pa
 	if changed("expires") {
 		t, err := parseExpiry(in.Expires, now)
 		if err != nil {
-			return nil, invalidInputError(err, "Use a duration, as in 90d, or a date, as in 2027-01-26")
+			return nil, invalidInputError(err, "Use a duration, e.g. 90d, or a date, e.g. 2027-01-26")
 		}
 		update.SetExpiresAt(timestamppb.New(t))
 		set = true

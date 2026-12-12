@@ -44,10 +44,10 @@ func exchangeListCmd(a *app.App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List workload exchanges, newest first",
-		Long: "List the workload exchanges of the tenant, newest first: each time a CI job asked for a " +
+		Long: "List your tenant's workload exchanges, newest first: each time a CI job asked for a " +
 			"credential, the workload, the rule that matched, and the state of the credential. A denied " +
-			"exchange says which rule is missing. --since takes a duration before now, as in 7d or 12h. " +
-			"--rule takes a rule id or the name of a live rule. The server keeps an exchange for 30 days. " +
+			"exchange says which rule is missing. --since takes a duration before now, e.g. 7d or 12h. " +
+			"--rule takes a rule ID or the name of a live rule. The server keeps an exchange for 30 days. " +
 			"The command reads one page. Pass --page-token to read the next page.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -67,8 +67,8 @@ func exchangeListCmd(a *app.App) *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.BoolVar(&in.Denied, "denied", false, "only the exchanges that the server denied")
-	f.Var(duration.NewValue(&in.Since, 0), "since", "only exchanges in this time before now, as in 7d or 12h")
-	f.StringVar(&in.Rule, "rule", "", "only exchanges that this rule matched, by rule id or name")
+	f.Var(duration.NewValue(&in.Since, 0), "since", "only exchanges in this time before now, e.g. 7d or 12h")
+	f.StringVar(&in.Rule, "rule", "", "only exchanges that this rule matched, by rule ID or name")
 	f.Uint32Var(&in.PageSize, "limit", 0, "page size, or the server default when 0")
 	f.StringVar(&in.PageToken, "page-token", "", "continuation token from a prior response")
 	return cmd
@@ -134,7 +134,7 @@ func (r *exchangeListResult) notice() string {
 	if len(r.Exchanges) > 0 || r.unknownRule == "" {
 		return ""
 	}
-	return fmt.Sprintf("No live rule has the name or id %s. To list the exchanges of a deleted rule, pass its rule id",
+	return fmt.Sprintf("No live rule has the name or ID %s. To list the exchanges of a deleted rule, pass its rule ID",
 		tui.EscapeLine(r.unknownRule))
 }
 

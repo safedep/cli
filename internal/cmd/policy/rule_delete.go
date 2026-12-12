@@ -33,7 +33,7 @@ func ruleDeleteCmd(a *app.App) *cobra.Command {
 				return err
 			}
 			if strings.TrimSpace(reason) == "" {
-				return invalidInputError(errors.New("--reason is required"), "Say why the rule goes, as in --reason \"no longer needed\"")
+				return invalidInputError(errors.New("--reason is required"), "Say why the rule goes, e.g. --reason \"no longer needed\"")
 			}
 			return nil
 		},

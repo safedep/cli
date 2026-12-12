@@ -72,7 +72,7 @@ func (c *Client) SuiteManifest(ctx context.Context, m schema.Manifest, suite str
 	}
 	serial := parts[2]
 	if serial > m.Serial {
-		return schema.Manifest{}, &SuiteNotAllowedError{Suite: suite, Reasons: []string{fmt.Sprintf("the newest suite of the channel is %s", m.Suite)}}
+		return schema.Manifest{}, &SuiteNotAllowedError{Suite: suite, Reasons: []string{fmt.Sprintf("the newest suite is %s", m.Suite)}}
 	}
 	manifestURL := fmt.Sprintf("%s/manifest/%s/history/%d.json", c.baseURL, channel, serial)
 	data, err := c.fetcher.Fetch(ctx, manifestURL)
@@ -88,7 +88,7 @@ func (c *Client) SuiteManifest(ctx context.Context, m schema.Manifest, suite str
 		return schema.Manifest{}, fmt.Errorf("%w: suite %s: %w", ErrManifestRejected, suite, err)
 	}
 	if old.Serial != serial || old.Suite != suite {
-		return schema.Manifest{}, fmt.Errorf("%w: the history record %d names suite %s with serial %d", ErrManifestRejected, serial, old.Suite, old.Serial)
+		return schema.Manifest{}, fmt.Errorf("%w: history record %d has suite %s with serial %d", ErrManifestRejected, serial, old.Suite, old.Serial)
 	}
 	return old, nil
 }
@@ -102,13 +102,13 @@ func SuiteVersions(m, s schema.Manifest, tools []string) (map[string]string, err
 	for _, tool := range tools {
 		t, ok := s.Tools[tool]
 		if !ok {
-			reasons = append(reasons, fmt.Sprintf("the suite names no version of %s", tool))
+			reasons = append(reasons, fmt.Sprintf("the suite has no version of %s", tool))
 			continue
 		}
 		state, ok := StateOf(m, tool, t.Version)
 		switch {
 		case !ok:
-			reasons = append(reasons, fmt.Sprintf("the tool manifest names no %s", tool))
+			reasons = append(reasons, fmt.Sprintf("the tool manifest has no %s", tool))
 		case state != VersionCurrent && state != VersionAllowed:
 			reasons = append(reasons, fmt.Sprintf("%s %s is %s", tool, t.Version, strings.ReplaceAll(string(state), "_", " ")))
 		default:

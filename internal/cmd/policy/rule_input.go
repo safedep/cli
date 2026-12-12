@@ -62,7 +62,7 @@ func validateRuleCreate(in ruleCreateInput) error {
 		return invalidInputError(errors.New("--vers applies to one PURL: in a file, write the range after the PURL"),
 			"Write each line as: PURL [RANGE]")
 	case strings.TrimSpace(in.Reason) == "":
-		return invalidInputError(errors.New("--reason is required"), "Say why the rule exists, as in --reason \"IR-2291 credential stealer\"")
+		return invalidInputError(errors.New("--reason is required"), "Say why the rule exists, e.g. --reason \"IR-2291 credential stealer\"")
 	case in.Trust && len(in.Scopes) == 0 && in.waives():
 		return waivedNeedsScopeError()
 	case in.Trust && len(in.Scopes) == 0:
@@ -110,7 +110,7 @@ func expandScopes(values []string) ([]corev1.TrustScope, error) {
 		case strings.EqualFold(token, scopeAll):
 			all = true
 		case strings.EqualFold(token, namedVulnerabilityToken()):
-			return nil, invalidInputError(fmt.Errorf("--scope %s is not a value of create: it needs vulnerability ids", v),
+			return nil, invalidInputError(fmt.Errorf("--scope %s is not a value of create: it needs vulnerability IDs", v),
 				"Use --scope vulnerability with --vulnerability ID")
 		default:
 			scope, err := parseTrustScope(v, createScopeTokens())
@@ -154,7 +154,7 @@ func buildRuleCreates(in ruleCreateInput, stdin io.Reader, now time.Time) ([]*po
 	if in.Expires != "" {
 		t, err := parseExpiry(in.Expires, now)
 		if err != nil {
-			return nil, invalidInputError(err, "Use a duration, as in 30d, or a date, as in 2027-01-26")
+			return nil, invalidInputError(err, "Use a duration, e.g. 30d, or a date, e.g. 2027-01-26")
 		}
 		if in.Trust {
 			if err := checkTrustExpiry(t, now); err != nil {

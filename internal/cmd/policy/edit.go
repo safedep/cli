@@ -32,7 +32,7 @@ func editCmd(a *app.App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "edit",
 		Short: "Edit the policy settings document in your editor",
-		Long: "Open the policy settings document of the tenant in $VISUAL or $EDITOR: the policy base and " +
+		Long: "Open your tenant's policy settings document in $VISUAL or $EDITOR: the policy base and " +
 			"every policy override. Saving creates a policy change on the server. Nothing applies until " +
 			"you publish the change. Use --override NAME to edit one policy override. Package rules are " +
 			"not in the document. Change them with `safedep policy rule`.",

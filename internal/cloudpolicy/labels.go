@@ -26,7 +26,7 @@ var labelKeyPattern = regexp.MustCompile(`^[a-z0-9.-]+/[A-Za-z0-9_.$#-]{1,75}$`)
 // prefix before the RPC, with the reason.
 func ParseCustomLabels(values []string) ([]*messagescontroltowerv1.Label, error) {
 	if len(values) == 0 {
-		return nil, fmt.Errorf("give at least one label, as in --label custom/team=release")
+		return nil, fmt.Errorf("give at least one label, e.g. --label custom/team=release")
 	}
 	if len(values) > maxLabelsPerRequest {
 		return nil, fmt.Errorf("give at most %d labels in one command", maxLabelsPerRequest)
@@ -61,7 +61,7 @@ func ParseCustomLabels(values []string) ([]*messagescontroltowerv1.Label, error)
 // ValidateCustomKeys checks label keys for a delete.
 func ValidateCustomKeys(keys []string) error {
 	if len(keys) == 0 {
-		return fmt.Errorf("give at least one label key, as in --key custom/team")
+		return fmt.Errorf("give at least one label key, e.g. --key custom/team")
 	}
 	if len(keys) > maxLabelsPerRequest {
 		return fmt.Errorf("give at most %d label keys in one command", maxLabelsPerRequest)
@@ -112,7 +112,7 @@ func ParseSelector(text string) (*messagescontroltowerv1.LabelSelector, error) {
 		return nil, err
 	}
 	if len(terms) == 0 {
-		return nil, fmt.Errorf("the selector is empty: write it as key=value, as in custom/team=release")
+		return nil, fmt.Errorf("the selector is empty: write it as key=value, e.g. custom/team=release")
 	}
 	if len(terms) > maxSelectorTerms {
 		return nil, fmt.Errorf("the selector has %d terms: the limit is %d", len(terms), maxSelectorTerms)
@@ -240,7 +240,7 @@ func newRequirement(
 
 func validateSelectorKey(key string) error {
 	if !labelKeyPattern.MatchString(key) {
-		return fmt.Errorf("selector label key %q is not valid: write it as prefix/name, as in custom/team or scm/forge", key)
+		return fmt.Errorf("selector label key %q is not valid: write it as prefix/name, e.g. custom/team or scm/forge", key)
 	}
 	return nil
 }

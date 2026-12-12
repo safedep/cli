@@ -36,7 +36,7 @@ func statusCmd(a *app.App) *cobra.Command {
 			return a.Output.Print(res)
 		},
 	}
-	cmd.Flags().Var(duration.NewValue(&since, 7*24*time.Hour), "since", "trailing window length, as in 7d, 24h or 30m")
+	cmd.Flags().Var(duration.NewValue(&since, 7*24*time.Hour), "since", "trailing window length, e.g. 7d, 24h or 30m")
 	return cmd
 }
 

@@ -111,7 +111,7 @@ func TestSuiteVersionsRefusesAVersionThatTheManifestDoesNotAllow(t *testing.T) {
 		{
 			name:    "a suite with no version of a tool",
 			suite:   schema.Manifest{Suite: "26.12.3", Tools: map[string]schema.ManifestTool{"vet": {Version: "2.1.0"}}},
-			reasons: []string{"the suite names no version of pmg"},
+			reasons: []string{"the suite has no version of pmg"},
 		},
 	}
 	for _, tc := range tests {

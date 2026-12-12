@@ -35,11 +35,11 @@ func ruleCreateCmd(a *app.App) *cobra.Command {
 		Short: "Create a workload trust rule",
 		Long: "Create a workload trust rule. The rule gives the grant to the CI jobs of the provider whose " +
 			"claims meet every condition of the rule. --provider is required: the CLI never picks a provider, " +
-			"and with no --provider the command lists the providers of the tenant. --repository names a " +
+			"and with no --provider the command lists your tenant's providers. --repository names a " +
 			"repository by its full name. The server finds it in the account of the provider and stores its " +
-			"numeric id, so a rename does not change the rule. A rule with no --repository covers every " +
-			"repository of the account. --ref takes a full ref, as in refs/heads/main, or a prefix that ends " +
-			"with /*, as in refs/heads/release/*. A rule with no --event covers only the default events of " +
+			"numeric ID, so a rename does not change the rule. A rule with no --repository covers every " +
+			"repository of the account. --ref takes a full ref, e.g. refs/heads/main, or a prefix that ends " +
+			"with /*, e.g. refs/heads/release/*. A rule with no --event covers only the default events of " +
 			"the provider. For GitHub Actions they are push, pull_request, merge_group, schedule, " +
 			"workflow_dispatch and release. --project-binding and --max-lifetime take the server default " +
 			"when you do not give them.",
@@ -66,11 +66,11 @@ func ruleCreateCmd(a *app.App) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&in.Provider, "provider", "", "the provider of the rule: a provider id or KIND:ACCOUNT, as in github-actions:acme (required)")
+	f.StringVar(&in.Provider, "provider", "", "the provider of the rule: a provider ID or KIND:ACCOUNT, e.g. github-actions:acme (required)")
 	f.StringVar(&in.Grant, "grant", "", "the grant that the rule gives: "+strings.Join(grantTokens(), ", ")+" (required)")
-	f.StringSliceVar(&in.Repositories, "repository", nil, "a repository by full name, as in acme/web. Repeat it for more repositories")
-	f.StringArrayVar(&in.Refs, "ref", nil, "a full ref, as in refs/heads/main, or a prefix, as in refs/heads/release/*. Repeat it for more refs")
-	f.StringSliceVar(&in.Events, "event", nil, "an event name, as in push or pull_request_target. Repeat it for more events")
+	f.StringSliceVar(&in.Repositories, "repository", nil, "a repository by full name, e.g. acme/web. Repeat it for more repositories")
+	f.StringArrayVar(&in.Refs, "ref", nil, "a full ref, e.g. refs/heads/main, or a prefix, e.g. refs/heads/release/*. Repeat it for more refs")
+	f.StringSliceVar(&in.Events, "event", nil, "an event name, e.g. push or pull_request_target. Repeat it for more events")
 	f.StringVar(&in.ProjectBinding, "project-binding", "", "how a repository with no project gets a project: "+
 		strings.Join(projectBindingTokens(), " or ")+". The server default is auto for a rule with no --repository, else manual")
 	f.Var(duration.NewValue(&in.MaxLifetime, 0), "max-lifetime",

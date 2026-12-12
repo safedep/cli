@@ -118,7 +118,7 @@ func labelError(err error) error {
 	if err == nil {
 		return nil
 	}
-	return newProjectError(usefulerror.ErrBadRequest, err.Error(), "Write a label as custom/KEY=VALUE, as in custom/team=release", err)
+	return newProjectError(usefulerror.ErrBadRequest, err.Error(), "Write a label as custom/KEY=VALUE, e.g. custom/team=release", err)
 }
 
 // labelProjectIDs resolves the names and adds the given project IDs.

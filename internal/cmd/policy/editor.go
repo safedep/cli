@@ -199,6 +199,6 @@ func keptEditError(path string, cause error) error {
 	return usefulerror.NewUsefulError().
 		WithCode(code).
 		WithHumanError(human).
-		WithHelp(help + "Your edit is in " + path + ". Copy what you need from it, then run the command again").
+		WithHelp(help + "Your edit is in " + path + ". Copy what you need from it, then try again").
 		Wrap(cause)
 }

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"mcpServers\":{\"safedep\":{\"serverTrl\":\")\",\"heAders\":\"0000000000000\"}}}")

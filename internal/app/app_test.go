@@ -151,7 +151,7 @@ func posixWords(t *testing.T, s string) []string {
 }
 
 // powerShellWords splits s as PowerShell does for a single-quoted string, in
-// which ” stands for one quote, and a bare word. A bare word that starts with
+// which two single quotes stand for one quote, and a bare word. A bare word that starts with
 // a character with a special meaning fails the test.
 func powerShellWords(t *testing.T, s string) []string {
 	t.Helper()

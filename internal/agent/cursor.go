@@ -51,6 +51,10 @@ func (c *cursor) GlobalConfigured() (bool, error) {
 	return mcpEntryConfigured(c.GlobalConfigPath(), "mcpServers")
 }
 
+func (c *cursor) GlobalEntry() (*MCPConfig, error) {
+	return mcpEntry(c.GlobalConfigPath(), "mcpServers")
+}
+
 func (c *cursor) WorkspaceConfigured(workspaceDir string) (bool, error) {
 	return mcpEntryConfigured(c.WorkspaceConfigPath(workspaceDir), "mcpServers")
 }

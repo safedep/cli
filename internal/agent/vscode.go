@@ -84,6 +84,10 @@ func (v *vsCode) GlobalConfigured() (bool, error) {
 	return mcpEntryConfigured(v.GlobalConfigPath(), "servers")
 }
 
+func (v *vsCode) GlobalEntry() (*MCPConfig, error) {
+	return mcpEntry(v.GlobalConfigPath(), "servers")
+}
+
 func (v *vsCode) WorkspaceConfigured(workspaceDir string) (bool, error) {
 	return mcpEntryConfigured(v.WorkspaceConfigPath(workspaceDir), "servers")
 }

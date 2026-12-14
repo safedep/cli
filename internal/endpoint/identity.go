@@ -3,6 +3,8 @@ package endpoint
 import (
 	"encoding/base64"
 	"fmt"
+	"maps"
+	"strings"
 
 	"github.com/safedep/cli/internal/agent"
 	"github.com/safedep/dry/cloud/endpointsync"
@@ -40,6 +42,15 @@ func IdentityHeaderValue(resolver endpointsync.EndpointIdentityResolver) (string
 	return base64.StdEncoding.EncodeToString(b), nil
 }
 
+// The headers of a SafeDep MCP server entry that carry the API key and the
+// tenant. The entry holds a copy of the key, so login updates them when it
+// stores a new key.
+const (
+	authorizationHeader = "Authorization"
+	tenantHeader        = "X-Tenant-ID"
+	bearerPrefix        = "Bearer "
+)
+
 // BuildMCPConfig assembles the MCPConfig that agent.InjectAll expects.
 // It populates all three SafeDep MCP headers:
 //   - Authorization: Bearer <apiKey>
@@ -51,12 +62,31 @@ func BuildMCPConfig(mcpURL, apiKey, tenantID string, resolver endpointsync.Endpo
 		return agent.MCPConfig{}, err
 	}
 
-	return agent.MCPConfig{
-		URL: mcpURL,
-		Headers: map[string]string{
-			"Authorization": "Bearer " + apiKey,
-			"X-Tenant-ID":   tenantID,
-			"X-Endpoint-ID": endpointID,
-		},
-	}, nil
+	return WithMCPAPIKey(agent.MCPConfig{
+		URL:     mcpURL,
+		Headers: map[string]string{"X-Endpoint-ID": endpointID},
+	}, apiKey, tenantID), nil
+}
+
+// MCPAPIKey returns the API key and the tenant that a SafeDep MCP server
+// entry carries. ok is false for an entry that has no bearer key or no
+// tenant, such as an entry that a person wrote by hand.
+func MCPAPIKey(cfg agent.MCPConfig) (apiKey, tenantID string, ok bool) {
+	apiKey, hasKey := strings.CutPrefix(cfg.Headers[authorizationHeader], bearerPrefix)
+	tenantID = cfg.Headers[tenantHeader]
+	if !hasKey || apiKey == "" || tenantID == "" {
+		return "", "", false
+	}
+	return apiKey, tenantID, true
+}
+
+// WithMCPAPIKey returns a copy of cfg that carries apiKey and tenantID. It
+// keeps the URL and the other headers, such as the endpoint identity.
+func WithMCPAPIKey(cfg agent.MCPConfig, apiKey, tenantID string) agent.MCPConfig {
+	h := make(map[string]string, len(cfg.Headers)+2)
+	maps.Copy(h, cfg.Headers)
+	h[authorizationHeader] = bearerPrefix + apiKey
+	h[tenantHeader] = tenantID
+	cfg.Headers = h
+	return cfg
 }

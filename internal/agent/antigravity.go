@@ -39,6 +39,15 @@ func (a *antigravity) GlobalConfigured() (bool, error) {
 	return mcpEntryConfigured(a.GlobalConfigPath(), "mcpServers")
 }
 
+func (a *antigravity) GlobalEntry() (*MCPConfig, error) {
+	var entry antigravityMCPServerEntry
+	found, err := decodeMCPEntry(a.GlobalConfigPath(), "mcpServers", &entry)
+	if !found || err != nil {
+		return nil, err
+	}
+	return &MCPConfig{URL: entry.ServerURL, Headers: entry.Headers}, nil
+}
+
 // antigravityMCPServerEntry is the entry format for ~/.gemini/antigravity/mcp_config.json.
 type antigravityMCPServerEntry struct {
 	ServerURL string            `json:"serverUrl"`

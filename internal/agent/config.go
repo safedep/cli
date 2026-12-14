@@ -68,37 +68,71 @@ func removeMCPConfig(path string) error {
 // mcpEntryConfigured reports whether the SafeDep entry exists under
 // rootKey.safedep in the JSON config file at path. Returns false (no error)
 // when the file is absent or empty. rootKey is the agent-specific container
-// key (e.g. "mcpServers", "servers", "mcp"). Server bodies are decoded as
-// json.RawMessage so only the structure needed to detect the entry is parsed.
+// key (e.g. "mcpServers", "servers", "mcp").
 func mcpEntryConfigured(path, rootKey string) (bool, error) {
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+	raw, err := rawMCPEntry(path, rootKey)
+	return raw != nil, err
+}
+
+// mcpEntry returns the URL and headers of the SafeDep entry under
+// rootKey.safedep in the JSON config file at path, or nil when there is none.
+// It reads the url key. An agent that names the URL another way decodes its
+// own entry with decodeMCPEntry.
+func mcpEntry(path, rootKey string) (*MCPConfig, error) {
+	var entry mcpServerEntry
+	found, err := decodeMCPEntry(path, rootKey, &entry)
+	if !found || err != nil {
+		return nil, err
 	}
-	if err != nil {
+	cfg := MCPConfig(entry)
+	return &cfg, nil
+}
+
+// decodeMCPEntry decodes the SafeDep entry under rootKey.safedep in the JSON
+// config file at path into entry. It reports false when there is none.
+func decodeMCPEntry(path, rootKey string, entry any) (bool, error) {
+	raw, err := rawMCPEntry(path, rootKey)
+	if raw == nil || err != nil {
 		return false, err
 	}
+	if err := json.Unmarshal(raw, entry); err != nil {
+		return false, fmt.Errorf("agent: parse the SafeDep entry in %s: %w", path, err)
+	}
+	return true, nil
+}
+
+// rawMCPEntry returns the SafeDep entry under rootKey.safedep in the JSON
+// config file at path, or nil when the file, the container or the entry is
+// absent. Server bodies are decoded as json.RawMessage so only the structure
+// needed to find the entry is parsed.
+func rawMCPEntry(path, rootKey string) (json.RawMessage, error) {
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	if len(raw) == 0 {
-		return false, nil
+		return nil, nil
 	}
 
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return false, fmt.Errorf("agent: parse %s: %w", path, err)
+		return nil, fmt.Errorf("agent: parse %s: %w", path, err)
 	}
 
 	container, ok := doc[rootKey]
 	if !ok {
-		return false, nil
+		return nil, nil
 	}
 
 	var servers map[string]json.RawMessage
 	if err := json.Unmarshal(container, &servers); err != nil {
-		return false, fmt.Errorf("agent: parse %s: %w", path, err)
+		return nil, fmt.Errorf("agent: parse %s: %w", path, err)
 	}
 
-	_, ok = servers[safedepMCPKey]
-	return ok, nil
+	return servers[safedepMCPKey], nil
 }
 
 // readJSONFile reads and unmarshals a JSON file. Returns an empty map when

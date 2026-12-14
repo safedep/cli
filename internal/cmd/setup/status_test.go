@@ -416,6 +416,14 @@ func TestSetupStatusReportsTheStateOfTheAPIKey(t *testing.T) {
 			wantCompliance: "compliant",
 			wantIssues:     []statusIssue{},
 		},
+		{
+			// A person keeps the key out of the file with a variable. Its
+			// value is not known, and the fix would write the key in.
+			name:           "an MCP entry with a variable reference",
+			mcpEntry:       `{"url":"https://mcp.example.test/v1","headers":{"Authorization":"Bearer ${env:SAFEDEP_API_KEY}","X-Tenant-ID":"` + acme + `"}}`,
+			wantCompliance: "compliant",
+			wantIssues:     []statusIssue{},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

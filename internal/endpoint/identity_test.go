@@ -137,6 +137,10 @@ func TestMCPAPIKeyReadsOnlyAnEntryWithABearerKeyAndATenant(t *testing.T) {
 		{name: "another scheme", headers: map[string]string{"Authorization": "Token sk-1", "X-Tenant-ID": "acme"}},
 		{name: "an empty key", headers: map[string]string{"Authorization": "Bearer ", "X-Tenant-ID": "acme"}},
 		{name: "no tenant", headers: map[string]string{"Authorization": "Bearer sk-1"}},
+		// A variable keeps the key out of the file, so the entry holds no key.
+		{name: "a variable reference", headers: map[string]string{"Authorization": "Bearer ${env:SAFEDEP_API_KEY}", "X-Tenant-ID": "acme"}},
+		{name: "a shell variable", headers: map[string]string{"Authorization": "Bearer $SAFEDEP_API_KEY", "X-Tenant-ID": "acme"}},
+		{name: "a Windows variable", headers: map[string]string{"Authorization": "Bearer %SAFEDEP_API_KEY%", "X-Tenant-ID": "acme"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -169,7 +173,8 @@ func FuzzMCPAPIKey(f *testing.F) {
 
 		updated := WithMCPAPIKey(cfg, newKey, newTenant)
 		key, gotTenant, ok := MCPAPIKey(updated)
-		assert.Equal(t, newKey != "" && newTenant != "", ok)
+		// A real API key never holds a variable reference.
+		assert.Equal(t, newKey != "" && newTenant != "" && !isVariableReference(newKey), ok)
 		if ok {
 			assert.Equal(t, newKey, key)
 			assert.Equal(t, newTenant, gotTenant)

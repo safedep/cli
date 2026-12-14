@@ -74,10 +74,18 @@ func BuildMCPConfig(mcpURL, apiKey, tenantID string, resolver endpointsync.Endpo
 func MCPAPIKey(cfg agent.MCPConfig) (apiKey, tenantID string, ok bool) {
 	apiKey, hasKey := strings.CutPrefix(cfg.Headers[authorizationHeader], bearerPrefix)
 	tenantID = cfg.Headers[tenantHeader]
-	if !hasKey || apiKey == "" || tenantID == "" {
+	if !hasKey || apiKey == "" || tenantID == "" || isVariableReference(apiKey) {
 		return "", "", false
 	}
 	return apiKey, tenantID, true
+}
+
+// isVariableReference reports a value that an agent expands when it reads
+// the config, such as ${env:SAFEDEP_API_KEY}, $SAFEDEP_API_KEY or
+// %SAFEDEP_API_KEY%. A person writes one to keep the key out of the file, so
+// the entry holds no key that the CLI can compare or replace.
+func isVariableReference(v string) bool {
+	return strings.Contains(v, "$") || (len(v) > 1 && strings.HasPrefix(v, "%") && strings.HasSuffix(v, "%"))
 }
 
 // WithMCPAPIKey returns a copy of cfg that carries apiKey and tenantID. It

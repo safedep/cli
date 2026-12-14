@@ -21,7 +21,7 @@ Inherits root flags `--output`, `--profile`, and `--insecure-keychain-fallback`.
 
 ## Authentication
 
-Requires an authenticated session with API key and tenant credentials stored in the keychain. Run `safedep auth login` first, or use `pnpx @safedep/cli setup mcp` for a guided first-time setup.
+Requires an authenticated session with API key and tenant credentials stored in the keychain. Run `safedep auth login` first, or run [`safedep setup mcp install`](./setup-mcp-install.md) for a guided first-time setup.
 
 ## What it does
 

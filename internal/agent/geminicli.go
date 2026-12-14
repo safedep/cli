@@ -60,3 +60,7 @@ func (g *geminiCLI) WorkspaceConfigured(workspaceDir string) (bool, error) {
 }
 
 var _ Agent = (*geminiCLI)(nil)
+
+func (g *geminiCLI) SetGlobalHeaders(headers map[string]string) error {
+	return setMCPHeaders(g.GlobalConfigPath(), "mcpServers", headers)
+}

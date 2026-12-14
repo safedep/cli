@@ -163,3 +163,7 @@ func ensureVSCodeServers(data map[string]any) (map[string]any, error) {
 }
 
 var _ Agent = (*vsCode)(nil)
+
+func (v *vsCode) SetGlobalHeaders(headers map[string]string) error {
+	return setMCPHeaders(v.GlobalConfigPath(), "servers", headers)
+}

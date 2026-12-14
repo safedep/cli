@@ -75,3 +75,7 @@ func writeAntigravityMCPConfig(path string, cfg MCPConfig) error {
 }
 
 var _ Agent = (*antigravity)(nil)
+
+func (a *antigravity) SetGlobalHeaders(headers map[string]string) error {
+	return setMCPHeaders(a.GlobalConfigPath(), "mcpServers", headers)
+}

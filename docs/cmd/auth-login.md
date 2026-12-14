@@ -31,7 +31,7 @@ pmg and vet read the API key from the keychain. Login checks the keychain key, n
 
 ## MCP server entries
 
-`safedep setup install` and `safedep protect mcp install` write a copy of the API key into the SafeDep MCP server entry of each AI agent. When login stores a new API key, with the device flow or with `--api-key`, it also writes the new key into these entries. Login prints one line that names the agents, for example:
+`safedep setup install` and `safedep protect mcp install` write a copy of the API key into the SafeDep MCP server entry of each AI agent. When login stores a new API key, with the device flow or with `--api-key`, it also writes the new key into these entries. It changes only the `Authorization` and `X-Tenant-ID` headers of an entry and keeps every other setting, such as an entry that the person disabled. Login prints one line that names the agents, for example:
 
 ```
 Updated the API key of the SafeDep MCP server for claude-code, cursor. Restart claude-code, cursor to load it.

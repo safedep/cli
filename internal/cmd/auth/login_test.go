@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -68,7 +69,7 @@ func agentHome(t *testing.T, tenant, claudeKey string, brokenCursor bool) (strin
 		require.NoError(t, os.MkdirAll(filepath.Join(home, dir), 0o700))
 	}
 	entry := func(name, key, tenant string) []byte {
-		return []byte(`{"mcpServers":{"safedep":{"url":"https://mcp.example.test/v1","headers":{` +
+		return []byte(`{"mcpServers":{"safedep":{"url":"https://mcp.example.test/v1","disabled":true,"timeout":5000,"headers":{` +
 			`"Authorization":"Bearer ` + key + `","X-Tenant-ID":"` + tenant + `","X-Endpoint-ID":"ep-1","X-Agent-Name":"` + name + `"}}}}`)
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".claude.json"), entry("claude-code", claudeKey, tenant), 0o600))
@@ -94,6 +95,7 @@ func (s *stuckAgent) InjectGlobal(agent.MCPConfig) error                   { ret
 func (s *stuckAgent) RemoveGlobal() error                                  { return nil }
 func (s *stuckAgent) GlobalConfigured() (bool, error)                      { return true, nil }
 func (s *stuckAgent) GlobalEntry() (*agent.MCPConfig, error)               { return &s.entry, nil }
+func (s *stuckAgent) SetGlobalHeaders(map[string]string) error             { return errors.New("config is locked") }
 
 // mcpEntryOf returns the SafeDep MCP server entry of the agent name, or nil.
 func mcpEntryOf(t *testing.T, agents []agent.Agent, name string) *agent.MCPConfig {
@@ -118,6 +120,15 @@ func assertMCPEntries(t *testing.T, home string, agents []agent.Agent, tenant, w
 		"Authorization": "Bearer " + wantKey, "X-Tenant-ID": tenant, "X-Endpoint-ID": "ep-1",
 		agent.AgentNameHeader: "claude-code",
 	}}, *claude)
+	// A setting that the person changed in the entry stays.
+	var claudeFile struct {
+		MCPServers map[string]map[string]any `json:"mcpServers"`
+	}
+	raw, err := os.ReadFile(filepath.Join(home, ".claude.json"))
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &claudeFile))
+	assert.Equal(t, true, claudeFile.MCPServers["safedep"]["disabled"])
+	assert.InDelta(t, 5000, claudeFile.MCPServers["safedep"]["timeout"], 0)
 	gemini := mcpEntryOf(t, agents, "gemini-cli")
 	require.NotNil(t, gemini)
 	assert.Equal(t, "Bearer sk-other", gemini.Headers["Authorization"])

@@ -60,3 +60,7 @@ func (c *cursor) WorkspaceConfigured(workspaceDir string) (bool, error) {
 }
 
 var _ Agent = (*cursor)(nil)
+
+func (c *cursor) SetGlobalHeaders(headers map[string]string) error {
+	return setMCPHeaders(c.GlobalConfigPath(), "mcpServers", headers)
+}

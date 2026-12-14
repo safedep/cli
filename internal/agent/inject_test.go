@@ -38,6 +38,9 @@ func (f *fakeGlobalInjector) GlobalConfigured() (bool, error) {
 	return f.injected != nil, nil
 }
 func (f *fakeGlobalInjector) GlobalEntry() (*MCPConfig, error) { return f.injected, nil }
+func (f *fakeGlobalInjector) SetGlobalHeaders(map[string]string) error {
+	return errors.New("not used")
+}
 
 type fakeWorkspaceInjector struct {
 	path      string

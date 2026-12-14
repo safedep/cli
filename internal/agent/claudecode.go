@@ -258,3 +258,7 @@ func ensureClaudeProject(projects map[string]any, workspaceDir string) (map[stri
 }
 
 var _ Agent = (*claudeCode)(nil)
+
+func (c *claudeCode) SetGlobalHeaders(headers map[string]string) error {
+	return setMCPHeaders(c.GlobalConfigPath(), "mcpServers", headers)
+}

@@ -121,3 +121,7 @@ func ensureOpenCodeMCP(data map[string]any) (map[string]any, error) {
 }
 
 var _ Agent = (*openCode)(nil)
+
+func (o *openCode) SetGlobalHeaders(headers map[string]string) error {
+	return setMCPHeaders(o.GlobalConfigPath(), "mcp", headers)
+}

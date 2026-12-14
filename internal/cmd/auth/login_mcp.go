@@ -46,7 +46,7 @@ func updateMCPKey(a agent.Agent, oldKey string, next cliauth.APIKeyInput) (bool,
 	if !ok || key == next.APIKey || (key != oldKey && tenant != next.Tenant) {
 		return false, nil
 	}
-	if err := inj.InjectGlobal(endpoint.WithMCPAPIKey(*entry, next.APIKey, next.Tenant)); err != nil {
+	if err := inj.SetGlobalHeaders(endpoint.WithMCPAPIKey(*entry, next.APIKey, next.Tenant).Headers); err != nil {
 		return false, err
 	}
 	return true, nil

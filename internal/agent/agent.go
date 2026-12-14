@@ -39,6 +39,10 @@ type GlobalInjector interface {
 	// GlobalEntry returns the URL and headers of the SafeDep entry in the
 	// global config file, or nil when the file or the entry is absent.
 	GlobalEntry() (*MCPConfig, error)
+
+	// SetGlobalHeaders sets headers in the SafeDep entry and keeps its other
+	// keys. It fails when the entry is absent.
+	SetGlobalHeaders(headers map[string]string) error
 }
 
 // WorkspaceInjector writes or removes the SafeDep MCP config from a workspace config file.

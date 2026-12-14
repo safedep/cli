@@ -135,6 +135,31 @@ func rawMCPEntry(path, rootKey string) (json.RawMessage, error) {
 	return servers[safedepMCPKey], nil
 }
 
+// setMCPHeaders sets headers in the SafeDep entry under rootKey.safedep in the
+// JSON config file at path. It keeps every other key of the file and of the
+// entry, such as a setting that the person changed, so a new API key does not
+// undo it.
+func setMCPHeaders(path, rootKey string, headers map[string]string) error {
+	data, err := readJSONFile(path)
+	if err != nil {
+		return err
+	}
+	servers, _ := data[rootKey].(map[string]any)
+	entry, ok := servers[safedepMCPKey].(map[string]any)
+	if !ok {
+		return fmt.Errorf("agent: %s has no SafeDep entry under %s", path, rootKey)
+	}
+	h, _ := entry["headers"].(map[string]any)
+	if h == nil {
+		h = map[string]any{}
+	}
+	for k, v := range headers {
+		h[k] = v
+	}
+	entry["headers"] = h
+	return writeJSONFile(path, data)
+}
+
 // readJSONFile reads and unmarshals a JSON file. Returns an empty map when
 // the file does not exist or is empty so the caller can create one from scratch.
 func readJSONFile(path string) (map[string]any, error) {

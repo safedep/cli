@@ -40,8 +40,9 @@ Updated the API key of the SafeDep MCP server for claude-code, cursor. Restart c
 Login updates the global entry of an agent only when all of these hold:
 
 1. The entry has an `Authorization: Bearer` key and an `X-Tenant-ID`, as SafeDep writes them.
-2. The entry holds the key that login replaced, or a key of the tenant of the new key. An entry that holds another key of another tenant belongs to another profile and stays. An entry that holds the replaced key moves to the new key and its tenant, as the profile does.
-3. The entry does not hold the new key already.
+2. The entry holds exactly the key that login replaced. An entry with another value, such as a variable reference like `${env:SAFEDEP_API_KEY}` or the key of another profile, stays. `safedep setup status` reports an entry with an older key of the tenant.
+3. The new key is of the same tenant as the entry. The entry keeps its URL, so login does not send the key of a new tenant to the server of the old one. It prints a warning that names `safedep protect mcp install` instead.
+4. The global config file of the agent has an absolute path. When the home folder is not known, login changes no entry.
 
 Login keeps the URL and the other headers of the entry. It adds no entry to an agent that has none, and it does not change a workspace entry. When login keeps the stored key, it changes no entry.
 

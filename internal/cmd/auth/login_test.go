@@ -86,6 +86,19 @@ func agentHome(t *testing.T, tenant, claudeKey string, brokenCursor bool) (strin
 	return home, agent.NewRegistry()
 }
 
+// projectAgent has a relative global config path, as an agent has when the
+// home folder is not known. The path is a file of the current folder, such
+// as a project, so login must not read or write it.
+func projectAgent(t *testing.T) agent.Agent {
+	inj := agentmocks.NewGlobalInjectorMock(t)
+	// Maybe: login reads no agent when the key did not change. Any read of
+	// the entry fails the test, because the mock does not expect it.
+	inj.EXPECT().GlobalConfigPath().Return(filepath.Join(".cursor", "mcp.json")).Maybe()
+	a := agentmocks.NewAgentMock(t)
+	a.EXPECT().AsGlobalInjector().Return(inj, true).Maybe()
+	return a
+}
+
 // stuckAgent holds a SafeDep MCP server entry of tenant in a config file
 // that login can read and cannot write.
 func stuckAgent(t *testing.T, tenant string) agent.Agent {
@@ -96,6 +109,7 @@ func stuckAgent(t *testing.T, tenant string) agent.Agent {
 	a := agentmocks.NewAgentMock(t)
 	a.EXPECT().Name().Return("stuck-agent")
 	a.EXPECT().AsGlobalInjector().Return(inj, true)
+	inj.EXPECT().GlobalConfigPath().Return(filepath.Join(t.TempDir(), "mcp.json"))
 	return a
 }
 
@@ -163,7 +177,9 @@ func TestDeviceLogin(t *testing.T) {
 		profile      string
 		wantAPIKey   string
 		wantVerified bool
-		wantOutput   []string
+		// entriesKept: the MCP entries keep the old key and tenant.
+		entriesKept bool
+		wantOutput  []string
 	}{
 		{
 			name:         "replaces an expired stored key and saves the new one",
@@ -173,13 +189,15 @@ func TestDeviceLogin(t *testing.T) {
 				"Updated the API key of the SafeDep MCP server for claude-code. Restart claude-code to load it."},
 		},
 		{
-			// The entries hold the key that login replaced, so they move
-			// to the picked tenant with the profile.
+			// An entry keeps its URL, so the key of another tenant must not
+			// go to the server of the old tenant. Login names the fix.
 			name:         "replaces the key of another tenant",
 			storedExpiry: now.Add(60 * 24 * time.Hour),
 			pickedTenant: "beta.safedep.io",
 			wantAPIKey:   "sk-new",
-			wantOutput:   []string{"Updated the API key of the SafeDep MCP server for claude-code."},
+			entriesKept:  true,
+			wantOutput: []string{"The SafeDep MCP server of claude-code still uses the tenant of the old API key. " +
+				"Run 'safedep protect mcp install' to move it to beta.safedep.io"},
 		},
 		{
 			name:         "stores the new key when an MCP entry cannot be updated",
@@ -309,8 +327,12 @@ func TestDeviceLogin(t *testing.T) {
 				assert.Contains(t, stderr.String(), want)
 			}
 			// The entries change only with the stored key.
-			assertMCPEntries(t, home, agents, picked, tc.wantAPIKey)
-			assert.Equal(t, tc.wantAPIKey == "sk-new", strings.Contains(stderr.String(), "Updated the API key of the SafeDep MCP server"))
+			wantTenant, wantKey := picked, tc.wantAPIKey
+			if tc.entriesKept {
+				wantTenant, wantKey = tenant, "sk-old"
+			}
+			assertMCPEntries(t, home, agents, wantTenant, wantKey)
+			assert.Equal(t, wantKey == "sk-new", strings.Contains(stderr.String(), "Updated the API key of the SafeDep MCP server"))
 		})
 	}
 }
@@ -329,15 +351,25 @@ func TestAPIKeyLoginUpdatesTheMCPEntriesOnlyForANewKey(t *testing.T) {
 		wantClaudeKey    string
 		wantClaudeTenant string
 		wantOutput       bool
+		wantWarning      string
 	}{
 		{name: "a new key", storedKey: "sk-old", apiKey: "sk-new", loginTenant: tenant, claudeKey: "sk-old",
 			wantClaudeKey: "sk-new", wantClaudeTenant: tenant, wantOutput: true},
+		// An entry with another key was set on purpose, such as by another
+		// profile. setup status reports it.
 		{name: "a new key over an older copy of the tenant", storedKey: "sk-old", apiKey: "sk-new", loginTenant: tenant,
-			claudeKey: "sk-older", wantClaudeKey: "sk-new", wantClaudeTenant: tenant, wantOutput: true},
+			claudeKey: "sk-older", wantClaudeKey: "sk-older", wantClaudeTenant: tenant},
+		// A person keeps the key out of the file with a variable.
+		{name: "a new key over a variable reference", storedKey: "sk-old", apiKey: "sk-new", loginTenant: tenant,
+			claudeKey: "${env:SAFEDEP_API_KEY}", wantClaudeKey: "${env:SAFEDEP_API_KEY}", wantClaudeTenant: tenant},
+		// The entry keeps its URL, so the new key of another tenant must not
+		// go to the server of the old tenant.
 		{name: "a new key of another tenant", storedKey: "sk-old", apiKey: "sk-new", loginTenant: "beta.safedep.io",
-			claudeKey: "sk-old", wantClaudeKey: "sk-new", wantClaudeTenant: "beta.safedep.io", wantOutput: true},
+			claudeKey: "sk-old", wantClaudeKey: "sk-old", wantClaudeTenant: tenant,
+			wantWarning: "The SafeDep MCP server of claude-code still uses the tenant of the old API key. " +
+				"Run 'safedep protect mcp install' to move it to beta.safedep.io"},
 		{name: "a first key", apiKey: "sk-new", loginTenant: tenant, claudeKey: "sk-old",
-			wantClaudeKey: "sk-new", wantClaudeTenant: tenant, wantOutput: true},
+			wantClaudeKey: "sk-old", wantClaudeTenant: tenant},
 		{name: "a new key that an entry already holds", storedKey: "sk-old", apiKey: "sk-new", loginTenant: tenant,
 			claudeKey: "sk-new", wantClaudeKey: "sk-new", wantClaudeTenant: tenant},
 		{name: "the stored key", storedKey: "sk-old", apiKey: "sk-old", loginTenant: tenant, claudeKey: "sk-older",
@@ -356,6 +388,7 @@ func TestAPIKeyLoginUpdatesTheMCPEntriesOnlyForANewKey(t *testing.T) {
 				require.NoError(t, store.SaveAPIKeyCredential(tc.storedKey, tenant))
 			}
 			home, agents := agentHome(t, tenant, tc.claudeKey, false)
+			agents = append(agents, projectAgent(t))
 			deps := loginDeps{
 				store:        func() (cloud.CredentialStore, error) { return store, nil },
 				storedAPIKey: func() (*cloud.Credentials, error) { return cliauth.StoredAPIKey(opts) },
@@ -378,6 +411,9 @@ func TestAPIKeyLoginUpdatesTheMCPEntriesOnlyForANewKey(t *testing.T) {
 			assert.Equal(t, tc.apiKey, key)
 			assertMCPEntries(t, home, agents, tc.wantClaudeTenant, tc.wantClaudeKey)
 			assert.Equal(t, tc.wantOutput, strings.Contains(stderr.String(), "Updated the API key of the SafeDep MCP server"))
+			if tc.wantWarning != "" {
+				assert.Contains(t, stderr.String(), tc.wantWarning)
+			}
 		})
 	}
 }

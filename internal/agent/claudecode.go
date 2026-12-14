@@ -87,6 +87,10 @@ func (c *claudeCode) GlobalConfigured() (bool, error) {
 	return mcpEntryConfigured(c.GlobalConfigPath(), "mcpServers")
 }
 
+func (c *claudeCode) GlobalEntry() (*MCPConfig, error) {
+	return mcpEntry(c.GlobalConfigPath(), "mcpServers")
+}
+
 // claudeCodeProbe is a minimal view of ~/.claude.json used to detect a
 // per-project SafeDep entry. Only projects[*].mcpServers is parsed; server
 // bodies stay raw.
@@ -254,3 +258,7 @@ func ensureClaudeProject(projects map[string]any, workspaceDir string) (map[stri
 }
 
 var _ Agent = (*claudeCode)(nil)
+
+func (c *claudeCode) SetGlobalHeaders(headers map[string]string) error {
+	return setMCPHeaders(c.GlobalConfigPath(), "mcpServers", headers)
+}

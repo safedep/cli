@@ -16,7 +16,7 @@ Otherwise login creates a new key and prints why, for example `Created a new API
 
 A key with no recorded expiry, such as a key saved with `--api-key` or by an earlier CLI, is replaced, because `safedep auth status` cannot warn before it expires.
 
-Login does not revoke the key that it replaces. That key stops working at its own expiry, and any tool that still holds a copy of it, such as an MCP client set up with `safedep protect mcp install`, keeps working until then. SafeDep Cloud still sends the expiry email for it. Delete it in app.safedep.io to revoke it at once.
+Login does not revoke the key that it replaces. That key stops working at its own expiry. SafeDep Cloud still sends the expiry email for it. Delete it in app.safedep.io to revoke it at once.
 
 Login keeps the stored key and prints a warning when SafeDep Cloud cannot be reached.
 
@@ -28,6 +28,25 @@ When login cannot create a new key, for example for a user who cannot create key
 - With `--rotate-api-key`, login fails and stores nothing.
 
 pmg and vet read the API key from the keychain. Login checks the keychain key, not `SAFEDEP_API_KEY`.
+
+## MCP server entries
+
+`safedep setup install` and `safedep protect mcp install` write a copy of the API key into the SafeDep MCP server entry of each AI agent. When login stores a new API key, with the device flow or with `--api-key`, it also writes the new key into these entries. It changes only the `Authorization` and `X-Tenant-ID` headers of an entry and keeps every other setting, such as an entry that the person disabled. Login prints one line that names the agents, for example:
+
+```
+Updated the API key of the SafeDep MCP server for claude-code, cursor. Restart claude-code, cursor to load it.
+```
+
+Login updates the global entry of an agent only when all of these hold:
+
+1. The entry has an `Authorization: Bearer` key and an `X-Tenant-ID`, as SafeDep writes them.
+2. The entry holds exactly the key that login replaced. An entry with another value, such as a variable reference like `${env:SAFEDEP_API_KEY}` or the key of another profile, stays. `safedep setup status` reports an entry with an older key of the tenant.
+3. The new key is of the same tenant as the entry. The entry keeps its URL, so login does not send the key of a new tenant to the server of the old one. It prints a warning that names `safedep protect mcp install` instead.
+4. The global config file of the agent has an absolute path. When the home folder is not known, login changes no entry.
+
+Login keeps the URL and the other headers of the entry. It adds no entry to an agent that has none, and it does not change a workspace entry. When login keeps the stored key, it changes no entry.
+
+The key is stored before login writes the entries. When login cannot update the entry of an agent, it prints a warning that names the agent and exits with success. Run `safedep protect mcp install` to write the entries again.
 
 ## Synopsis
 
@@ -62,6 +81,7 @@ For `--api-key`:
 
 - Device flow: opens the verification URL in your browser (rich mode) and prints the user code. After the IdP confirms the grant, prints a success line with tenant, profile, and the expiry of the API key that it created or kept.
 - API-key flow: verifies the key against the data plane before storing. Prints success on completion.
+- Both flows: after a new API key, a line that names each AI agent whose MCP server entry got the key, and a warning for each agent whose entry could not be updated.
 
 ## Exit codes
 

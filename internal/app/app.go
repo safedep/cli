@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/safedep/dry/adapters"
 	"github.com/safedep/dry/cloud"
@@ -138,7 +140,18 @@ func (a *App) CredentialStore() (cloud.CredentialStore, error) {
 // pmg and vet read the key from the keychain, so login must decide on that
 // key even when the environment holds another one.
 func (a *App) StoredAPIKey() (*cloud.Credentials, error) {
-	return cliauth.StoredAPIKey(a.KeychainOptions())
+	return a.StoredAPIKeyOf("")
+}
+
+// StoredAPIKeyOf is StoredAPIKey for the named profile. An empty profile is
+// the active profile. setup status reads the profile of the setup record,
+// which the daily audit job and the MCP entries use.
+func (a *App) StoredAPIKeyOf(profile string) (*cloud.Credentials, error) {
+	opts := a.KeychainOptions()
+	if profile != "" {
+		opts = append(opts, cloud.WithProfile(profile))
+	}
+	return cliauth.StoredAPIKey(opts)
 }
 
 // APIKeyResolver returns the API-key credential resolver for the active
@@ -451,5 +464,31 @@ func closeResolverIfCloseable(label string, r cloud.CredentialResolver) {
 func closeAndLog(label string, closeFn func() error) {
 	if err := closeFn(); err != nil {
 		log.Warnf("app: close %s: %v", label, err)
+	}
+}
+
+// CommandForProfile adds --profile to a command that a person copies to fix
+// a profile. Without it the command works on the active profile of the next
+// shell. An empty profile adds nothing. The profile is quoted for the shell
+// of the platform when the shell would split or read it: PowerShell on
+// Windows, a POSIX shell elsewhere.
+func CommandForProfile(command, profile string) string {
+	if profile == "" {
+		return command
+	}
+	return command + " --profile " + quoteProfile(profile, runtime.GOOS == "windows")
+}
+
+func quoteProfile(profile string, windows bool) string {
+	plain := !strings.ContainsFunc(profile, func(r rune) bool {
+		return r != '-' && r != '_' && r != '.' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	switch {
+	case plain && !strings.HasPrefix(profile, "-"):
+		return profile
+	case windows:
+		return "'" + strings.ReplaceAll(profile, "'", "''") + "'"
+	default:
+		return "'" + strings.ReplaceAll(profile, "'", `'\''`) + "'"
 	}
 }

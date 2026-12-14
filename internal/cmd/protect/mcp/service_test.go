@@ -45,6 +45,12 @@ func (f *fakeGlobalInjector) RemoveGlobal() error {
 func (f *fakeGlobalInjector) GlobalConfigured() (bool, error) {
 	return f.configured, f.configuredErr
 }
+func (f *fakeGlobalInjector) GlobalEntry() (*agent.MCPConfig, error) {
+	return f.injected, f.configuredErr
+}
+func (f *fakeGlobalInjector) SetGlobalHeaders(map[string]string) error {
+	return errors.New("not used")
+}
 
 type fakeWorkspaceInjector struct {
 	injected      *agent.MCPConfig

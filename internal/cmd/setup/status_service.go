@@ -7,13 +7,18 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/safedep/dry/cloud"
+
+	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/dry/cloud/managed"
 
 	"github.com/safedep/cli/internal/account"
 	"github.com/safedep/cli/internal/agent"
+	cliauth "github.com/safedep/cli/internal/auth"
 	"github.com/safedep/cli/internal/config"
+	"github.com/safedep/cli/internal/endpoint"
 	"github.com/safedep/cli/internal/setuprecord"
 	"github.com/safedep/cli/internal/toolrelease"
 	"github.com/safedep/cli/internal/toolsetup"
@@ -50,6 +55,16 @@ const (
 	issueMCPEntryMissing   = "MCP_ENTRY_MISSING"
 	issueLinkDirNotOnPath  = "LINK_DIR_NOT_ON_PATH"
 	issueManifestNotCached = "MANIFEST_NOT_CACHED"
+	issueMCPKeyStale       = "MCP_KEY_STALE"
+)
+
+//nolint:gosec // G101: issue codes that name the state of the API key, not credentials.
+const (
+	issueAPIKeyMissing       = "API_KEY_MISSING"
+	issueAPIKeyExpiring      = "API_KEY_EXPIRING"
+	issueAPIKeyExpired       = "API_KEY_EXPIRED"
+	issueAPIKeyExpiryUnknown = "API_KEY_EXPIRY_UNKNOWN"
+	issueAPIKeyUnreadable    = "API_KEY_UNREADABLE"
 )
 
 type statusService struct {
@@ -57,6 +72,9 @@ type statusService struct {
 	setup      *toolsetup.Service
 	mode       func() (managed.Status, error)
 	keyStorage func() (cloud.KeyStorage, error)
+	// apiKey returns the API key of the profile from the keychain, or nil
+	// when the keychain holds none. An empty profile is the active profile.
+	apiKey     func(profile string) (*cloud.Credentials, error)
 	endpoint   endpointResolver
 	agents     []agent.Agent
 	recordPath string
@@ -117,7 +135,7 @@ type statusReport struct {
 	Issues       []statusIssue     `json:"issues"`
 }
 
-// No credential store and no network call, so any account can run it.
+// It reads the API key from the keychain and makes no network call.
 func (s *statusService) run(ctx context.Context) (*statusReport, error) {
 	st, err := s.mode()
 	if err != nil {
@@ -149,13 +167,15 @@ func (s *statusService) run(ctx context.Context) (*statusReport, error) {
 			Fix: repairCommand, compliance: complianceNotConfigured,
 		})
 	}
+	var key *cliauth.APIKeyInput
 	if st.Mode == managed.ModeUser && setupRan && rec.Cloud != "" {
 		s.cloud(rep, rec)
+		key = s.apiKeyState(rep, rec.Profile)
 	}
 	if err := s.endpointState(rep); err != nil {
 		return nil, err
 	}
-	if err := s.useCases(ctx, rep, rec); err != nil {
+	if err := s.useCases(ctx, rep, rec, key); err != nil {
 		return nil, err
 	}
 	if err := s.tools(ctx, rep); err != nil {
@@ -168,7 +188,55 @@ func (s *statusService) run(ctx context.Context) (*statusReport, error) {
 	return rep, nil
 }
 
-const repairCommand = "safedep setup install"
+const (
+	repairCommand = "safedep setup install"
+	loginCommand  = "safedep auth login"
+	mcpCommand    = "safedep protect mcp install"
+)
+
+// apiKeyState reports the API key of the keychain that pmg, vet and the MCP
+// entries send. They stop at its expiry, so an expired key breaks the setup.
+// It reads the profile of the setup record, which the daily audit job and the
+// MCP entries use, and not the profile of this command.
+// It returns the key, or nil when there is none to compare the MCP entries
+// with.
+func (s *statusService) apiKeyState(rep *statusReport, profile string) *cliauth.APIKeyInput {
+	add := func(code, compliance, detail, fix string) {
+		rep.Issues = append(rep.Issues, statusIssue{Code: code, Detail: detail, Fix: fix, compliance: compliance})
+	}
+	login := app.CommandForProfile(loginCommand, profile)
+	creds, err := s.apiKey(profile)
+	if err != nil {
+		add(issueAPIKeyUnreadable, "", "Can't read the API key from the keychain: "+err.Error(), "")
+		return nil
+	}
+	var expiresAt time.Time
+	if creds != nil {
+		expiresAt, _ = creds.APIKeyExpiresAt()
+	}
+	day := expiresAt.UTC().Format(time.DateOnly)
+	switch cliauth.APIKeyStateAt(creds != nil, expiresAt, time.Now()) {
+	case cliauth.APIKeyMissing:
+		add(issueAPIKeyMissing, complianceDegraded, "No API key is stored, so pmg and vet can't reach SafeDep Cloud", login)
+		return nil
+	case cliauth.APIKeyExpired:
+		add(issueAPIKeyExpired, complianceNoncompliant,
+			"Your API key expired on "+day+". pmg, vet and the MCP server can't reach SafeDep Cloud", login)
+	case cliauth.APIKeyExpiring:
+		add(issueAPIKeyExpiring, complianceDegraded, "Your API key expires on "+day, login)
+	case cliauth.APIKeyExpiryUnknown:
+		add(issueAPIKeyExpiryUnknown, "", "The expiry of your API key is not recorded, so status can't warn before it expires", login)
+	}
+	apiKey, err := creds.GetAPIKey()
+	if err != nil {
+		return nil
+	}
+	tenant, err := creds.GetTenantDomain()
+	if err != nil {
+		return nil
+	}
+	return &cliauth.APIKeyInput{APIKey: apiKey, Tenant: tenant}
+}
 
 // pmg and vet cannot sync, and the MCP entries cannot name the endpoint, when
 // the endpoint does not resolve. The setup is then degraded.
@@ -195,14 +263,14 @@ func (s *statusService) cloud(rep *statusReport, rec setuprecord.Record) {
 	}
 }
 
-func (s *statusService) useCases(ctx context.Context, rep *statusReport, rec setuprecord.Record) error {
+func (s *statusService) useCases(ctx context.Context, rep *statusReport, rec setuprecord.Record, key *cliauth.APIKeyInput) error {
 	setup := s.setup.WithProfile(rec.Profile)
 	for _, uc := range append(toolsetup.UseCases(), toolsetup.UseCase{ID: useCaseMCP}) {
 		row := statusUseCase{ID: uc.ID, Tool: uc.Tool, State: stateOff}
 		switch {
 		case !slices.Contains(rec.UseCases, uc.ID):
 		case uc.Tool == "":
-			row.State, row.Issues = s.mcpState(rec)
+			row.State, row.Issues = s.mcpState(rec, key)
 		default:
 			got, err := setup.Status(ctx, uc.Tool)
 			if err != nil {
@@ -220,7 +288,9 @@ func (s *statusService) useCases(ctx context.Context, rep *statusReport, rec set
 	return nil
 }
 
-func (s *statusService) mcpState(rec setuprecord.Record) (string, []toolsetup.Issue) {
+// An entry holds a copy of the API key. An entry of the tenant of key that
+// holds another key stops working when that key expires.
+func (s *statusService) mcpState(rec setuprecord.Record, key *cliauth.APIKeyInput) (string, []toolsetup.Issue) {
 	var issues []toolsetup.Issue
 	names := make([]string, 0, len(rec.MCPEntries))
 	for name := range rec.MCPEntries {
@@ -236,19 +306,27 @@ func (s *statusService) mcpState(rec setuprecord.Record) (string, []toolsetup.Is
 		if !ok {
 			continue
 		}
-		configured, err := inj.GlobalConfigured()
+		entry, err := inj.GlobalEntry()
 		switch {
 		case err != nil:
 			issues = append(issues, toolsetup.Issue{Code: issueMCPEntryMissing, Detail: fmt.Sprintf("read %s: %v", rec.MCPEntries[name], err), Fix: repairCommand})
-		case !configured:
+		case entry == nil:
 			issues = append(issues, toolsetup.Issue{Code: issueMCPEntryMissing,
 				Detail: fmt.Sprintf("%s has no SafeDep MCP server entry for %s", rec.MCPEntries[name], name), Fix: repairCommand})
+		case key != nil && staleMCPKey(*entry, *key):
+			issues = append(issues, toolsetup.Issue{Code: issueMCPKeyStale,
+				Detail: fmt.Sprintf("The SafeDep MCP server entry in %s for %s has an older API key", rec.MCPEntries[name], name), Fix: app.CommandForProfile(mcpCommand, rec.Profile)})
 		}
 	}
 	if len(issues) > 0 {
 		return string(toolsetup.StateDegraded), issues
 	}
 	return string(toolsetup.StateReady), nil
+}
+
+func staleMCPKey(entry agent.MCPConfig, key cliauth.APIKeyInput) bool {
+	apiKey, tenant, ok := endpoint.MCPAPIKey(entry)
+	return ok && tenant == key.Tenant && apiKey != key.APIKey
 }
 
 func (s *statusService) tools(ctx context.Context, rep *statusReport) error {

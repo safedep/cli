@@ -54,3 +54,12 @@ packages:
       filename: "{{.InterfaceName}}_mock.go"
     interfaces:
       JobScheduler:
+  github.com/safedep/cli/internal/agent:
+    config:
+      dir: "internal/agent/mocks"
+      pkgname: "mocks"
+      structname: "{{.InterfaceName}}Mock"
+      filename: "{{.InterfaceName}}_mock.go"
+    interfaces:
+      Agent:
+      GlobalInjector:

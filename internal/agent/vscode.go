@@ -84,6 +84,10 @@ func (v *vsCode) GlobalConfigured() (bool, error) {
 	return mcpEntryConfigured(v.GlobalConfigPath(), "servers")
 }
 
+func (v *vsCode) GlobalEntry() (*MCPConfig, error) {
+	return mcpEntry(v.GlobalConfigPath(), "servers")
+}
+
 func (v *vsCode) WorkspaceConfigured(workspaceDir string) (bool, error) {
 	return mcpEntryConfigured(v.WorkspaceConfigPath(workspaceDir), "servers")
 }
@@ -159,3 +163,7 @@ func ensureVSCodeServers(data map[string]any) (map[string]any, error) {
 }
 
 var _ Agent = (*vsCode)(nil)
+
+func (v *vsCode) SetGlobalHeaders(headers map[string]string) error {
+	return setMCPHeaders(v.GlobalConfigPath(), "servers", headers)
+}

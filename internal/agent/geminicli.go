@@ -51,8 +51,16 @@ func (g *geminiCLI) GlobalConfigured() (bool, error) {
 	return mcpEntryConfigured(g.GlobalConfigPath(), "mcpServers")
 }
 
+func (g *geminiCLI) GlobalEntry() (*MCPConfig, error) {
+	return mcpEntry(g.GlobalConfigPath(), "mcpServers")
+}
+
 func (g *geminiCLI) WorkspaceConfigured(workspaceDir string) (bool, error) {
 	return mcpEntryConfigured(g.WorkspaceConfigPath(workspaceDir), "mcpServers")
 }
 
 var _ Agent = (*geminiCLI)(nil)
+
+func (g *geminiCLI) SetGlobalHeaders(headers map[string]string) error {
+	return setMCPHeaders(g.GlobalConfigPath(), "mcpServers", headers)
+}

@@ -52,6 +52,10 @@ func (o *openCode) GlobalConfigured() (bool, error) {
 	return mcpEntryConfigured(o.GlobalConfigPath(), "mcp")
 }
 
+func (o *openCode) GlobalEntry() (*MCPConfig, error) {
+	return mcpEntry(o.GlobalConfigPath(), "mcp")
+}
+
 func (o *openCode) WorkspaceConfigured(workspaceDir string) (bool, error) {
 	return mcpEntryConfigured(o.WorkspaceConfigPath(workspaceDir), "mcp")
 }
@@ -117,3 +121,7 @@ func ensureOpenCodeMCP(data map[string]any) (map[string]any, error) {
 }
 
 var _ Agent = (*openCode)(nil)
+
+func (o *openCode) SetGlobalHeaders(headers map[string]string) error {
+	return setMCPHeaders(o.GlobalConfigPath(), "mcp", headers)
+}

@@ -456,6 +456,15 @@ func (a *fakeAgent) InjectGlobal(agent.MCPConfig) error {
 
 func (a *fakeAgent) GlobalConfigured() (bool, error) { return !a.removed, nil }
 
+func (a *fakeAgent) GlobalEntry() (*agent.MCPConfig, error) {
+	if a.removed {
+		return nil, nil
+	}
+	return &agent.MCPConfig{}, nil
+}
+
+func (a *fakeAgent) SetGlobalHeaders(map[string]string) error { return errors.New("not used") }
+
 func (a *fakeAgent) RemoveGlobal() error {
 	a.removed = !a.stuck
 	return nil

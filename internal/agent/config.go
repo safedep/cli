@@ -1,9 +1,11 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 )
@@ -68,37 +70,96 @@ func removeMCPConfig(path string) error {
 // mcpEntryConfigured reports whether the SafeDep entry exists under
 // rootKey.safedep in the JSON config file at path. Returns false (no error)
 // when the file is absent or empty. rootKey is the agent-specific container
-// key (e.g. "mcpServers", "servers", "mcp"). Server bodies are decoded as
-// json.RawMessage so only the structure needed to detect the entry is parsed.
+// key (e.g. "mcpServers", "servers", "mcp").
 func mcpEntryConfigured(path, rootKey string) (bool, error) {
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+	raw, err := rawMCPEntry(path, rootKey)
+	return raw != nil, err
+}
+
+// mcpEntry returns the URL and headers of the SafeDep entry under
+// rootKey.safedep in the JSON config file at path, or nil when there is none.
+// It reads the url key. An agent that names the URL another way decodes its
+// own entry with decodeMCPEntry.
+func mcpEntry(path, rootKey string) (*MCPConfig, error) {
+	var entry mcpServerEntry
+	found, err := decodeMCPEntry(path, rootKey, &entry)
+	if !found || err != nil {
+		return nil, err
 	}
-	if err != nil {
+	cfg := MCPConfig(entry)
+	return &cfg, nil
+}
+
+// decodeMCPEntry decodes the SafeDep entry under rootKey.safedep in the JSON
+// config file at path into entry. It reports false when there is none.
+func decodeMCPEntry(path, rootKey string, entry any) (bool, error) {
+	raw, err := rawMCPEntry(path, rootKey)
+	if raw == nil || err != nil {
 		return false, err
 	}
+	if err := json.Unmarshal(raw, entry); err != nil {
+		return false, fmt.Errorf("agent: parse the SafeDep entry in %s: %w", path, err)
+	}
+	return true, nil
+}
+
+// rawMCPEntry returns the SafeDep entry under rootKey.safedep in the JSON
+// config file at path, or nil when the file, the container or the entry is
+// absent. Server bodies are decoded as json.RawMessage so only the structure
+// needed to find the entry is parsed.
+func rawMCPEntry(path, rootKey string) (json.RawMessage, error) {
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	if len(raw) == 0 {
-		return false, nil
+		return nil, nil
 	}
 
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return false, fmt.Errorf("agent: parse %s: %w", path, err)
+		return nil, fmt.Errorf("agent: parse %s: %w", path, err)
 	}
 
 	container, ok := doc[rootKey]
 	if !ok {
-		return false, nil
+		return nil, nil
 	}
 
 	var servers map[string]json.RawMessage
 	if err := json.Unmarshal(container, &servers); err != nil {
-		return false, fmt.Errorf("agent: parse %s: %w", path, err)
+		return nil, fmt.Errorf("agent: parse %s: %w", path, err)
 	}
 
-	_, ok = servers[safedepMCPKey]
-	return ok, nil
+	return servers[safedepMCPKey], nil
+}
+
+// setMCPHeaders sets headers in the SafeDep entry under rootKey.safedep in the
+// JSON config file at path. It keeps every other key of the file and of the
+// entry, such as a setting that the person changed, so a new API key does not
+// undo it.
+func setMCPHeaders(path, rootKey string, headers map[string]string) error {
+	data, err := readJSONFile(path)
+	if err != nil {
+		return err
+	}
+	servers, _ := data[rootKey].(map[string]any)
+	entry, ok := servers[safedepMCPKey].(map[string]any)
+	if !ok {
+		return fmt.Errorf("agent: %s has no SafeDep entry under %s", path, rootKey)
+	}
+	h, _ := entry["headers"].(map[string]any)
+	if h == nil {
+		h = map[string]any{}
+	}
+	for k, v := range headers {
+		h[k] = v
+	}
+	entry["headers"] = h
+	return writeJSONFile(path, data)
 }
 
 // readJSONFile reads and unmarshals a JSON file. Returns an empty map when
@@ -115,9 +176,16 @@ func readJSONFile(path string) (map[string]any, error) {
 		return make(map[string]any), nil
 	}
 
+	// UseNumber keeps each number of the file as written. A float64 would
+	// round a large integer of another tool when the file is written back.
 	var data map[string]any
-	if err := json.Unmarshal(raw, &data); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&data); err != nil {
 		return nil, fmt.Errorf("agent: parse %s: %w", path, err)
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("agent: parse %s: data after the JSON object", path)
 	}
 
 	return data, nil

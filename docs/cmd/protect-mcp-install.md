@@ -30,6 +30,8 @@ Requires an authenticated session with API key and tenant credentials stored in 
 3. Detects which supported AI agents are installed on this machine.
 4. Writes the `mcpServers.safedep` entry into each detected agent's config file. The write is idempotent — repeated calls update only the `safedep` key; all other keys in the config file are preserved.
 
+The entry holds a copy of the API key. When `safedep auth login` stores a new key, it writes the new key into the global entries. It does not change a workspace entry. Run this command again with `--workspace` after a new key. See [MCP server entries](./auth-login.md#mcp-server-entries).
+
 ## Exit codes
 
 - `0` on success, including the case where no agents are detected.

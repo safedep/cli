@@ -12,7 +12,6 @@ import (
 
 	"github.com/safedep/cli/internal/agent"
 	"github.com/safedep/cli/internal/app"
-	cliauth "github.com/safedep/cli/internal/auth"
 	"github.com/safedep/cli/internal/cloudmode"
 	"github.com/safedep/cli/internal/cloudpolicy"
 	"github.com/safedep/cli/internal/orchestrator"
@@ -45,13 +44,7 @@ func statusCmd(a *app.App) *cobra.Command {
 				setup:      toolsetup.New(insp.Store, insp.Layout, run, jobs),
 				mode:       cloudmode.UserScopeMode,
 				keyStorage: cloud.ReadKeyStorage,
-				apiKey: func(profile string) (*cloud.Credentials, error) {
-					opts := a.KeychainOptions()
-					if profile != "" {
-						opts = append(opts, cloud.WithProfile(profile))
-					}
-					return cliauth.StoredAPIKey(opts)
-				},
+				apiKey:     a.StoredAPIKeyOf,
 				endpoint:   newEndpointResolver(),
 				agents:     agent.NewRegistry(),
 				recordPath: setuprecord.Path(insp.Layout),

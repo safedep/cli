@@ -10,9 +10,9 @@ import (
 	"os"
 	"runtime"
 	"strings"
-	"unicode"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/safedep/dry/adapters"
 	"github.com/safedep/dry/cloud"
@@ -140,7 +140,18 @@ func (a *App) CredentialStore() (cloud.CredentialStore, error) {
 // pmg and vet read the key from the keychain, so login must decide on that
 // key even when the environment holds another one.
 func (a *App) StoredAPIKey() (*cloud.Credentials, error) {
-	return cliauth.StoredAPIKey(a.KeychainOptions())
+	return a.StoredAPIKeyOf("")
+}
+
+// StoredAPIKeyOf is StoredAPIKey for the named profile. An empty profile is
+// the active profile. setup status reads the profile of the setup record,
+// which the daily audit job and the MCP entries use.
+func (a *App) StoredAPIKeyOf(profile string) (*cloud.Credentials, error) {
+	opts := a.KeychainOptions()
+	if profile != "" {
+		opts = append(opts, cloud.WithProfile(profile))
+	}
+	return cliauth.StoredAPIKey(opts)
 }
 
 // APIKeyResolver returns the API-key credential resolver for the active

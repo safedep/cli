@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/safedep/cli/internal/agent"
+	agentmocks "github.com/safedep/cli/internal/agent/mocks"
 	"github.com/safedep/cli/internal/app"
 	cliauth "github.com/safedep/cli/internal/auth"
 	"github.com/safedep/cli/internal/config"
@@ -21,6 +22,7 @@ import (
 	"github.com/safedep/dry/tui/output"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -84,20 +86,18 @@ func agentHome(t *testing.T, tenant, claudeKey string, brokenCursor bool) (strin
 	return home, agent.NewRegistry()
 }
 
-// stuckAgent holds a SafeDep MCP server entry in a config file that login
-// can read and cannot write.
-type stuckAgent struct{ entry agent.MCPConfig }
-
-func (s *stuckAgent) Name() string                                         { return "stuck-agent" }
-func (s *stuckAgent) Detected() bool                                       { return true }
-func (s *stuckAgent) AsGlobalInjector() (agent.GlobalInjector, bool)       { return s, true }
-func (s *stuckAgent) AsWorkspaceInjector() (agent.WorkspaceInjector, bool) { return nil, false }
-func (s *stuckAgent) GlobalConfigPath() string                             { return "/locked/mcp.json" }
-func (s *stuckAgent) InjectGlobal(agent.MCPConfig) error                   { return errors.New("config is locked") }
-func (s *stuckAgent) RemoveGlobal() error                                  { return nil }
-func (s *stuckAgent) GlobalConfigured() (bool, error)                      { return true, nil }
-func (s *stuckAgent) GlobalEntry() (*agent.MCPConfig, error)               { return &s.entry, nil }
-func (s *stuckAgent) SetGlobalHeaders(map[string]string) error             { return errors.New("config is locked") }
+// stuckAgent holds a SafeDep MCP server entry of tenant in a config file
+// that login can read and cannot write.
+func stuckAgent(t *testing.T, tenant string) agent.Agent {
+	inj := agentmocks.NewGlobalInjectorMock(t)
+	inj.EXPECT().GlobalEntry().Return(&agent.MCPConfig{URL: "https://mcp.example.test/v1",
+		Headers: map[string]string{"Authorization": "Bearer sk-old", "X-Tenant-ID": tenant}}, nil)
+	inj.EXPECT().SetGlobalHeaders(mock.Anything).Return(errors.New("config is locked"))
+	a := agentmocks.NewAgentMock(t)
+	a.EXPECT().Name().Return("stuck-agent")
+	a.EXPECT().AsGlobalInjector().Return(inj, true)
+	return a
+}
 
 // mcpEntryOf returns the SafeDep MCP server entry of the agent name, or nil.
 func mcpEntryOf(t *testing.T, agents []agent.Agent, name string) *agent.MCPConfig {
@@ -237,8 +237,7 @@ func TestDeviceLogin(t *testing.T) {
 
 			home, agents := agentHome(t, tenant, "sk-old", tc.brokenCursor)
 			if tc.stuckAgent {
-				agents = append(agents, &stuckAgent{entry: agent.MCPConfig{URL: "https://mcp.example.test/v1",
-					Headers: map[string]string{"Authorization": "Bearer sk-old", "X-Tenant-ID": tenant}}})
+				agents = append(agents, stuckAgent(t, tenant))
 			}
 			var verified cliauth.APIKeyInput
 			deps := loginDeps{

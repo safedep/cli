@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 )
@@ -183,7 +184,7 @@ func readJSONFile(path string) (map[string]any, error) {
 	if err := dec.Decode(&data); err != nil {
 		return nil, fmt.Errorf("agent: parse %s: %w", path, err)
 	}
-	if dec.More() {
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("agent: parse %s: data after the JSON object", path)
 	}
 

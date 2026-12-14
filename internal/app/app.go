@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"unicode"
 	"sync"
@@ -457,16 +458,26 @@ func closeAndLog(label string, closeFn func() error) {
 
 // CommandForProfile adds --profile to a command that a person copies to fix
 // a profile. Without it the command works on the active profile of the next
-// shell. An empty profile adds nothing. The profile is quoted when a shell
-// would split it.
+// shell. An empty profile adds nothing. The profile is quoted for the shell
+// of the platform when the shell would split or read it: PowerShell on
+// Windows, a POSIX shell elsewhere.
 func CommandForProfile(command, profile string) string {
 	if profile == "" {
 		return command
 	}
-	if strings.ContainsFunc(profile, func(r rune) bool {
-		return r != '-' && r != '_' && r != '.' && r != '@' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	}) {
-		profile = "'" + strings.ReplaceAll(profile, "'", `'\''`) + "'"
+	return command + " --profile " + quoteProfile(profile, runtime.GOOS == "windows")
+}
+
+func quoteProfile(profile string, windows bool) string {
+	plain := !strings.ContainsFunc(profile, func(r rune) bool {
+		return r != '-' && r != '_' && r != '.' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	switch {
+	case plain && !strings.HasPrefix(profile, "-"):
+		return profile
+	case windows:
+		return "'" + strings.ReplaceAll(profile, "'", "''") + "'"
+	default:
+		return "'" + strings.ReplaceAll(profile, "'", `'\''`) + "'"
 	}
-	return command + " --profile " + profile
 }

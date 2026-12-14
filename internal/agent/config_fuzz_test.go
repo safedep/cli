@@ -26,6 +26,7 @@ func FuzzMCPEntryOfAnAgentConfig(f *testing.F) {
 		`{"mcpServers":{"safedep":{"url":1,"headers":{"Authorization":2}}}}`,
 		`{"mcpServers":{"other":{"url":"u"}}}`,
 		`{"a":1} {"b":2}`,
+		`{"mcpServers":{"safedep":{"url":"u","headers":{"Authorization":"Bearer k","X-Tenant-ID":"t"}}},"a":1}}`,
 		`[]`,
 		`null`,
 		``,
@@ -40,7 +41,13 @@ func FuzzMCPEntryOfAnAgentConfig(f *testing.F) {
 			require.NoError(t, os.WriteFile(path, data, 0o600))
 
 			_, _ = mcpEntry(path, rootKey)
-			if err := setMCPHeaders(path, rootKey, headers); err != nil {
+			err := setMCPHeaders(path, rootKey, headers)
+			if len(data) > 0 && !json.Valid(data) {
+				// A file that is not JSON is not written, so its owner can fix it.
+				require.Error(t, err)
+				assert.Equal(t, data, readFile(t, path))
+			}
+			if err != nil {
 				continue
 			}
 

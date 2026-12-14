@@ -71,16 +71,20 @@ func TestAccessorsNameAnInvalidUserCloudFile(t *testing.T) {
 }
 
 // A fix that a person copies must name the profile that it fixes, in a form
-// that a shell keeps as one argument.
-func TestCommandForProfileNamesTheProfileAsOneArgument(t *testing.T) {
-	tests := []struct{ profile, want string }{
-		{"", "safedep auth login"},
-		{"default", "safedep auth login --profile default"},
-		{"work", "safedep auth login --profile work"},
-		{"work team", "safedep auth login --profile 'work team'"},
-		{"o'neil", `safedep auth login --profile 'o'\''neil'`},
+// that the shell of the platform keeps as one argument: PowerShell on
+// Windows, a POSIX shell elsewhere.
+func TestQuoteProfileKeepsTheProfileAsOneArgument(t *testing.T) {
+	tests := []struct{ profile, posix, windows string }{
+		{"default", "default", "default"},
+		{"work-2.eu_x", "work-2.eu_x", "work-2.eu_x"},
+		{"work team", "'work team'", "'work team'"},
+		{"o'neil", `'o'\''neil'`, "'o''neil'"},
+		{"@work", "'@work'", "'@work'"},
+		{"-x", "'-x'", "'-x'"},
 	}
 	for _, tc := range tests {
-		assert.Equal(t, tc.want, CommandForProfile("safedep auth login", tc.profile))
+		assert.Equal(t, tc.posix, quoteProfile(tc.profile, false), tc.profile)
+		assert.Equal(t, tc.windows, quoteProfile(tc.profile, true), tc.profile)
 	}
+	assert.Equal(t, "safedep auth login", CommandForProfile("safedep auth login", ""))
 }

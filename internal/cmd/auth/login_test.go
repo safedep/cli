@@ -197,7 +197,7 @@ func TestDeviceLogin(t *testing.T) {
 			wantAPIKey:   "sk-new",
 			entriesKept:  true,
 			wantOutput: []string{"The SafeDep MCP server of claude-code still uses the tenant of the old API key. " +
-				"Run 'safedep protect mcp install' to move it to beta.safedep.io"},
+				"Run 'safedep protect mcp install --profile default' to move it to beta.safedep.io"},
 		},
 		{
 			name:         "stores the new key when an MCP entry cannot be updated",
@@ -367,7 +367,7 @@ func TestAPIKeyLoginUpdatesTheMCPEntriesOnlyForANewKey(t *testing.T) {
 		{name: "a new key of another tenant", storedKey: "sk-old", apiKey: "sk-new", loginTenant: "beta.safedep.io",
 			claudeKey: "sk-old", wantClaudeKey: "sk-old", wantClaudeTenant: tenant,
 			wantWarning: "The SafeDep MCP server of claude-code still uses the tenant of the old API key. " +
-				"Run 'safedep protect mcp install' to move it to beta.safedep.io"},
+				"Run 'safedep protect mcp install --profile default' to move it to beta.safedep.io"},
 		{name: "a first key", apiKey: "sk-new", loginTenant: tenant, claudeKey: "sk-old",
 			wantClaudeKey: "sk-old", wantClaudeTenant: tenant},
 		{name: "a new key that an entry already holds", storedKey: "sk-old", apiKey: "sk-new", loginTenant: tenant,

@@ -359,7 +359,7 @@ func TestSetupStatusReportsTheStateOfTheAPIKey(t *testing.T) {
 			},
 			wantCompliance: "degraded", wantExit: 10,
 			wantIssues: []statusIssue{{Code: "API_KEY_EXPIRING",
-				Detail: "Your API key expires on " + expiring.UTC().Format(time.DateOnly), Fix: "safedep auth login", compliance: "degraded"}},
+				Detail: "Your API key expires on " + expiring.UTC().Format(time.DateOnly), Fix: "safedep auth login --profile work", compliance: "degraded"}},
 		},
 		{
 			name: "an expired key",
@@ -369,7 +369,7 @@ func TestSetupStatusReportsTheStateOfTheAPIKey(t *testing.T) {
 			wantCompliance: "noncompliant", wantExit: 1,
 			wantIssues: []statusIssue{{Code: "API_KEY_EXPIRED",
 				Detail: "Your API key expired on " + expired.UTC().Format(time.DateOnly) +
-					". pmg, vet and the MCP server can't reach SafeDep Cloud", Fix: "safedep auth login", compliance: "noncompliant"}},
+					". pmg, vet and the MCP server can't reach SafeDep Cloud", Fix: "safedep auth login --profile work", compliance: "noncompliant"}},
 		},
 		{
 			// A key that a person pasted has no recorded expiry. It is not
@@ -378,14 +378,14 @@ func TestSetupStatusReportsTheStateOfTheAPIKey(t *testing.T) {
 			key:            func(store cloud.CredentialStore) error { return store.SaveAPIKeyCredential("sk-1", acme) },
 			wantCompliance: "compliant",
 			wantIssues: []statusIssue{{Code: "API_KEY_EXPIRY_UNKNOWN",
-				Detail: "The expiry of your API key is not recorded, so status can't warn before it expires", Fix: "safedep auth login"}},
+				Detail: "The expiry of your API key is not recorded, so status can't warn before it expires", Fix: "safedep auth login --profile work"}},
 		},
 		{
 			name:           "no key",
 			noKey:          true,
 			wantCompliance: "degraded", wantExit: 10,
 			wantIssues: []statusIssue{{Code: "API_KEY_MISSING",
-				Detail: "No API key is stored, so pmg and vet can't reach SafeDep Cloud", Fix: "safedep auth login", compliance: "degraded"}},
+				Detail: "No API key is stored, so pmg and vet can't reach SafeDep Cloud", Fix: "safedep auth login --profile work", compliance: "degraded"}},
 		},
 		{
 			name:           "a keychain that cannot be read",
@@ -401,7 +401,7 @@ func TestSetupStatusReportsTheStateOfTheAPIKey(t *testing.T) {
 			wantIssues: []statusIssue{},
 			wantMCP: statusUseCase{ID: "mcp", State: "degraded", Issues: []toolsetup.Issue{{Code: "MCP_KEY_STALE",
 				Detail: "The SafeDep MCP server entry in CLAUDE_JSON for claude-code has an older API key",
-				Fix:    "safedep protect mcp install"}}},
+				Fix:    "safedep protect mcp install --profile work"}}},
 		},
 		{
 			// The entry belongs to another profile, so it is not stale.

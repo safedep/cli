@@ -192,6 +192,16 @@ const (
 	mcpCommand    = "safedep protect mcp install"
 )
 
+// withProfile adds the profile of the setup record to a fix. Without it the
+// fix works on the active profile, and a setup of another profile stays
+// broken.
+func withProfile(command, profile string) string {
+	if profile == "" || profile == cloud.DefaultProfile {
+		return command
+	}
+	return command + " --profile " + profile
+}
+
 // apiKeyState reports the API key of the keychain that pmg, vet and the MCP
 // entries send. They stop at its expiry, so an expired key breaks the setup.
 // It reads the profile of the setup record, which the daily audit job and the
@@ -202,6 +212,7 @@ func (s *statusService) apiKeyState(rep *statusReport, profile string) *cliauth.
 	add := func(code, compliance, detail, fix string) {
 		rep.Issues = append(rep.Issues, statusIssue{Code: code, Detail: detail, Fix: fix, compliance: compliance})
 	}
+	login := withProfile(loginCommand, profile)
 	creds, err := s.apiKey(profile)
 	if err != nil {
 		add(issueAPIKeyUnreadable, "", "Can't read the API key from the keychain: "+err.Error(), "")
@@ -214,15 +225,15 @@ func (s *statusService) apiKeyState(rep *statusReport, profile string) *cliauth.
 	day := expiresAt.UTC().Format(time.DateOnly)
 	switch cliauth.APIKeyStateAt(creds != nil, expiresAt, time.Now()) {
 	case cliauth.APIKeyMissing:
-		add(issueAPIKeyMissing, complianceDegraded, "No API key is stored, so pmg and vet can't reach SafeDep Cloud", loginCommand)
+		add(issueAPIKeyMissing, complianceDegraded, "No API key is stored, so pmg and vet can't reach SafeDep Cloud", login)
 		return nil
 	case cliauth.APIKeyExpired:
 		add(issueAPIKeyExpired, complianceNoncompliant,
-			"Your API key expired on "+day+". pmg, vet and the MCP server can't reach SafeDep Cloud", loginCommand)
+			"Your API key expired on "+day+". pmg, vet and the MCP server can't reach SafeDep Cloud", login)
 	case cliauth.APIKeyExpiring:
-		add(issueAPIKeyExpiring, complianceDegraded, "Your API key expires on "+day, loginCommand)
+		add(issueAPIKeyExpiring, complianceDegraded, "Your API key expires on "+day, login)
 	case cliauth.APIKeyExpiryUnknown:
-		add(issueAPIKeyExpiryUnknown, "", "The expiry of your API key is not recorded, so status can't warn before it expires", loginCommand)
+		add(issueAPIKeyExpiryUnknown, "", "The expiry of your API key is not recorded, so status can't warn before it expires", login)
 	}
 	apiKey, err := creds.GetAPIKey()
 	if err != nil {
@@ -312,7 +323,7 @@ func (s *statusService) mcpState(rec setuprecord.Record, key *cliauth.APIKeyInpu
 				Detail: fmt.Sprintf("%s has no SafeDep MCP server entry for %s", rec.MCPEntries[name], name), Fix: repairCommand})
 		case key != nil && staleMCPKey(*entry, *key):
 			issues = append(issues, toolsetup.Issue{Code: issueMCPKeyStale,
-				Detail: fmt.Sprintf("The SafeDep MCP server entry in %s for %s has an older API key", rec.MCPEntries[name], name), Fix: mcpCommand})
+				Detail: fmt.Sprintf("The SafeDep MCP server entry in %s for %s has an older API key", rec.MCPEntries[name], name), Fix: withProfile(mcpCommand, rec.Profile)})
 		}
 	}
 	if len(issues) > 0 {

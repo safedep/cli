@@ -40,7 +40,8 @@ the setup of the current user.
   expires. Status reads the key of the profile that the setup record names, as the daily audit job does, and
   its recorded expiry, with the rule of
   [`safedep auth status`](./auth-status.md). It reports an issue for each state other than `valid`.
-  The fix of each one is `safedep auth login`, which replaces the key and updates the MCP entries.
+  The fix of each one is `safedep auth login`, which replaces the key and updates the MCP entries. When
+  the setup record names a profile other than `default`, each fix adds `--profile <name>`.
 
   | Code | Compliance | Condition |
   |---|---|---|

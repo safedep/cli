@@ -39,7 +39,7 @@ the setup of the current user.
 - **API key.** pmg, vet and the MCP entries send the API key of the keychain, and they stop when it
   expires. Status reads the key of the active profile and its recorded expiry, with the rule of
   [`safedep auth status`](./auth-status.md). It reports an issue for each state other than `valid`.
-  The fix of each one is `safedep auth login`, which replaces the key.
+  The fix of each one is `safedep auth login`, which replaces the key and updates the MCP entries.
 
   | Code | Compliance | Condition |
   |---|---|---|

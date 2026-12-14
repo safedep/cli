@@ -3,11 +3,16 @@ package auth
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/safedep/cli/internal/agent"
 	"github.com/safedep/cli/internal/app"
 	cliauth "github.com/safedep/cli/internal/auth"
 	"github.com/safedep/cli/internal/config"
@@ -49,9 +54,85 @@ func TestValidateAPIKeyExpiryDays(t *testing.T) {
 	assert.Error(t, validateAPIKeyExpiryDays(loginFlags{apiKeyExpiryDays: 0, rotateAPIKey: true}))
 }
 
+// agentHome is a home folder with four AI agents. Claude Code holds a
+// SafeDep MCP server entry with claudeKey of tenant, Gemini CLI holds an
+// entry of another tenant, OpenCode holds an entry with no API key that a
+// person wrote, and Cursor holds none. A Cursor config that is not JSON
+// stands for a config that login cannot update.
+func agentHome(t *testing.T, tenant, claudeKey string, brokenCursor bool) (string, []agent.Agent) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for _, dir := range []string{".claude", ".cursor", ".gemini", filepath.Join(".config", "opencode")} {
+		require.NoError(t, os.MkdirAll(filepath.Join(home, dir), 0o700))
+	}
+	entry := func(name, key, tenant string) []byte {
+		return []byte(`{"mcpServers":{"safedep":{"url":"https://mcp.example.test/v1","headers":{` +
+			`"Authorization":"Bearer ` + key + `","X-Tenant-ID":"` + tenant + `","X-Endpoint-ID":"ep-1","X-Agent-Name":"` + name + `"}}}}`)
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".claude.json"), entry("claude-code", claudeKey, tenant), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".gemini", "settings.json"), entry("gemini-cli", "sk-other", "other.safedep.io"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".config", "opencode", "opencode.json"),
+		[]byte(`{"mcp":{"safedep":{"type":"remote","url":"https://mcp.example.test/own"}}}`), 0o600))
+	if brokenCursor {
+		require.NoError(t, os.WriteFile(filepath.Join(home, ".cursor", "mcp.json"), []byte("{"), 0o600))
+	}
+	return home, agent.NewRegistry()
+}
+
+// stuckAgent holds a SafeDep MCP server entry in a config file that login
+// can read and cannot write.
+type stuckAgent struct{ entry agent.MCPConfig }
+
+func (s *stuckAgent) Name() string                                         { return "stuck-agent" }
+func (s *stuckAgent) Detected() bool                                       { return true }
+func (s *stuckAgent) AsGlobalInjector() (agent.GlobalInjector, bool)       { return s, true }
+func (s *stuckAgent) AsWorkspaceInjector() (agent.WorkspaceInjector, bool) { return nil, false }
+func (s *stuckAgent) GlobalConfigPath() string                             { return "/locked/mcp.json" }
+func (s *stuckAgent) InjectGlobal(agent.MCPConfig) error                   { return errors.New("config is locked") }
+func (s *stuckAgent) RemoveGlobal() error                                  { return nil }
+func (s *stuckAgent) GlobalConfigured() (bool, error)                      { return true, nil }
+func (s *stuckAgent) GlobalEntry() (*agent.MCPConfig, error)               { return &s.entry, nil }
+
+// mcpEntryOf returns the SafeDep MCP server entry of the agent name, or nil.
+func mcpEntryOf(t *testing.T, agents []agent.Agent, name string) *agent.MCPConfig {
+	t.Helper()
+	i := slices.IndexFunc(agents, func(a agent.Agent) bool { return a.Name() == name })
+	require.GreaterOrEqual(t, i, 0)
+	inj, ok := agents[i].AsGlobalInjector()
+	require.True(t, ok)
+	entry, err := inj.GlobalEntry()
+	require.NoError(t, err)
+	return entry
+}
+
+// assertMCPEntries checks that the Claude Code entry holds wantKey and keeps
+// its URL and endpoint, that the entry of the other tenant and the entry that
+// a person wrote stay, and that Cursor got no entry.
+func assertMCPEntries(t *testing.T, home string, agents []agent.Agent, tenant, wantKey string) {
+	t.Helper()
+	claude := mcpEntryOf(t, agents, "claude-code")
+	require.NotNil(t, claude)
+	assert.Equal(t, agent.MCPConfig{URL: "https://mcp.example.test/v1", Headers: map[string]string{
+		"Authorization": "Bearer " + wantKey, "X-Tenant-ID": tenant, "X-Endpoint-ID": "ep-1",
+		agent.AgentNameHeader: "claude-code",
+	}}, *claude)
+	gemini := mcpEntryOf(t, agents, "gemini-cli")
+	require.NotNil(t, gemini)
+	assert.Equal(t, "Bearer sk-other", gemini.Headers["Authorization"])
+	assert.Equal(t, &agent.MCPConfig{URL: "https://mcp.example.test/own"}, mcpEntryOf(t, agents, "opencode"))
+	cursor, err := os.ReadFile(filepath.Join(home, ".cursor", "mcp.json"))
+	if !errors.Is(err, os.ErrNotExist) {
+		assert.Equal(t, "{", string(cursor), "login must not add an MCP entry to an agent that has none")
+	}
+}
+
 // TestDeviceLogin runs device login against a file keychain, a fake data
 // plane and a bootstrap that calls the key check of login, so it covers what
-// login hands the bootstrap, what it saves and what it tells the user.
+// login hands the bootstrap, what it saves and what it tells the user. The
+// MCP server entries hold a copy of the key, so a new key must reach them or
+// the MCP server stops when the old key expires.
 func TestDeviceLogin(t *testing.T) {
 	const tenant = "acme.safedep.io"
 	now := time.Now().UTC().Truncate(time.Second)
@@ -62,6 +143,9 @@ func TestDeviceLogin(t *testing.T) {
 		storedExpiry time.Time
 		verifyErr    error
 		createErr    error
+		pickedTenant string
+		brokenCursor bool
+		stuckAgent   bool
 		wantAPIKey   string
 		wantVerified bool
 		wantOutput   []string
@@ -70,7 +154,28 @@ func TestDeviceLogin(t *testing.T) {
 			name:         "replaces an expired stored key and saves the new one",
 			storedExpiry: now.Add(-24 * time.Hour),
 			wantAPIKey:   "sk-new",
-			wantOutput:   []string{"Created a new API key: the stored API key expired on"},
+			wantOutput: []string{"Created a new API key: the stored API key expired on",
+				"Updated the API key of the SafeDep MCP server for claude-code. Restart claude-code to load it."},
+		},
+		{
+			// The entries hold the key that login replaced, so they move
+			// to the picked tenant with the profile.
+			name:         "replaces the key of another tenant",
+			storedExpiry: now.Add(60 * 24 * time.Hour),
+			pickedTenant: "beta.safedep.io",
+			wantAPIKey:   "sk-new",
+			wantOutput:   []string{"Updated the API key of the SafeDep MCP server for claude-code."},
+		},
+		{
+			name:         "stores the new key when an MCP entry cannot be updated",
+			storedExpiry: now.Add(-24 * time.Hour),
+			brokenCursor: true,
+			stuckAgent:   true,
+			wantAPIKey:   "sk-new",
+			wantOutput: []string{"Could not update the API key of the SafeDep MCP server for cursor",
+				"Could not update the API key of the SafeDep MCP server for stuck-agent: config is locked. " +
+					"Run 'safedep protect mcp install' to fix it",
+				"Updated the API key of the SafeDep MCP server for claude-code. Restart claude-code to load it."},
 		},
 		{
 			name:         "keeps a valid stored key and reports a failed check",
@@ -99,6 +204,10 @@ func TestDeviceLogin(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			picked := tenant
+			if tc.pickedTenant != "" {
+				picked = tc.pickedTenant
+			}
 			opts := []cloud.KeychainOption{
 				cloud.WithAppName("safedep-cli-test-" + t.Name()),
 				cloud.WithInsecureFileFallbackPath(t.TempDir() + "/creds.json"),
@@ -110,8 +219,14 @@ func TestDeviceLogin(t *testing.T) {
 				Tenant: tenant, APIKey: "sk-old", APIKeyID: "key-old", APIKeyExpiresAt: tc.storedExpiry,
 			}))
 
+			home, agents := agentHome(t, tenant, "sk-old", tc.brokenCursor)
+			if tc.stuckAgent {
+				agents = append(agents, &stuckAgent{entry: agent.MCPConfig{URL: "https://mcp.example.test/v1",
+					Headers: map[string]string{"Authorization": "Bearer sk-old", "X-Tenant-ID": tenant}}})
+			}
 			var verified cliauth.APIKeyInput
-			deps := deviceLoginDeps{
+			deps := loginDeps{
+				agents:       agents,
 				store:        func() (cloud.CredentialStore, error) { return store, nil },
 				storedAPIKey: func() (*cloud.Credentials, error) { return cliauth.StoredAPIKey(opts) },
 				deviceFlow: func(context.Context) (*cliauth.DeviceFlowResult, error) {
@@ -125,9 +240,9 @@ func TestDeviceLogin(t *testing.T) {
 				// stored key when the check says so, and creates a key
 				// otherwise.
 				bootstrap: func(ctx context.Context, in cliauth.BootstrapInput) (*cliauth.BootstrapResult, error) {
-					res := &cliauth.BootstrapResult{Tenant: tenant}
+					res := &cliauth.BootstrapResult{Tenant: picked}
 					if in.DecideAPIKey != nil {
-						res.APIKeyDecision = in.DecideAPIKey(ctx, tenant)
+						res.APIKeyDecision = in.DecideAPIKey(ctx, picked)
 						if res.APIKeyDecision.Keep {
 							return res, nil
 						}
@@ -176,6 +291,76 @@ func TestDeviceLogin(t *testing.T) {
 			for _, want := range tc.wantOutput {
 				assert.Contains(t, stderr.String(), want)
 			}
+			// The entries change only with the stored key.
+			assertMCPEntries(t, home, agents, picked, tc.wantAPIKey)
+			assert.Equal(t, tc.wantAPIKey == "sk-new", strings.Contains(stderr.String(), "Updated the API key of the SafeDep MCP server"))
+		})
+	}
+}
+
+// A key that a person brings replaces the copies in the MCP server entries
+// too, also when the key is of another tenant. Storing the same key again
+// changes no agent config, also when an entry holds an older key.
+func TestAPIKeyLoginUpdatesTheMCPEntriesOnlyForANewKey(t *testing.T) {
+	const tenant = "acme.safedep.io"
+	tests := []struct {
+		name             string
+		storedKey        string
+		apiKey           string
+		loginTenant      string
+		claudeKey        string
+		wantClaudeKey    string
+		wantClaudeTenant string
+		wantOutput       bool
+	}{
+		{name: "a new key", storedKey: "sk-old", apiKey: "sk-new", loginTenant: tenant, claudeKey: "sk-old",
+			wantClaudeKey: "sk-new", wantClaudeTenant: tenant, wantOutput: true},
+		{name: "a new key over an older copy of the tenant", storedKey: "sk-old", apiKey: "sk-new", loginTenant: tenant,
+			claudeKey: "sk-older", wantClaudeKey: "sk-new", wantClaudeTenant: tenant, wantOutput: true},
+		{name: "a new key of another tenant", storedKey: "sk-old", apiKey: "sk-new", loginTenant: "beta.safedep.io",
+			claudeKey: "sk-old", wantClaudeKey: "sk-new", wantClaudeTenant: "beta.safedep.io", wantOutput: true},
+		{name: "a first key", apiKey: "sk-new", loginTenant: tenant, claudeKey: "sk-old",
+			wantClaudeKey: "sk-new", wantClaudeTenant: tenant, wantOutput: true},
+		{name: "a new key that an entry already holds", storedKey: "sk-old", apiKey: "sk-new", loginTenant: tenant,
+			claudeKey: "sk-new", wantClaudeKey: "sk-new", wantClaudeTenant: tenant},
+		{name: "the stored key", storedKey: "sk-old", apiKey: "sk-old", loginTenant: tenant, claudeKey: "sk-older",
+			wantClaudeKey: "sk-older", wantClaudeTenant: tenant},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := []cloud.KeychainOption{
+				cloud.WithAppName("safedep-cli-test-" + t.Name()),
+				cloud.WithInsecureFileFallbackPath(t.TempDir() + "/creds.json"),
+			}
+			store, err := cloud.NewKeychainCredentialStore(opts...)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
+			if tc.storedKey != "" {
+				require.NoError(t, store.SaveAPIKeyCredential(tc.storedKey, tenant))
+			}
+			home, agents := agentHome(t, tenant, tc.claudeKey, false)
+			deps := loginDeps{
+				store:        func() (cloud.CredentialStore, error) { return store, nil },
+				storedAPIKey: func() (*cloud.Credentials, error) { return cliauth.StoredAPIKey(opts) },
+				verify:       func(context.Context, cliauth.APIKeyInput) error { return nil },
+				agents:       agents,
+			}
+			var stderr bytes.Buffer
+			output.SetWriters(io.Discard, &stderr)
+			t.Cleanup(func() { output.SetWriters(os.Stdout, os.Stderr) })
+
+			cmd := &cobra.Command{}
+			cmd.SetContext(context.Background())
+			err = apiKeyLogin(cmd, app.New(&config.Config{}), loginFlags{apiKey: true, apiKeyValue: tc.apiKey, tenant: tc.loginTenant}, deps)
+			require.NoError(t, err)
+
+			stored, err := cliauth.StoredAPIKey(opts)
+			require.NoError(t, err)
+			key, err := stored.GetAPIKey()
+			require.NoError(t, err)
+			assert.Equal(t, tc.apiKey, key)
+			assertMCPEntries(t, home, agents, tc.wantClaudeTenant, tc.wantClaudeKey)
+			assert.Equal(t, tc.wantOutput, strings.Contains(stderr.String(), "Updated the API key of the SafeDep MCP server"))
 		})
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/huh"
+	"github.com/safedep/cli/internal/agent"
 	"github.com/safedep/cli/internal/app"
 	cliauth "github.com/safedep/cli/internal/auth"
 	"github.com/safedep/dry/cloud"
@@ -38,11 +39,22 @@ func loginCmd(a *app.App) *cobra.Command {
 		Long: "Authenticate with SafeDep Cloud and store credentials in the keychain under the active profile. " +
 			"Defaults to OAuth2 device-code login (browser-based); pass --api-key to bring an existing API key instead.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			deps := loginDeps{
+				store:        a.CredentialStore,
+				storedAPIKey: a.StoredAPIKey,
+				deviceFlow: func(ctx context.Context) (*cliauth.DeviceFlowResult, error) {
+					return cliauth.RunDeviceFlow(ctx, cliauth.PrintVerification,
+						cliauth.EmailVerificationRetry(cmd.InOrStdin()))
+				},
+				bootstrap: cliauth.PostOAuthBootstrap,
+				verify:    cliauth.VerifyAPIKey,
+				agents:    agent.NewRegistry(),
+			}
 			if flags.apiKey {
-				return runAPIKeyLogin(cmd, a, flags)
+				return apiKeyLogin(cmd, a, flags, deps)
 			}
 
-			return runDeviceLogin(cmd, a, flags)
+			return deviceLogin(cmd, a, flags, deps)
 		},
 	}
 
@@ -58,7 +70,7 @@ func loginCmd(a *app.App) *cobra.Command {
 	return cmd
 }
 
-func runAPIKeyLogin(cmd *cobra.Command, a *app.App, flags loginFlags) error {
+func apiKeyLogin(cmd *cobra.Command, a *app.App, flags loginFlags, deps loginDeps) error {
 	apiKey, err := resolveAPIKey(flags)
 	if err != nil {
 		return err
@@ -72,48 +84,60 @@ func runAPIKeyLogin(cmd *cobra.Command, a *app.App, flags loginFlags) error {
 	in := cliauth.APIKeyInput{APIKey: apiKey, Tenant: tenant}
 
 	tui.Info("Verifying API key against the data plane…")
-	if err := cliauth.VerifyAPIKey(cmd.Context(), in); err != nil {
+	if err := deps.verify(cmd.Context(), in); err != nil {
 		return fmt.Errorf("api key verification failed: %w", err)
 	}
 
-	store, err := a.CredentialStore()
+	store, err := deps.store()
 	if err != nil {
 		return err
 	}
 
+	oldKey := storedKeyValue(deps.storedAPIKey)
 	if err := cliauth.SaveAPIKey(cmd.Context(), store, in); err != nil {
 		return err
 	}
 
 	tui.Success("API key saved for tenant %q (profile %q).", tenant, a.Profile())
+	if apiKey != oldKey {
+		updateMCPKeys(deps.agents, oldKey, in)
+	}
 	return nil
 }
 
-// deviceLoginDeps holds what device login reaches outside the process:
-// the keychain, the browser flow, the control plane and the data plane.
-// runDeviceLogin fills it from App and the network. Tests fill it with fakes.
-type deviceLoginDeps struct {
+// loginDeps holds what login reaches outside the process: the keychain, the
+// browser flow, the control plane, the data plane and the config files of the
+// AI agents. loginCmd fills it from App, the network and the home folder.
+// Tests fill it with fakes.
+type loginDeps struct {
 	store        func() (cloud.CredentialStore, error)
 	storedAPIKey func() (*cloud.Credentials, error)
 	deviceFlow   func(context.Context) (*cliauth.DeviceFlowResult, error)
 	bootstrap    func(context.Context, cliauth.BootstrapInput) (*cliauth.BootstrapResult, error)
 	verify       cliauth.APIKeyVerifier
+	agents       []agent.Agent
 }
 
-func runDeviceLogin(cmd *cobra.Command, a *app.App, flags loginFlags) error {
-	return deviceLogin(cmd, a, flags, deviceLoginDeps{
-		store:        a.CredentialStore,
-		storedAPIKey: a.StoredAPIKey,
-		deviceFlow: func(ctx context.Context) (*cliauth.DeviceFlowResult, error) {
-			return cliauth.RunDeviceFlow(ctx, cliauth.PrintVerification,
-				cliauth.EmailVerificationRetry(cmd.InOrStdin()))
-		},
-		bootstrap: cliauth.PostOAuthBootstrap,
-		verify:    cliauth.VerifyAPIKey,
-	})
+// storedKeyValue returns the API key that the keychain holds for the
+// profile, or "" when it holds none or cannot be read.
+func storedKeyValue(stored func() (*cloud.Credentials, error)) string {
+	creds, err := stored()
+	if err != nil {
+		log.Warnf("auth login: read the stored API key: %v", err)
+		return ""
+	}
+	if creds == nil {
+		return ""
+	}
+	key, err := creds.GetAPIKey()
+	if err != nil {
+		log.Warnf("auth login: read the stored API key: %v", err)
+		return ""
+	}
+	return key
 }
 
-func deviceLogin(cmd *cobra.Command, a *app.App, flags loginFlags, deps deviceLoginDeps) error {
+func deviceLogin(cmd *cobra.Command, a *app.App, flags loginFlags, deps loginDeps) error {
 	if err := validateAPIKeyExpiryDays(flags); err != nil {
 		return err
 	}
@@ -170,6 +194,7 @@ func deviceLogin(cmd *cobra.Command, a *app.App, flags loginFlags, deps deviceLo
 		return err
 	}
 
+	oldKey := storedKeyValue(deps.storedAPIKey)
 	if err := cliauth.SaveBootstrapResult(store, res.AccessToken, res.RefreshToken, bootstrap); err != nil {
 		return err
 	}
@@ -199,6 +224,9 @@ func deviceLogin(cmd *cobra.Command, a *app.App, flags loginFlags, deps deviceLo
 		tui.Success("Authenticated as %s (profile %q). OAuth tokens stored.", bootstrap.Tenant, a.Profile())
 	}
 
+	if bootstrap.APIKey != "" {
+		updateMCPKeys(deps.agents, oldKey, cliauth.APIKeyInput{APIKey: bootstrap.APIKey, Tenant: bootstrap.Tenant})
+	}
 	return nil
 }
 

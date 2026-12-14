@@ -66,6 +66,14 @@
   labels: [status, auth]
   gap: Only the device login records the expiry of a key, and the suite signs in with a pasted key that has no recorded expiry. The unit tests of setup status own the case.
 
+- id: auth/login/updates-mcp-entries
+  title: auth login writes a new API key into the MCP entries
+  category: auth
+  tier: P1
+  guarantee: When auth login stores a new API key, the SafeDep MCP server entry of each AI agent that has one gets the new key. An agent with no entry gets none.
+  labels: [auth, mcp, cloud]
+  gap: Needs a second valid API key of the test tenant, because login checks each pasted key with SafeDep Cloud. The unit tests of auth login own the case.
+
 - id: setup/install/without-inventory
   title: --without inventory installs no vet
   category: setup

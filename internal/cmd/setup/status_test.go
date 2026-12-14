@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/cloud/endpointsync"
@@ -23,6 +25,7 @@ import (
 	"github.com/safedep/cli/internal/account"
 	"github.com/safedep/cli/internal/agent"
 	"github.com/safedep/cli/internal/app"
+	cliauth "github.com/safedep/cli/internal/auth"
 	"github.com/safedep/cli/internal/config"
 	"github.com/safedep/cli/internal/orchestrator"
 	"github.com/safedep/cli/internal/schedule"
@@ -63,10 +66,11 @@ func (j statusJobs) Remove(context.Context, string) (schedule.State, error) {
 }
 
 type statusHarness struct {
-	svc  *statusService
-	host *pkghost.Host
-	home string
-	bin  string
+	svc      *statusService
+	host     *pkghost.Host
+	home     string
+	bin      string
+	keychain cloud.CredentialStore
 }
 
 func binFile(tool string) string {
@@ -79,7 +83,8 @@ func binFile(tool string) string {
 // newStatusHarness points the user folders at a temporary home with the user
 // link folder and bin on PATH. It caches a signed manifest with pmg 0.38.0
 // (0.36.0 revoked), vet 2.1.0 and the CLI 1.0.0, and writes the user cloud
-// file of acme with key storage.
+// file of acme with key storage. The keychain holds the API key sk-1 of acme,
+// which expires in 60 days.
 func newStatusHarness(t *testing.T, jobs toolsetup.JobScheduler, storage cloud.KeyStorage) *statusHarness {
 	t.Helper()
 	output.SetWriters(io.Discard, io.Discard)
@@ -118,6 +123,15 @@ func newStatusHarness(t *testing.T, jobs toolsetup.JobScheduler, storage cloud.K
 
 	cloudFile, err := cloud.UserCloudFilePath()
 	require.NoError(t, err)
+	keychain := []cloud.KeychainOption{
+		cloud.WithAppName("safedep-cli-test-" + t.Name()),
+		cloud.WithInsecureFileFallbackPath(filepath.Join(t.TempDir(), "creds.json")),
+	}
+	store, err := cloud.NewKeychainCredentialStore(keychain...)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	require.NoError(t, store.SaveAPIKeyCredentialWithMetadata("sk-1", acme,
+		cloud.APIKeyMetadata{ExpiresAt: time.Now().Add(60 * 24 * time.Hour)}))
 	return &statusHarness{
 		svc: &statusService{
 			insp:  insp,
@@ -126,11 +140,12 @@ func newStatusHarness(t *testing.T, jobs toolsetup.JobScheduler, storage cloud.K
 				return managed.Status{Mode: managed.ModeUser, Source: cloudFile, Tenant: acme}, nil
 			},
 			keyStorage: cloud.ReadKeyStorage,
+			apiKey:     func() (*cloud.Credentials, error) { return cliauth.StoredAPIKey(keychain) },
 			endpoint:   endpointResolver{identity: fakeIdentity},
 			agents:     agent.NewRegistry(),
 			recordPath: setuprecord.Path(insp.Layout),
 		},
-		host: h, home: home, bin: bin,
+		host: h, home: home, bin: bin, keychain: store,
 	}
 }
 
@@ -310,6 +325,125 @@ func TestSetupStatusReportsADegradedSetupWithExitCode10(t *testing.T) {
 			assert.Equal(t, 10, exitCodeOf(t, rep.exitError()))
 			assert.Equal(t, tc.wantUseCase, rep.UseCases[1])
 			assert.Equal(t, tc.wantIssues, issueCodes(rep.Issues))
+		})
+	}
+}
+
+// pmg, vet and the MCP entries send the API key of the keychain and stop at
+// its expiry. Status warns before that, fails the machine once it expired,
+// and names the command that replaces the key. It never calls SafeDep Cloud.
+func TestSetupStatusReportsTheStateOfTheAPIKey(t *testing.T) {
+	now := time.Now()
+	expiring, expired := now.Add(5*24*time.Hour), now.Add(-24*time.Hour)
+	tests := []struct {
+		name string
+		// key is the API key of the keychain. nil keeps the key of the
+		// harness, sk-1, which expires in 60 days.
+		key            func(store cloud.CredentialStore) error
+		apiKeyErr      error
+		noKey          bool
+		mcpEntry       string
+		wantCompliance string
+		wantExit       int
+		wantIssues     []statusIssue
+		wantMCP        statusUseCase
+	}{
+		{
+			name: "a key that expires within 14 days",
+			key: func(store cloud.CredentialStore) error {
+				return store.SaveAPIKeyCredentialWithMetadata("sk-1", acme, cloud.APIKeyMetadata{ExpiresAt: expiring})
+			},
+			wantCompliance: "degraded", wantExit: 10,
+			wantIssues: []statusIssue{{Code: "API_KEY_EXPIRING",
+				Detail: "Your API key expires on " + expiring.UTC().Format(time.DateOnly), Fix: "safedep auth login", compliance: "degraded"}},
+		},
+		{
+			name: "an expired key",
+			key: func(store cloud.CredentialStore) error {
+				return store.SaveAPIKeyCredentialWithMetadata("sk-1", acme, cloud.APIKeyMetadata{ExpiresAt: expired})
+			},
+			wantCompliance: "noncompliant", wantExit: 1,
+			wantIssues: []statusIssue{{Code: "API_KEY_EXPIRED",
+				Detail: "Your API key expired on " + expired.UTC().Format(time.DateOnly) +
+					". pmg, vet and the MCP server can't reach SafeDep Cloud", Fix: "safedep auth login", compliance: "noncompliant"}},
+		},
+		{
+			// A key that a person pasted has no recorded expiry. It is not
+			// known to be bad, so it does not fail the machine.
+			name:           "a key with no recorded expiry",
+			key:            func(store cloud.CredentialStore) error { return store.SaveAPIKeyCredential("sk-1", acme) },
+			wantCompliance: "compliant",
+			wantIssues: []statusIssue{{Code: "API_KEY_EXPIRY_UNKNOWN",
+				Detail: "The expiry of your API key is not recorded, so status can't warn before it expires", Fix: "safedep auth login"}},
+		},
+		{
+			name:           "no key",
+			noKey:          true,
+			wantCompliance: "degraded", wantExit: 10,
+			wantIssues: []statusIssue{{Code: "API_KEY_MISSING",
+				Detail: "No API key is stored, so pmg and vet can't reach SafeDep Cloud", Fix: "safedep auth login", compliance: "degraded"}},
+		},
+		{
+			name:           "a keychain that cannot be read",
+			apiKeyErr:      errors.New("keychain is locked"),
+			wantCompliance: "compliant",
+			wantIssues: []statusIssue{{Code: "API_KEY_UNREADABLE",
+				Detail: "Can't read the API key from the keychain: keychain is locked"}},
+		},
+		{
+			name:           "an MCP entry with an older key of the tenant",
+			mcpEntry:       `{"url":"https://mcp.example.test/v1","headers":{"Authorization":"Bearer sk-0","X-Tenant-ID":"` + acme + `"}}`,
+			wantCompliance: "degraded", wantExit: 10,
+			wantIssues: []statusIssue{},
+			wantMCP: statusUseCase{ID: "mcp", State: "degraded", Issues: []toolsetup.Issue{{Code: "MCP_KEY_STALE",
+				Detail: "The SafeDep MCP server entry in CLAUDE_JSON for claude-code has an older API key",
+				Fix:    "safedep protect mcp install"}}},
+		},
+		{
+			// The entry belongs to another profile, so it is not stale.
+			name:           "an MCP entry of another tenant",
+			mcpEntry:       `{"url":"https://mcp.example.test/v1","headers":{"Authorization":"Bearer sk-0","X-Tenant-ID":"beta.safedep.io"}}`,
+			wantCompliance: "compliant",
+			wantIssues:     []statusIssue{},
+		},
+		{
+			name:           "an MCP entry with the key of the keychain",
+			mcpEntry:       `{"url":"https://mcp.example.test/v1","headers":{"Authorization":"Bearer sk-1","X-Tenant-ID":"` + acme + `"}}`,
+			wantCompliance: "compliant",
+			wantIssues:     []statusIssue{},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newStatusHarness(t, statusJobs{installed: true}, cloud.KeyStorageKeychain)
+			h.setUp(t, "0.38.0", allUseCases())
+			claudeJSON := filepath.Join(h.home, ".claude.json")
+			if tc.mcpEntry != "" {
+				require.NoError(t, os.WriteFile(claudeJSON, []byte(`{"mcpServers":{"safedep":`+tc.mcpEntry+`}}`), 0o600))
+			}
+			if tc.key != nil {
+				require.NoError(t, tc.key(h.keychain))
+			}
+			if tc.noKey || tc.apiKeyErr != nil {
+				h.svc.apiKey = func() (*cloud.Credentials, error) { return nil, tc.apiKeyErr }
+			}
+			requests := h.host.Requests()
+
+			rep, err := h.svc.run(context.Background())
+
+			require.NoError(t, err)
+			assert.Equal(t, requests, h.host.Requests(), "setup status makes no network call")
+			assert.Equal(t, tc.wantCompliance, rep.Compliance)
+			assert.Equal(t, tc.wantExit, exitCodeOf(t, rep.exitError()))
+			assert.Equal(t, tc.wantIssues, rep.Issues)
+			wantMCP := tc.wantMCP
+			if wantMCP.ID == "" {
+				wantMCP = statusUseCase{ID: "mcp", State: "ready"}
+			}
+			for i := range wantMCP.Issues {
+				wantMCP.Issues[i].Detail = strings.ReplaceAll(wantMCP.Issues[i].Detail, "CLAUDE_JSON", claudeJSON)
+			}
+			assert.Equal(t, wantMCP, rep.UseCases[2])
 		})
 	}
 }

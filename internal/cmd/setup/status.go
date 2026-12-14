@@ -26,8 +26,9 @@ func statusCmd(a *app.App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
 		Short: "Show the SafeDep setup and its compliance for the current user",
-		Long:  "Show the SafeDep setup for the current user. Reads local files only. Exits non-zero when the setup is not compliant.",
-		Args:  cobra.NoArgs,
+		Long: "Show the SafeDep setup for the current user. Reads local files and the API key in the keychain, " +
+			"with no network call. Exits non-zero when the setup is not compliant.",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			insp, err := toolstate.NewInspector()
 			if err != nil {
@@ -43,6 +44,7 @@ func statusCmd(a *app.App) *cobra.Command {
 				setup:      toolsetup.New(insp.Store, insp.Layout, run, jobs),
 				mode:       cloudmode.UserScopeMode,
 				keyStorage: cloud.ReadKeyStorage,
+				apiKey:     a.StoredAPIKey,
 				endpoint:   newEndpointResolver(),
 				agents:     agent.NewRegistry(),
 				recordPath: setuprecord.Path(insp.Layout),

@@ -24,6 +24,8 @@ The API key has one of these states:
 
 The overall status is `authenticated` only when the OAuth token is valid and the API key has not expired.
 
+[`safedep setup status`](./setup-status.md) reports the same states of the API key as issues, such as `API_KEY_EXPIRED`, and an expired key makes the setup `noncompliant`.
+
 | Mode | Format |
 |---|---|
 | `table` | Tabular block with badges for each credential. |

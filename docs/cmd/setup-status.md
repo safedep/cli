@@ -17,7 +17,7 @@ stdout. The line about a compliance value other than `compliant` goes to stderr.
 The command reads local files: the user cloud file, the setup record that
 [`safedep setup install`](./setup-install.md) writes, the tool receipts, PATH, the config files of the
 AI agents and the cached tool manifest. After a setup in `user` mode, it also reads the API key of the
-profile that the setup record names from the keychain. It makes no network call, asks no question and writes no file. It
+profile that the setup record names from the keychain. It makes no network call, asks no question and writes no file, except that the keychain library can move a plaintext credential file of an older release to its current path. It
 runs no tool command. It asks the OS scheduler for the daily audit job, with the credential profile
 that the setup record names.
 
@@ -71,7 +71,7 @@ the setup of the current user.
   | `CLOUD_OFF` | `degraded` | The receipt of the package guard tool does not show that setup turned on its cloud connection. |
   | `SETUP_STEP_MISSING` | `broken` | The receipt of the package guard tool does not record the step that installs its shims. |
   | `PER_USER_JOB_MISSING` | `degraded` | The OS scheduler does not hold or does not run the daily audit job. With no systemd user manager, the fix names the `systemctl --user` commands that start the job. |
-  | `MCP_KEY_STALE` | `degraded` | The MCP entry of an AI agent holds an API key of the tenant that is not the key of the keychain. The entry stops working when its key expires. The fix is `safedep protect mcp install`, with the `--profile` of the setup record. An entry of another tenant belongs to another profile, so status does not report it. |
+  | `MCP_KEY_STALE` | `degraded` | The MCP entry of an AI agent holds an API key of the tenant that is not the key of the keychain. The entry stops working when its key expires. The fix is `safedep protect mcp install`, with the `--profile` of the setup record. That command prefers `SAFEDEP_API_KEY` and `SAFEDEP_TENANT_ID` to the keychain, so unset them before you run it. An entry of another tenant belongs to another profile, so status does not report it. |
 - **Tools.** Each tool of the CLI catalog with its version, owner, integrity, path and the latest
   version of the cached tool manifest. A tool that the CLI did not install shows its real owner, such
   as `external` for a copy that a person installed by hand.

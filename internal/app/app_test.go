@@ -69,3 +69,18 @@ func TestAccessorsNameAnInvalidUserCloudFile(t *testing.T) {
 		})
 	}
 }
+
+// A fix that a person copies must name the profile that it fixes, in a form
+// that a shell keeps as one argument.
+func TestCommandForProfileNamesTheProfileAsOneArgument(t *testing.T) {
+	tests := []struct{ profile, want string }{
+		{"", "safedep auth login"},
+		{"default", "safedep auth login --profile default"},
+		{"work", "safedep auth login --profile work"},
+		{"work team", "safedep auth login --profile 'work team'"},
+		{"o'neil", `safedep auth login --profile 'o'\''neil'`},
+	}
+	for _, tc := range tests {
+		assert.Equal(t, tc.want, CommandForProfile("safedep auth login", tc.profile))
+	}
+}

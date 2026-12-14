@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unicode"
 	"sync"
 	"time"
 
@@ -452,4 +453,20 @@ func closeAndLog(label string, closeFn func() error) {
 	if err := closeFn(); err != nil {
 		log.Warnf("app: close %s: %v", label, err)
 	}
+}
+
+// CommandForProfile adds --profile to a command that a person copies to fix
+// a profile. Without it the command works on the active profile of the next
+// shell. An empty profile adds nothing. The profile is quoted when a shell
+// would split it.
+func CommandForProfile(command, profile string) string {
+	if profile == "" {
+		return command
+	}
+	if strings.ContainsFunc(profile, func(r rune) bool {
+		return r != '-' && r != '_' && r != '.' && r != '@' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}) {
+		profile = "'" + strings.ReplaceAll(profile, "'", `'\''`) + "'"
+	}
+	return command + " --profile " + profile
 }

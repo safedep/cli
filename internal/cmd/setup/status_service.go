@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/safedep/dry/cloud"
+
+	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/dry/cloud/managed"
 
 	"github.com/safedep/cli/internal/account"
@@ -192,16 +194,6 @@ const (
 	mcpCommand    = "safedep protect mcp install"
 )
 
-// withProfile adds the profile of the setup record to a fix. Without it the
-// fix works on the active profile, and a setup of another profile stays
-// broken.
-func withProfile(command, profile string) string {
-	if profile == "" || profile == cloud.DefaultProfile {
-		return command
-	}
-	return command + " --profile " + profile
-}
-
 // apiKeyState reports the API key of the keychain that pmg, vet and the MCP
 // entries send. They stop at its expiry, so an expired key breaks the setup.
 // It reads the profile of the setup record, which the daily audit job and the
@@ -212,7 +204,7 @@ func (s *statusService) apiKeyState(rep *statusReport, profile string) *cliauth.
 	add := func(code, compliance, detail, fix string) {
 		rep.Issues = append(rep.Issues, statusIssue{Code: code, Detail: detail, Fix: fix, compliance: compliance})
 	}
-	login := withProfile(loginCommand, profile)
+	login := app.CommandForProfile(loginCommand, profile)
 	creds, err := s.apiKey(profile)
 	if err != nil {
 		add(issueAPIKeyUnreadable, "", "Can't read the API key from the keychain: "+err.Error(), "")
@@ -323,7 +315,7 @@ func (s *statusService) mcpState(rec setuprecord.Record, key *cliauth.APIKeyInpu
 				Detail: fmt.Sprintf("%s has no SafeDep MCP server entry for %s", rec.MCPEntries[name], name), Fix: repairCommand})
 		case key != nil && staleMCPKey(*entry, *key):
 			issues = append(issues, toolsetup.Issue{Code: issueMCPKeyStale,
-				Detail: fmt.Sprintf("The SafeDep MCP server entry in %s for %s has an older API key", rec.MCPEntries[name], name), Fix: withProfile(mcpCommand, rec.Profile)})
+				Detail: fmt.Sprintf("The SafeDep MCP server entry in %s for %s has an older API key", rec.MCPEntries[name], name), Fix: app.CommandForProfile(mcpCommand, rec.Profile)})
 		}
 	}
 	if len(issues) > 0 {

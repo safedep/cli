@@ -41,7 +41,8 @@ the setup of the current user.
   its recorded expiry, with the rule of
   [`safedep auth status`](./auth-status.md). It reports an issue for each state other than `valid`.
   The fix of each one is `safedep auth login`, which replaces the key and updates the MCP entries. When
-  the setup record names a profile other than `default`, each fix adds `--profile <name>`.
+  the setup record names a profile, each fix adds `--profile <name>`. When the record names none, as
+  after a setup without the inventory use case, status reads the key of the active profile.
 
   | Code | Compliance | Condition |
   |---|---|---|
@@ -70,7 +71,7 @@ the setup of the current user.
   | `CLOUD_OFF` | `degraded` | The receipt of the package guard tool does not show that setup turned on its cloud connection. |
   | `SETUP_STEP_MISSING` | `broken` | The receipt of the package guard tool does not record the step that installs its shims. |
   | `PER_USER_JOB_MISSING` | `degraded` | The OS scheduler does not hold or does not run the daily audit job. With no systemd user manager, the fix names the `systemctl --user` commands that start the job. |
-  | `MCP_KEY_STALE` | `degraded` | The MCP entry of an AI agent holds an API key of the tenant that is not the key of the keychain. The entry stops working when its key expires. The fix is `safedep protect mcp install`. An entry of another tenant belongs to another profile, so status does not report it. |
+  | `MCP_KEY_STALE` | `degraded` | The MCP entry of an AI agent holds an API key of the tenant that is not the key of the keychain. The entry stops working when its key expires. The fix is `safedep protect mcp install`, with the `--profile` of the setup record. An entry of another tenant belongs to another profile, so status does not report it. |
 - **Tools.** Each tool of the CLI catalog with its version, owner, integrity, path and the latest
   version of the cached tool manifest. A tool that the CLI did not install shows its real owner, such
   as `external` for a copy that a person installed by hand.
@@ -100,7 +101,7 @@ These issues are warnings and do not change the compliance value:
 | `PLAN_FEATURE_MISSING` | Your plan doesn't include a SafeDep Cloud feature. |
 | `LINK_DIR_NOT_ON_PATH` | The user link folder is not on PATH in this shell. Run `exec $SHELL -l`, or open a new terminal on Windows. |
 | `MANIFEST_NOT_CACHED` | No tool manifest is cached. Run `safedep tool manifest sync`. |
-| `API_KEY_EXPIRY_UNKNOWN` | The expiry of the API key is not recorded. Run `safedep auth login` to replace it with a key whose expiry is recorded. |
+| `API_KEY_EXPIRY_UNKNOWN` | The expiry of the API key is not recorded. Run `safedep auth login`, with the `--profile` of the setup record, to replace it with a key whose expiry is recorded. |
 | `API_KEY_UNREADABLE` | The keychain cannot be read. |
 
 ## JSON
@@ -146,7 +147,7 @@ safedep setup status
 safedep setup status -o json
 ```
 
-An expired key gives this issue line in the table and plain modes:
+An expired key gives this issue line in the table mode:
 
 ```
 API_KEY_EXPIRED: Your API key expired on 2026-12-13. pmg, vet and the MCP server can't reach SafeDep Cloud. Fix: safedep auth login
@@ -154,5 +155,6 @@ API_KEY_EXPIRED: Your API key expired on 2026-12-13. pmg, vet and the MCP server
 
 ## Authentication
 
-None. The command reads the API key of the active profile from the keychain, as `safedep auth status`
-does. It does not send the key.
+None. The command reads the API key of the profile that the setup record names from the keychain, or
+of the active profile when the record names none, as `safedep auth status` does. It does not send the
+key.

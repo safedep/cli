@@ -40,7 +40,7 @@ Updated the API key of the SafeDep MCP server for claude-code, cursor. Restart c
 Login updates the global entry of an agent only when all of these hold:
 
 1. The entry has an `Authorization: Bearer` key and an `X-Tenant-ID`, as SafeDep writes them.
-2. The entry holds the key that login replaced, or a key of the tenant of the new key. An entry of another tenant belongs to another profile and stays.
+2. The entry holds the key that login replaced, or a key of the tenant of the new key. An entry that holds another key of another tenant belongs to another profile and stays. An entry that holds the replaced key moves to the new key and its tenant, as the profile does.
 3. The entry does not hold the new key already.
 
 Login keeps the URL and the other headers of the entry. It adds no entry to an agent that has none, and it does not change a workspace entry. When login keeps the stored key, it changes no entry.

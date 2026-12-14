@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/safedep/cli/internal/agent"
+	"github.com/safedep/cli/internal/app"
 	cliauth "github.com/safedep/cli/internal/auth"
 	"github.com/safedep/cli/internal/endpoint"
 	"github.com/safedep/dry/tui"
@@ -15,14 +16,14 @@ import (
 // that holds oldKey, or a key of the tenant of next, changes: an entry of
 // another tenant belongs to another profile, and an agent with no entry gets
 // none. The key is already stored, so a failure only warns.
-func updateMCPKeys(agents []agent.Agent, oldKey string, next cliauth.APIKeyInput) {
+func updateMCPKeys(agents []agent.Agent, profile, oldKey string, next cliauth.APIKeyInput) {
 	var updated []string
 	for _, a := range agents {
 		changed, err := updateMCPKey(a, oldKey, next)
 		switch {
 		case err != nil:
-			tui.Warning("Could not update the API key of the SafeDep MCP server for %s: %v. Run 'safedep protect mcp install' to fix it",
-				a.Name(), err)
+			tui.Warning("Could not update the API key of the SafeDep MCP server for %s: %v. Run '%s' to fix it",
+				a.Name(), err, app.CommandForProfile("safedep protect mcp install", profile))
 		case changed:
 			updated = append(updated, a.Name())
 		}
@@ -46,7 +47,9 @@ func updateMCPKey(a agent.Agent, oldKey string, next cliauth.APIKeyInput) (bool,
 	if !ok || key == next.APIKey || (key != oldKey && tenant != next.Tenant) {
 		return false, nil
 	}
-	if err := inj.SetGlobalHeaders(endpoint.WithMCPAPIKey(*entry, next.APIKey, next.Tenant).Headers); err != nil {
+	// Only the two credential headers, so a header that changed since the
+	// read is not written back.
+	if err := inj.SetGlobalHeaders(endpoint.WithMCPAPIKey(agent.MCPConfig{}, next.APIKey, next.Tenant).Headers); err != nil {
 		return false, err
 	}
 	return true, nil

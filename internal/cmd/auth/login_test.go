@@ -72,7 +72,9 @@ func agentHome(t *testing.T, tenant, claudeKey string, brokenCursor bool) (strin
 		return []byte(`{"mcpServers":{"safedep":{"url":"https://mcp.example.test/v1","disabled":true,"timeout":5000,"headers":{` +
 			`"Authorization":"Bearer ` + key + `","X-Tenant-ID":"` + tenant + `","X-Endpoint-ID":"ep-1","X-Agent-Name":"` + name + `"}}}}`)
 	}
-	require.NoError(t, os.WriteFile(filepath.Join(home, ".claude.json"), entry("claude-code", claudeKey, tenant), 0o600))
+	claude := entry("claude-code", claudeKey, tenant)
+	claude = append([]byte(`{"counter":9007199254740993,`), claude[1:]...)
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".claude.json"), claude, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".gemini", "settings.json"), entry("gemini-cli", "sk-other", "other.safedep.io"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".config", "opencode", "opencode.json"),
 		[]byte(`{"mcp":{"safedep":{"type":"remote","url":"https://mcp.example.test/own"}}}`), 0o600))
@@ -129,6 +131,7 @@ func assertMCPEntries(t *testing.T, home string, agents []agent.Agent, tenant, w
 	require.NoError(t, json.Unmarshal(raw, &claudeFile))
 	assert.Equal(t, true, claudeFile.MCPServers["safedep"]["disabled"])
 	assert.InDelta(t, 5000, claudeFile.MCPServers["safedep"]["timeout"], 0)
+	assert.Regexp(t, `"counter":\s*9007199254740993\b`, string(raw), "a number of another tool keeps each digit")
 	gemini := mcpEntryOf(t, agents, "gemini-cli")
 	require.NotNil(t, gemini)
 	assert.Equal(t, "Bearer sk-other", gemini.Headers["Authorization"])
@@ -157,6 +160,7 @@ func TestDeviceLogin(t *testing.T) {
 		pickedTenant string
 		brokenCursor bool
 		stuckAgent   bool
+		profile      string
 		wantAPIKey   string
 		wantVerified bool
 		wantOutput   []string
@@ -182,10 +186,11 @@ func TestDeviceLogin(t *testing.T) {
 			storedExpiry: now.Add(-24 * time.Hour),
 			brokenCursor: true,
 			stuckAgent:   true,
+			profile:      "work team",
 			wantAPIKey:   "sk-new",
 			wantOutput: []string{"Could not update the API key of the SafeDep MCP server for cursor",
 				"Could not update the API key of the SafeDep MCP server for stuck-agent: config is locked. " +
-					"Run 'safedep protect mcp install' to fix it",
+					"Run 'safedep protect mcp install --profile 'work team'' to fix it",
 				"Updated the API key of the SafeDep MCP server for claude-code. Restart claude-code to load it."},
 		},
 		{
@@ -273,7 +278,9 @@ func TestDeviceLogin(t *testing.T) {
 
 			cmd := &cobra.Command{}
 			cmd.SetContext(context.Background())
-			err = deviceLogin(cmd, app.New(&config.Config{}), loginFlags{tenant: tenant, apiKeyExpiryDays: 90}, deps)
+			a := app.New(&config.Config{})
+			a.SetProfile(tc.profile)
+			err = deviceLogin(cmd, a, loginFlags{tenant: tenant, apiKeyExpiryDays: 90}, deps)
 			require.NoError(t, err)
 
 			stored, err := cliauth.StoredAPIKey(opts)

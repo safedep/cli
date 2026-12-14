@@ -100,7 +100,7 @@ func apiKeyLogin(cmd *cobra.Command, a *app.App, flags loginFlags, deps loginDep
 
 	tui.Success("API key saved for tenant %q (profile %q).", tenant, a.Profile())
 	if apiKey != oldKey {
-		updateMCPKeys(deps.agents, oldKey, in)
+		updateMCPKeys(deps.agents, explicitProfile(a), oldKey, in)
 	}
 	return nil
 }
@@ -225,7 +225,7 @@ func deviceLogin(cmd *cobra.Command, a *app.App, flags loginFlags, deps loginDep
 	}
 
 	if bootstrap.APIKey != "" {
-		updateMCPKeys(deps.agents, oldKey, cliauth.APIKeyInput{APIKey: bootstrap.APIKey, Tenant: bootstrap.Tenant})
+		updateMCPKeys(deps.agents, explicitProfile(a), oldKey, cliauth.APIKeyInput{APIKey: bootstrap.APIKey, Tenant: bootstrap.Tenant})
 	}
 	return nil
 }
@@ -389,4 +389,13 @@ func tenantFromResolver(get func() (cloud.CredentialResolver, error)) string {
 		return ""
 	}
 	return t
+}
+
+// explicitProfile is the active profile for a command that a person copies,
+// or empty for the default profile, which needs no flag.
+func explicitProfile(a *app.App) string {
+	if p := a.Profile(); p != cloud.DefaultProfile {
+		return p
+	}
+	return ""
 }

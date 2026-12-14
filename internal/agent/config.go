@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -174,9 +175,16 @@ func readJSONFile(path string) (map[string]any, error) {
 		return make(map[string]any), nil
 	}
 
+	// UseNumber keeps each number of the file as written. A float64 would
+	// round a large integer of another tool when the file is written back.
 	var data map[string]any
-	if err := json.Unmarshal(raw, &data); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&data); err != nil {
 		return nil, fmt.Errorf("agent: parse %s: %w", path, err)
+	}
+	if dec.More() {
+		return nil, fmt.Errorf("agent: parse %s: data after the JSON object", path)
 	}
 
 	return data, nil

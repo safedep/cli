@@ -70,9 +70,9 @@ type statusService struct {
 	setup      *toolsetup.Service
 	mode       func() (managed.Status, error)
 	keyStorage func() (cloud.KeyStorage, error)
-	// apiKey returns the API key of the active profile from the keychain, or
-	// nil when the keychain holds none.
-	apiKey     func() (*cloud.Credentials, error)
+	// apiKey returns the API key of the profile from the keychain, or nil
+	// when the keychain holds none. An empty profile is the active profile.
+	apiKey     func(profile string) (*cloud.Credentials, error)
 	endpoint   endpointResolver
 	agents     []agent.Agent
 	recordPath string
@@ -168,7 +168,7 @@ func (s *statusService) run(ctx context.Context) (*statusReport, error) {
 	var key *cliauth.APIKeyInput
 	if st.Mode == managed.ModeUser && setupRan && rec.Cloud != "" {
 		s.cloud(rep, rec)
-		key = s.apiKeyState(rep)
+		key = s.apiKeyState(rep, rec.Profile)
 	}
 	if err := s.endpointState(rep); err != nil {
 		return nil, err
@@ -194,13 +194,15 @@ const (
 
 // apiKeyState reports the API key of the keychain that pmg, vet and the MCP
 // entries send. They stop at its expiry, so an expired key breaks the setup.
+// It reads the profile of the setup record, which the daily audit job and the
+// MCP entries use, and not the profile of this command.
 // It returns the key, or nil when there is none to compare the MCP entries
 // with.
-func (s *statusService) apiKeyState(rep *statusReport) *cliauth.APIKeyInput {
+func (s *statusService) apiKeyState(rep *statusReport, profile string) *cliauth.APIKeyInput {
 	add := func(code, compliance, detail, fix string) {
 		rep.Issues = append(rep.Issues, statusIssue{Code: code, Detail: detail, Fix: fix, compliance: compliance})
 	}
-	creds, err := s.apiKey()
+	creds, err := s.apiKey(profile)
 	if err != nil {
 		add(issueAPIKeyUnreadable, "", "Can't read the API key from the keychain: "+err.Error(), "")
 		return nil

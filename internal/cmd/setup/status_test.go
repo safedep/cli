@@ -127,7 +127,9 @@ func newStatusHarness(t *testing.T, jobs toolsetup.JobScheduler, storage cloud.K
 		cloud.WithAppName("safedep-cli-test-" + t.Name()),
 		cloud.WithInsecureFileFallbackPath(filepath.Join(t.TempDir(), "creds.json")),
 	}
-	store, err := cloud.NewKeychainCredentialStore(keychain...)
+	// The key is in the profile of the setup record, not in the active
+	// profile, so status must read the profile of the record.
+	store, err := cloud.NewKeychainCredentialStore(append(keychain, cloud.WithProfile(allUseCases().Profile))...)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	require.NoError(t, store.SaveAPIKeyCredentialWithMetadata("sk-1", acme,
@@ -140,7 +142,9 @@ func newStatusHarness(t *testing.T, jobs toolsetup.JobScheduler, storage cloud.K
 				return managed.Status{Mode: managed.ModeUser, Source: cloudFile, Tenant: acme}, nil
 			},
 			keyStorage: cloud.ReadKeyStorage,
-			apiKey:     func() (*cloud.Credentials, error) { return cliauth.StoredAPIKey(keychain) },
+			apiKey: func(profile string) (*cloud.Credentials, error) {
+				return cliauth.StoredAPIKey(append(keychain, cloud.WithProfile(profile)))
+			},
 			endpoint:   endpointResolver{identity: fakeIdentity},
 			agents:     agent.NewRegistry(),
 			recordPath: setuprecord.Path(insp.Layout),
@@ -425,7 +429,7 @@ func TestSetupStatusReportsTheStateOfTheAPIKey(t *testing.T) {
 				require.NoError(t, tc.key(h.keychain))
 			}
 			if tc.noKey || tc.apiKeyErr != nil {
-				h.svc.apiKey = func() (*cloud.Credentials, error) { return nil, tc.apiKeyErr }
+				h.svc.apiKey = func(string) (*cloud.Credentials, error) { return nil, tc.apiKeyErr }
 			}
 			requests := h.host.Requests()
 

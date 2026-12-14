@@ -17,7 +17,7 @@ stdout. The line about a compliance value other than `compliant` goes to stderr.
 The command reads local files: the user cloud file, the setup record that
 [`safedep setup install`](./setup-install.md) writes, the tool receipts, PATH, the config files of the
 AI agents and the cached tool manifest. After a setup in `user` mode, it also reads the API key of the
-active profile from the keychain. It makes no network call, asks no question and writes no file. It
+profile that the setup record names from the keychain. It makes no network call, asks no question and writes no file. It
 runs no tool command. It asks the OS scheduler for the daily audit job, with the credential profile
 that the setup record names.
 
@@ -37,7 +37,8 @@ the setup of the current user.
   tools keep their baseline protection, so this issue does not change the compliance value.
 - **Key storage.** Where the shared credential is: `keychain` or `file`, from the user cloud file.
 - **API key.** pmg, vet and the MCP entries send the API key of the keychain, and they stop when it
-  expires. Status reads the key of the active profile and its recorded expiry, with the rule of
+  expires. Status reads the key of the profile that the setup record names, as the daily audit job does, and
+  its recorded expiry, with the rule of
   [`safedep auth status`](./auth-status.md). It reports an issue for each state other than `valid`.
   The fix of each one is `safedep auth login`, which replaces the key and updates the MCP entries.
 

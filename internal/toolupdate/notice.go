@@ -7,13 +7,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/safedep/dry/cloud/managed"
 	"github.com/safedep/dry/log"
 	"github.com/safedep/dry/release/schema"
 	"github.com/safedep/dry/tui"
 	"github.com/safedep/dry/tui/output"
 	"github.com/safedep/dry/updater"
 
-	"github.com/safedep/cli/internal/cloudmode"
 	"github.com/safedep/cli/internal/toolcache"
 	"github.com/safedep/cli/internal/toolrelease"
 	clitui "github.com/safedep/cli/internal/tui"
@@ -27,7 +27,7 @@ var (
 	// shows its notice on the next run.
 	refreshWait      = 100 * time.Millisecond
 	stderrIsTerminal = clitui.StderrIsTerminal
-	managedEndpoint  = cloudmode.Managed
+	quiet            = managed.Quiet
 )
 
 // Notice is the check of the running CLI for one command. A nil Notice shows
@@ -41,9 +41,10 @@ type Notice struct {
 // StartNotice starts the check of the running CLI against the cached tool
 // manifest in the background. It returns nil and writes nothing when a person
 // cannot see the notice: in agent mode, with JSON output, with no terminal on
-// stderr, or on a managed endpoint.
+// stderr, or when IT or the package manager of the system owns the update of
+// the CLI, as managed.Quiet reports.
 func StartNotice(ctx context.Context, jsonOutput bool) *Notice {
-	if jsonOutput || output.CurrentMode() == output.Agent || version.Version == unstamped || !stderrIsTerminal() || managedEndpoint() {
+	if jsonOutput || output.CurrentMode() == output.Agent || version.Version == unstamped || !stderrIsTerminal() || quiet() {
 		return nil
 	}
 	layout, err := toolcache.UserLayout()

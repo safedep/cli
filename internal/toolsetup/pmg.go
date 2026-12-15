@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/safedep/dry/toolcontract"
+
 	"github.com/safedep/cli/internal/toolcache"
 )
 
@@ -18,7 +20,7 @@ var (
 // does not apply the cloud policy of the tenant.
 var pmgAdapter = adapter{
 	tool:    "pmg",
-	useCase: "packages",
+	useCase: toolcontract.UseCasePackages,
 	steps: []step{
 		{
 			plan:   "connect pmg to SafeDep Cloud",

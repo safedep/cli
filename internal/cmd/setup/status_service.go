@@ -13,6 +13,7 @@ import (
 
 	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/dry/cloud/managed"
+	"github.com/safedep/dry/toolcontract"
 
 	"github.com/safedep/cli/internal/account"
 	"github.com/safedep/cli/internal/agent"
@@ -265,7 +266,7 @@ func (s *statusService) cloud(rep *statusReport, rec setuprecord.Record) {
 
 func (s *statusService) useCases(ctx context.Context, rep *statusReport, rec setuprecord.Record, key *cliauth.APIKeyInput) error {
 	setup := s.setup.WithProfile(rec.Profile)
-	for _, uc := range append(toolsetup.UseCases(), toolsetup.UseCase{ID: useCaseMCP}) {
+	for _, uc := range append(toolsetup.UseCases(), toolsetup.UseCase{ID: toolcontract.UseCaseMCP}) {
 		row := statusUseCase{ID: uc.ID, Tool: uc.Tool, State: stateOff}
 		switch {
 		case !slices.Contains(rec.UseCases, uc.ID):

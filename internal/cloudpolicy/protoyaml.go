@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	dryduration "github.com/safedep/dry/duration"
 	yaml "go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -527,7 +528,7 @@ func decodeDuration(n *yaml.Node, m protoreflect.Message, path string) error {
 	if n.Kind != yaml.ScalarNode {
 		return errAt(n, path, "expected a duration, e.g. 168h or 7d")
 	}
-	d, err := duration.Parse(n.Value)
+	d, err := dryduration.Parse(n.Value)
 	if err != nil {
 		return errAt(n, path, "%v", err)
 	}

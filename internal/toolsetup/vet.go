@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/safedep/dry/log"
+	"github.com/safedep/dry/toolcontract"
 
 	"github.com/safedep/cli/internal/schedule"
 	"github.com/safedep/cli/internal/toolcache"
@@ -13,7 +14,7 @@ const inventoryJobID = "user-inventory"
 
 var vetAdapter = adapter{
 	tool:     "vet",
-	useCase:  "inventory",
+	useCase:  toolcontract.UseCaseInventory,
 	profiled: true,
 	steps: []step{
 		{

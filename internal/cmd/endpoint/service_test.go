@@ -1,12 +1,19 @@
 package endpoint
 
 import (
+	"context"
 	"testing"
 	"time"
 
+	controltowerv1grpc "buf.build/gen/go/safedep/api/grpc/go/safedep/services/controltower/v1/controltowerv1grpc"
 	messagescontroltowerv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/controltower/v1"
+	controltowerv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/services/controltower/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 func TestPrettyEnum(t *testing.T) {
@@ -109,4 +116,72 @@ func TestWindowFromDuration(t *testing.T) {
 	t.Run("negative duration produces zero window", func(t *testing.T) {
 		assert.Equal(t, TimeWindow{}, WindowFromDuration(now, -1*time.Hour))
 	})
+}
+
+type fakeEventClient struct {
+	controltowerv1grpc.EndpointManagementServiceClient
+	heldFrom  time.Time
+	guardReqs []*controltowerv1.ListPackageGuardEventsRequest
+}
+
+func (f *fakeEventClient) ListPackageGuardEvents(_ context.Context, req *controltowerv1.ListPackageGuardEventsRequest, _ ...grpc.CallOption) (*controltowerv1.ListPackageGuardEventsResponse, error) {
+	f.guardReqs = append(f.guardReqs, req)
+	if !f.heldFrom.IsZero() && req.GetTimeRange().GetStart().AsTime().Before(f.heldFrom) {
+		st, err := status.New(codes.OutOfRange, "the time range starts before the events that SafeDep Cloud holds").
+			WithDetails(controltowerv1.HeldEventRange_builder{EventsHeldFrom: timestamppb.New(f.heldFrom)}.Build())
+		if err != nil {
+			return nil, err
+		}
+		return nil, st.Err()
+	}
+	e := controltowerv1.EndpointToolEvent_builder{
+		EndpointId: "ep-1",
+		Timestamp:  timestamppb.New(f.heldFrom.Add(time.Hour)),
+	}.Build()
+	return controltowerv1.ListPackageGuardEventsResponse_builder{
+		Events: []*controltowerv1.EndpointToolEvent{e},
+	}.Build(), nil
+}
+
+// The default --since window can start before the retention of the tenant.
+// The server fails such a window with OUT_OF_RANGE, and the command lists the
+// events from the held start instead of failing.
+func TestListGuardEventsReadsFromTheHeldStartWhenTheWindowStartsBeforeIt(t *testing.T) {
+	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
+	heldFrom := now.Add(-3 * 24 * time.Hour)
+	client := &fakeEventClient{heldFrom: heldFrom}
+	svc := &Service{client: client}
+
+	res, err := svc.ListGuardEvents(context.Background(), GuardEventsInput{
+		Window: WindowFromDuration(now, 7*24*time.Hour),
+	})
+
+	require.NoError(t, err)
+	require.Len(t, res.Events, 1)
+	assert.Equal(t, "ep-1", res.Events[0].EndpointID)
+	require.Len(t, client.guardReqs, 2)
+	assert.Equal(t, heldFrom, client.guardReqs[1].GetTimeRange().GetStart().AsTime())
+	assert.Equal(t, now, client.guardReqs[1].GetTimeRange().GetEnd().AsTime())
+}
+
+// The endpoint, the run and the actions narrow the events on the server, so a
+// page holds only the events the command shows.
+func TestListGuardEventsSendsTheFiltersToTheServer(t *testing.T) {
+	client := &fakeEventClient{}
+	svc := &Service{client: client}
+
+	_, err := svc.ListGuardEvents(context.Background(), GuardEventsInput{
+		EndpointIDs:  []string{"ep-1"},
+		InvocationID: "inv-1",
+		Actions:      []GuardAction{ActionBlocked},
+	})
+
+	require.NoError(t, err)
+	require.Len(t, client.guardReqs, 1)
+	f := client.guardReqs[0].GetFilters()
+	assert.Equal(t, []string{"ep-1"}, f.GetContext().GetEndpointIds())
+	assert.Equal(t, "inv-1", f.GetContext().GetInvocationId())
+	assert.Equal(t, []messagescontroltowerv1.PmgPackageAction{
+		messagescontroltowerv1.PmgPackageAction_PMG_PACKAGE_ACTION_BLOCKED,
+	}, f.GetPackageActions())
 }

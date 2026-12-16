@@ -11,7 +11,6 @@ import (
 	messagescontroltowerv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/controltower/v1"
 	"github.com/safedep/cli/internal/app"
 	"github.com/safedep/cli/internal/duration"
-	"github.com/safedep/dry/tui"
 	"github.com/safedep/dry/tui/humanize"
 	"github.com/safedep/dry/tui/table"
 	"github.com/spf13/cobra"
@@ -157,20 +156,23 @@ func inventoryListCmd(a *app.App) *cobra.Command {
 	return cmd
 }
 
-func runInventory(ctx context.Context, svc InventoryEventLister, dir *Directory, in inventoryInput) (*inventoryResult, error) {
-	res, err := svc.ListInventoryEvents(ctx, InventoryEventsInput{
-		Window:      in.Window,
-		EndpointIDs: in.EndpointIDs,
-		ItemKinds:   in.Kinds,
-		Scope:       in.Scope,
-		PageSize:    in.PageSize,
-		PageToken:   in.PageToken,
-	})
+func runInventory(ctx context.Context, svc InventoryItemLister, dir *Directory, in inventoryInput) (*inventoryResult, error) {
+	page := func(token string) (*InventoryItemsResult, error) {
+		return svc.ListInventoryItems(ctx, InventoryItemsInput{
+			Window:      in.Window,
+			EndpointIDs: in.EndpointIDs,
+			ItemKinds:   in.Kinds,
+			Scope:       in.Scope,
+			PageSize:    in.PageSize,
+			PageToken:   token,
+		})
+	}
+	res, err := page(in.PageToken)
 	if err != nil {
 		return nil, err
 	}
 
-	events := append([]InventoryEvent(nil), res.Events...)
+	items := append([]InventoryEvent(nil), res.Items...)
 	nextPage := res.NextPage
 
 	if in.AllPages {
@@ -185,28 +187,16 @@ func runInventory(ctx context.Context, svc InventoryEventLister, dir *Directory,
 			}
 			seenTokens[nextPage] = struct{}{}
 
-			page, err := svc.ListInventoryEvents(ctx, InventoryEventsInput{
-				Window:      in.Window,
-				EndpointIDs: in.EndpointIDs,
-				ItemKinds:   in.Kinds,
-				Scope:       in.Scope,
-				PageSize:    in.PageSize,
-				PageToken:   nextPage,
-			})
+			res, err := page(nextPage)
 			if err != nil {
 				return nil, err
 			}
-			events = append(events, page.Events...)
-			nextPage = page.NextPage
+			items = append(items, res.Items...)
+			nextPage = res.NextPage
 		}
-	} else if in.PageSize > 0 && len(res.Events) >= int(in.PageSize) {
-		tui.Warning("inventory list page is full; dedupe is best-effort within this page. Pass --all to fetch all pages, --endpoint to narrow, or --page-token to continue.")
 	}
 
-	items := dedupeByItemIdentity(events)
-	if in.AllPages {
-		nextPage = ""
-	}
+	sortByName(items)
 
 	ids := make([]string, 0, len(items))
 	for _, e := range items {
@@ -220,31 +210,15 @@ func runInventory(ctx context.Context, svc InventoryEventLister, dir *Directory,
 	}, nil
 }
 
-func dedupeByItemIdentity(events []InventoryEvent) []InventoryEvent {
-	latest := map[string]InventoryEvent{}
-	for _, e := range events {
-		if isNoiseInventoryEvent(e) {
-			continue
+// sortByName orders items by name, then by endpoint, so each item has one
+// place in the output.
+func sortByName(items []InventoryEvent) {
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Name != items[j].Name {
+			return items[i].Name < items[j].Name
 		}
-		cur, ok := latest[e.ItemIdentity]
-		if !ok || e.Timestamp.After(cur.Timestamp) {
-			latest[e.ItemIdentity] = e
-		}
-	}
-	out := make([]InventoryEvent, 0, len(latest))
-	for _, e := range latest {
-		out = append(out, e)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
-}
-
-func isNoiseInventoryEvent(e InventoryEvent) bool {
-	if e.Kind == messagescontroltowerv1.InventoryItemKind_INVENTORY_ITEM_KIND_UNSPECIFIED &&
-		e.Name == "" && e.App == "" && e.ItemIdentity == "" {
-		return true
-	}
-	return false
+		return items[i].EndpointID < items[j].EndpointID
+	})
 }
 
 type inventoryResult struct {

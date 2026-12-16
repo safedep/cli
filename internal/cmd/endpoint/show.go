@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,10 +20,7 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-const (
-	defaultGuardPageSize     uint32 = 50
-	defaultInventoryPageSize uint32 = 100
-)
+const defaultGuardPageSize uint32 = 50
 
 type showInput struct {
 	Ref            string
@@ -31,14 +29,13 @@ type showInput struct {
 	Actions        []GuardAction // empty -> default blocked + cooldown-blocked
 	ShowInventory  bool
 	InventoryKinds []messagescontroltowerv1.InventoryItemKind
-	InventoryLimit uint32
 }
 
 // showSvc is the union of interfaces show.go needs from a Service.
 type showSvc interface {
 	EndpointGetter
 	GuardEventLister
-	InventoryEventLister
+	InventorySnapshotGetter
 }
 
 func showCmd(a *app.App) *cobra.Command {
@@ -53,7 +50,7 @@ func showCmd(a *app.App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "show <endpoint>",
 		Short: "Show endpoint detail",
-		Long:  "Show identity, last sync, per-tool event volumes, last invocation, recent guard events, and inventory for one endpoint. Accepts a ULID or a cached hostname/identifier.",
+		Long:  "Show identity, last sync, per-tool event volumes, last invocation, recent guard events, and the inventory of the latest scan for one endpoint. Accepts a ULID or a cached hostname/identifier.",
 		Args:  showArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := a.ControlPlane()
@@ -78,7 +75,6 @@ func showCmd(a *app.App) *cobra.Command {
 				Actions:        actions,
 				ShowInventory:  inventoryFlag,
 				InventoryKinds: kinds,
-				InventoryLimit: invLimit,
 			})
 			if err != nil {
 				return err
@@ -92,7 +88,8 @@ func showCmd(a *app.App) *cobra.Command {
 	f.StringSliceVar(&actionsRaw, "actions", nil, "guard event actions to render: blocked|cooldown-blocked|confirmed|trusted|all (default: blocked,cooldown-blocked)")
 	f.BoolVar(&inventoryFlag, "inventory", false, "render the inventory item list, not just the count")
 	f.StringSliceVar(&invKinds, "inventory-kind", nil, "filter inventory list by kind (mcp-server|coding-agent|ai-extension|cli-tool|project-config|browser-extension|ide-extension|agent-plugin|agent-skill); repeatable")
-	f.Uint32Var(&invLimit, "inventory-limit", defaultInventoryPageSize, "max inventory events to fetch in the window")
+	f.Uint32Var(&invLimit, "inventory-limit", 0, "has no effect")
+	_ = f.MarkDeprecated("inventory-limit", "the inventory is the latest scan of the endpoint, read in full")
 	return cmd
 }
 
@@ -136,7 +133,10 @@ type showResult struct {
 	guardActions   []GuardAction // nil means "all"
 	inventoryCount int
 	inventoryItems []InventoryEvent // populated only when --inventory was passed
-	window         TimeWindow
+	// scannedAt is the time of the scan that the inventory comes from. Zero
+	// when the endpoint has no completed scan or the read failed.
+	scannedAt time.Time
+	window    TimeWindow
 	// countsWindow is the window of the per-tool counts that GetEndpoint
 	// served. It can be shorter than window.
 	countsWindow TimeWindow
@@ -152,16 +152,12 @@ func runShow(ctx context.Context, svc showSvc, dir *Directory, in showInput) (*s
 	if blockPage == 0 {
 		blockPage = defaultGuardPageSize
 	}
-	invLimit := in.InventoryLimit
-	if invLimit == 0 {
-		invLimit = defaultInventoryPageSize
-	}
 
 	var (
 		ep       *GetResult
 		guard    *GuardEventsResult
 		guardErr error
-		inv      *InventoryEventsResult
+		inv      *InventorySnapshot
 		invErr   error
 	)
 	g, gctx := errgroup.WithContext(ctx)
@@ -178,10 +174,7 @@ func runShow(ctx context.Context, svc showSvc, dir *Directory, in showInput) (*s
 		return nil
 	})
 	g.Go(func() error {
-		inv, invErr = svc.ListInventoryEvents(gctx, InventoryEventsInput{
-			Window: in.Window, EndpointIDs: []string{id},
-			ItemKinds: in.InventoryKinds, PageSize: invLimit,
-		})
+		inv, invErr = svc.InventorySnapshot(gctx, id)
 		return nil
 	})
 	if err := g.Wait(); err != nil {
@@ -200,10 +193,11 @@ func runShow(ctx context.Context, svc showSvc, dir *Directory, in showInput) (*s
 	}
 
 	if invErr != nil {
-		log.Warnf("endpoint show: inventory peek unavailable: %v", invErr)
+		log.Warnf("endpoint show: inventory unavailable: %v", invErr)
 	} else if inv != nil {
-		items := dedupeByItemIdentity(inv.Events)
+		items := dedupeByItemIdentity(filterKinds(inv.Items, in.InventoryKinds))
 		res.inventoryCount = len(items)
+		res.scannedAt = inv.ScannedAt
 		if in.ShowInventory {
 			res.inventoryItems = items
 		}
@@ -214,6 +208,46 @@ func runShow(ctx context.Context, svc showSvc, dir *Directory, in showInput) (*s
 	}})
 
 	return res, nil
+}
+
+// filterKinds keeps the items of the given kinds, or every item when kinds
+// is empty. The snapshot RPC has no kind filter.
+func filterKinds(items []InventoryEvent, kinds []messagescontroltowerv1.InventoryItemKind) []InventoryEvent {
+	if len(kinds) == 0 {
+		return items
+	}
+	out := make([]InventoryEvent, 0, len(items))
+	for _, it := range items {
+		if slices.Contains(kinds, it.Kind) {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// dedupeByItemIdentity keeps one item per identity, sorted by name. The
+// snapshot holds one item per ITEM_OBSERVED event of the scan, and the count
+// shows each item once.
+func dedupeByItemIdentity(items []InventoryEvent) []InventoryEvent {
+	seen := make(map[string]struct{}, len(items))
+	out := make([]InventoryEvent, 0, len(items))
+	for _, it := range items {
+		if _, ok := seen[it.ItemIdentity]; ok {
+			continue
+		}
+		seen[it.ItemIdentity] = struct{}{}
+		out = append(out, it)
+	}
+	sortByName(out)
+	return out
+}
+
+// inventoryLabel names the scan that the inventory comes from.
+func (r *showResult) inventoryLabel(now time.Time) string {
+	if r.scannedAt.IsZero() {
+		return "latest scan"
+	}
+	return "latest scan, " + humanize.Time(r.scannedAt, now)
 }
 
 // guardSectionTitle labels the guard-events table based on the active
@@ -358,7 +392,7 @@ func (r *showResult) RenderTable() string {
 			})
 		}
 		parts = append(parts, table.New().
-			Title(fmt.Sprintf("Inventory (%s)", humanWindowLabel(r.window))).
+			Title(fmt.Sprintf("Inventory (%s)", r.inventoryLabel(now))).
 			Headers("Kind", "Name", "App", "Scope", "Last Seen").
 			Rows(rows...).
 			Footer(fmt.Sprintf("%d distinct inventory %s", len(rows), plural(len(rows), "item", "items"))).
@@ -379,7 +413,7 @@ func (r *showResult) renderHeaderPanel(now time.Time) string {
 		Field("Identifier", r.endpoint.Identifier).
 		Field("OS/Arch", r.endpoint.OS+"/"+r.endpoint.Arch).
 		Field("Last Sync", humanize.Time(r.endpoint.LastSync, now)).
-		Field(fmt.Sprintf("Inventory items (%s)", humanWindowLabel(r.window)), fmt.Sprint(r.inventoryCount)).
+		Field(fmt.Sprintf("Inventory items (%s)", r.inventoryLabel(now)), fmt.Sprint(r.inventoryCount)).
 		Render()
 }
 

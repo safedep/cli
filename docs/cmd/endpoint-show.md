@@ -8,9 +8,11 @@ safedep endpoint show <endpoint> [--since DURATION]
 
 ## Description
 
-`endpoint show` fetches a detailed view of a single endpoint registered with SafeDep Cloud. It composes three RPCs: `GetEndpoint` (identity, last sync, per-tool event volumes, last invocation context), `ListEndpointPackageGuardEvents` (up to five recent blocked package installs in the requested window), and `ListEndpointInventoryEvents` (distinct inventory item count over the past 24 hours).
+`endpoint show` fetches a detailed view of a single endpoint registered with SafeDep Cloud. It composes three RPCs: `GetEndpoint` (identity, last sync, per-tool event volumes, last invocation context), `ListPackageGuardEvents` (recent guard events in the requested window, blocked and cooldown-blocked by default), and `GetEndpointInventorySnapshot` (the items of the latest completed scan of the endpoint).
 
-If the guard-events or inventory-events RPCs fail, the command logs a warning and continues, returning the core endpoint data. Exit code is non-zero only when the primary `GetEndpoint` RPC fails.
+The inventory does not depend on `--since`: it is the latest completed scan, read in full. Its label shows when the scan ran.
+
+If the guard-events or inventory RPCs fail, the command logs a warning and continues, returning the core endpoint data. Exit code is non-zero only when the primary `GetEndpoint` RPC fails.
 
 The `<endpoint>` argument is resolved as follows: if it is a ULID it is used directly; otherwise the local directory cache (populated by `safedep endpoint list`) is searched for a matching hostname or identifier. The cache is refreshed with the returned data on each successful call.
 
@@ -24,7 +26,7 @@ The `<endpoint>` argument is resolved as follows: if it is a ULID it is used dir
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--since DURATION` | `168h` | Trailing window length used for per-tool event volumes and recent block lookup. Accepts a number and a unit, as `7d`, `24h` or `30d`. The server can count the per-tool volumes over a shorter window: at most 90 days, and no earlier than the tenant's event retention. Their table title shows the window that the server counted. |
+| `--since DURATION` | `168h` | Trailing window length used for per-tool event volumes and recent guard events. Accepts a number and a unit, as `7d`, `24h` or `30d`. The server can count the per-tool volumes over a shorter window: at most 90 days, and no earlier than the tenant's event retention. Their table title shows the window that the server counted. |
 
 ## Examples
 

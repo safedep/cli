@@ -11,67 +11,45 @@ import (
 )
 
 type fakeInvSvc struct {
-	out    *InventoryEventsResult
-	pages  map[string]*InventoryEventsResult
-	inputs []InventoryEventsInput
+	pages  map[string]*InventoryItemsResult
+	inputs []InventoryItemsInput
 }
 
-func (f *fakeInvSvc) ListInventoryEvents(_ context.Context, in InventoryEventsInput) (*InventoryEventsResult, error) {
+func (f *fakeInvSvc) ListInventoryItems(_ context.Context, in InventoryItemsInput) (*InventoryItemsResult, error) {
 	f.inputs = append(f.inputs, in)
-	if f.pages != nil {
-		if out, ok := f.pages[in.PageToken]; ok {
-			return out, nil
-		}
-		return &InventoryEventsResult{}, nil
+	if out, ok := f.pages[in.PageToken]; ok {
+		return out, nil
 	}
-	return f.out, nil
+	return &InventoryItemsResult{}, nil
 }
 
-func TestRunInventory_dedupesByItemIdentityKeepingLatest(t *testing.T) {
-	older := time.Unix(100, 0)
-	newer := time.Unix(200, 0)
-	f := &fakeInvSvc{out: &InventoryEventsResult{Events: []InventoryEvent{
-		{Timestamp: older, ItemIdentity: "lodash-id", Name: "lodash", App: "npm"},
-		{Timestamp: newer, ItemIdentity: "lodash-id", Name: "lodash", App: "npm-newer"},
-		{Timestamp: older, ItemIdentity: "claude-code-id", Name: "claude-code"},
-	}}}
+// One item on two endpoints is two rows. A list keyed by item alone shows
+// the item on one endpoint and hides that the other holds it too.
+func TestRunInventory_keepsAnItemOncePerEndpoint(t *testing.T) {
+	f := &fakeInvSvc{pages: map[string]*InventoryItemsResult{
+		"": {Items: []InventoryEvent{
+			{Timestamp: time.Unix(200, 0), EndpointID: "ep-b", ItemIdentity: "lodash-id", Name: "lodash"},
+			{Timestamp: time.Unix(100, 0), EndpointID: "ep-a", ItemIdentity: "lodash-id", Name: "lodash"},
+			{Timestamp: time.Unix(100, 0), EndpointID: "ep-a", ItemIdentity: "claude-code-id", Name: "claude-code"},
+		}},
+	}}
 	res, err := runInventory(context.Background(), f, nil, inventoryInput{})
 	require.NoError(t, err)
-	require.Len(t, res.items, 2)
-	var lodash *InventoryEvent
-	for i := range res.items {
-		if res.items[i].ItemIdentity == "lodash-id" {
-			lodash = &res.items[i]
-		}
+	got := make([]string, 0, len(res.items))
+	for _, it := range res.items {
+		got = append(got, it.Name+"@"+it.EndpointID)
 	}
-	require.NotNil(t, lodash)
-	assert.Equal(t, "npm-newer", lodash.App, "later event should win")
+	assert.Equal(t, []string{"claude-code@ep-a", "lodash@ep-a", "lodash@ep-b"}, got)
 }
 
-func TestRunInventory_filtersNoiseEvents(t *testing.T) {
-	f := &fakeInvSvc{out: &InventoryEventsResult{Events: []InventoryEvent{
-		{Timestamp: time.Unix(100, 0)}, // unspecified kind, no name/app/identity
-		{Timestamp: time.Unix(200, 0), ItemIdentity: "real", Name: "real-thing"},
-	}}}
-	res, err := runInventory(context.Background(), f, nil, inventoryInput{})
-	require.NoError(t, err)
-	require.Len(t, res.items, 1)
-	assert.Equal(t, "real", res.items[0].ItemIdentity)
-}
-
-func TestRunInventory_allPagesFetchesAndDedupesAcrossPages(t *testing.T) {
-	f := &fakeInvSvc{pages: map[string]*InventoryEventsResult{
+func TestRunInventory_allPagesFetchesEveryPage(t *testing.T) {
+	f := &fakeInvSvc{pages: map[string]*InventoryItemsResult{
 		"": {
-			Events: []InventoryEvent{
-				{Timestamp: time.Unix(100, 0), ItemIdentity: "shared", Name: "shared", App: "older"},
-			},
+			Items:    []InventoryEvent{{Timestamp: time.Unix(100, 0), EndpointID: "ep-a", ItemIdentity: "b", Name: "b"}},
 			NextPage: "tok-1",
 		},
 		"tok-1": {
-			Events: []InventoryEvent{
-				{Timestamp: time.Unix(200, 0), ItemIdentity: "shared", Name: "shared", App: "newer"},
-				{Timestamp: time.Unix(150, 0), ItemIdentity: "other", Name: "other"},
-			},
+			Items: []InventoryEvent{{Timestamp: time.Unix(200, 0), EndpointID: "ep-a", ItemIdentity: "a", Name: "a"}},
 		},
 	}}
 
@@ -82,26 +60,19 @@ func TestRunInventory_allPagesFetchesAndDedupesAcrossPages(t *testing.T) {
 	assert.Equal(t, "", f.inputs[0].PageToken)
 	assert.Equal(t, "tok-1", f.inputs[1].PageToken)
 	assert.Empty(t, res.nextPage)
-
 	require.Len(t, res.items, 2)
-	var shared *InventoryEvent
-	for i := range res.items {
-		if res.items[i].ItemIdentity == "shared" {
-			shared = &res.items[i]
-		}
-	}
-	require.NotNil(t, shared)
-	assert.Equal(t, "newer", shared.App)
+	assert.Equal(t, "a", res.items[0].Name)
+	assert.Equal(t, "b", res.items[1].Name)
 }
 
 func TestRunInventory_allPagesDetectsPaginationLoop(t *testing.T) {
-	f := &fakeInvSvc{pages: map[string]*InventoryEventsResult{
+	f := &fakeInvSvc{pages: map[string]*InventoryItemsResult{
 		"": {
-			Events:   []InventoryEvent{{Timestamp: time.Unix(100, 0), ItemIdentity: "a", Name: "a"}},
+			Items:    []InventoryEvent{{Timestamp: time.Unix(100, 0), ItemIdentity: "a", Name: "a"}},
 			NextPage: "tok-loop",
 		},
 		"tok-loop": {
-			Events:   []InventoryEvent{{Timestamp: time.Unix(200, 0), ItemIdentity: "b", Name: "b"}},
+			Items:    []InventoryEvent{{Timestamp: time.Unix(200, 0), ItemIdentity: "b", Name: "b"}},
 			NextPage: "tok-loop",
 		},
 	}}

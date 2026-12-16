@@ -11,13 +11,17 @@ import (
 	packagev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/messages/package/v1"
 	recordv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/record/v1"
 	controltowerv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/services/controltower/v1"
+	drytui "github.com/safedep/dry/tui"
+	"github.com/safedep/dry/usefulerror"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/safedep/cli/internal/tui"
 )
 
-// Five small interfaces, one per RPC, so unit tests can pass focused
+// Small interfaces, one per RPC, so unit tests can pass focused
 // stubs without instantiating the full client.
 
 type StatsFetcher interface {
@@ -40,6 +44,14 @@ type InventoryEventLister interface {
 	ListInventoryEvents(ctx context.Context, in InventoryEventsInput) (*InventoryEventsResult, error)
 }
 
+type InventoryItemLister interface {
+	ListInventoryItems(ctx context.Context, in InventoryItemsInput) (*InventoryItemsResult, error)
+}
+
+type InventorySnapshotGetter interface {
+	InventorySnapshot(ctx context.Context, endpointID string) (*InventorySnapshot, error)
+}
+
 // Service is the production implementation backed by a control-plane
 // gRPC connection. Command code accepts the small interfaces above.
 type Service struct {
@@ -52,11 +64,13 @@ func NewService(conn *grpc.ClientConn) *Service {
 
 // Compile-time interface guards.
 var (
-	_ StatsFetcher         = (*Service)(nil)
-	_ EndpointLister       = (*Service)(nil)
-	_ EndpointGetter       = (*Service)(nil)
-	_ GuardEventLister     = (*Service)(nil)
-	_ InventoryEventLister = (*Service)(nil)
+	_ StatsFetcher            = (*Service)(nil)
+	_ EndpointLister          = (*Service)(nil)
+	_ EndpointGetter          = (*Service)(nil)
+	_ GuardEventLister        = (*Service)(nil)
+	_ InventoryEventLister    = (*Service)(nil)
+	_ InventoryItemLister     = (*Service)(nil)
+	_ InventorySnapshotGetter = (*Service)(nil)
 )
 
 // Input and result types. Keep proto types out of command code.
@@ -224,7 +238,7 @@ type GuardEvent struct {
 	// Cooldown carries publish-date / days-remaining context for
 	// COOLDOWN_BLOCKED events. Nil for any other verdict.
 	Cooldown *GuardCooldown
-	Raw      *controltowerv1.ListEndpointPackageGuardEventsResponse_PackageGuardEvent
+	Raw      *controltowerv1.EndpointToolEvent
 }
 
 // GuardCooldown is the CLI-side projection of PmgDependencyCooldown.
@@ -242,8 +256,6 @@ type GuardEventsResult struct {
 type InventoryEventsInput struct {
 	Window       TimeWindow
 	EndpointIDs  []string
-	ItemKinds    []messagescontroltowerv1.InventoryItemKind
-	Scope        *messagescontroltowerv1.InventoryScope
 	InvocationID string
 	PageSize     uint32
 	PageToken    string
@@ -262,11 +274,34 @@ type InventoryEvent struct {
 	InvocationID string
 	// Raw exposes the original proto event so JSON output preserves
 	// every field. Intentional v1 trade-off for the activity feed.
-	Raw *controltowerv1.ListEndpointInventoryEventsResponse_InventoryEvent
+	Raw *controltowerv1.EndpointToolEvent
 }
 type InventoryEventsResult struct {
 	Events   []InventoryEvent
 	NextPage string
+}
+
+type InventoryItemsInput struct {
+	Window      TimeWindow
+	EndpointIDs []string
+	ItemKinds   []messagescontroltowerv1.InventoryItemKind
+	Scope       *messagescontroltowerv1.InventoryScope
+	PageSize    uint32
+	PageToken   string
+}
+
+// InventoryItemsResult holds one row per item on each endpoint. Each row is
+// the newest sighting of the item in the window.
+type InventoryItemsResult struct {
+	Items    []InventoryEvent
+	NextPage string
+}
+
+// InventorySnapshot holds the items of the latest completed scan of one
+// endpoint. Each item carries the time of the scan.
+type InventorySnapshot struct {
+	Items     []InventoryEvent
+	ScannedAt time.Time
 }
 
 func (s *Service) Stats(ctx context.Context, in StatsInput) (*StatsResult, error) {
@@ -334,7 +369,7 @@ func (s *Service) List(ctx context.Context, in ListInput) (*ListResult, error) {
 			Capabilities:     ep.GetCapabilities(),
 			PMGBlockedEvents: ep.GetPackageGuardBlockedEventsCount(),
 			PMGTotalEvents:   ep.GetPackageGuardEventsCount(),
-			InventoryEvents:  ep.GetVetInventoryEventsCount(),
+			InventoryEvents:  ep.GetInventoryEventsCount(),
 			ToolPolicies:     toolPolicies(ep.GetToolPolicies()),
 		})
 	}
@@ -403,34 +438,32 @@ func (s *Service) Get(ctx context.Context, in GetInput) (*GetResult, error) {
 }
 
 func (s *Service) ListGuardEvents(ctx context.Context, in GuardEventsInput) (*GuardEventsResult, error) {
-	req := &controltowerv1.ListEndpointPackageGuardEventsRequest{}
-	if tr := toTimeRangePtr(in.Window); tr != nil {
-		req.SetTimeRange(tr)
-	}
-	if in.PageSize > 0 {
-		req.SetPagination(newPagination(in.PageSize, in.PageToken))
-	}
-	if len(in.EndpointIDs) > 0 || len(in.Actions) > 0 || in.InvocationID != "" {
-		f := &controltowerv1.ListEndpointPackageGuardEventsRequest_Filter{}
-		if len(in.EndpointIDs) > 0 {
-			f.SetEndpointIds(in.EndpointIDs)
-		}
+	filters := &controltowerv1.ListPackageGuardEventsRequest_Filters{}
+	if len(in.EndpointIDs) > 0 || in.InvocationID != "" {
+		c := &controltowerv1.PackageGuardContextFilters{}
+		c.SetEndpointIds(in.EndpointIDs)
 		if in.InvocationID != "" {
-			f.SetInvocationId(in.InvocationID)
+			c.SetInvocationId(in.InvocationID)
 		}
-		if len(in.Actions) > 0 {
-			pmg := &controltowerv1.ListEndpointPackageGuardEventsRequest_Filter_PmgFilter{}
-			actions, err := mapPmgActions(in.Actions)
-			if err != nil {
-				return nil, err
-			}
-			pmg.SetPackageActions(actions)
-			f.SetPmg(pmg)
-		}
-		req.SetFilter(f)
+		filters.SetContext(c)
 	}
-	//nolint:staticcheck // SA1019: the replacement ListPackageGuardEvents needs the event store. This RPC reads Postgres on every server.
-	res, err := s.client.ListEndpointPackageGuardEvents(ctx, req)
+	actions, err := mapPmgActions(in.Actions)
+	if err != nil {
+		return nil, err
+	}
+	filters.SetPackageActions(actions)
+
+	res, err := readHeld(in.Window, func(w TimeWindow) (*controltowerv1.ListPackageGuardEventsResponse, error) {
+		req := &controltowerv1.ListPackageGuardEventsRequest{}
+		req.SetFilters(filters)
+		if tr := toTimeRangePtr(w); tr != nil {
+			req.SetTimeRange(tr)
+		}
+		if in.PageSize > 0 || in.PageToken != "" {
+			req.SetPagination(newPagination(in.PageSize, in.PageToken))
+		}
+		return s.client.ListPackageGuardEvents(ctx, req)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("endpoint: guard events: %w", err)
 	}
@@ -444,7 +477,7 @@ func (s *Service) ListGuardEvents(ctx context.Context, in GuardEventsInput) (*Gu
 			InvocationID: e.GetInvocationId(),
 			Raw:          e,
 		}
-		if pmg := e.GetPmgEvent(); pmg != nil {
+		if pmg := e.GetPackageGuardEvent(); pmg != nil {
 			applyPmgPayload(&ge, pmg)
 		}
 		out.Events = append(out.Events, ge)
@@ -453,52 +486,110 @@ func (s *Service) ListGuardEvents(ctx context.Context, in GuardEventsInput) (*Gu
 }
 
 func (s *Service) ListInventoryEvents(ctx context.Context, in InventoryEventsInput) (*InventoryEventsResult, error) {
-	req := &controltowerv1.ListEndpointInventoryEventsRequest{}
-	if tr := toTimeRangePtr(in.Window); tr != nil {
-		req.SetTimeRange(tr)
+	filters := &controltowerv1.ListInventoryEventsRequest_Filters{}
+	if len(in.EndpointIDs) > 0 {
+		ef := &controltowerv1.InventoryEventFilters{}
+		ef.SetEndpointIds(in.EndpointIDs)
+		filters.SetEvents(ef)
 	}
-	if in.PageSize > 0 {
-		req.SetPagination(newPagination(in.PageSize, in.PageToken))
+	if in.InvocationID != "" {
+		filters.SetInvocationId(in.InvocationID)
 	}
-	if len(in.EndpointIDs) > 0 || len(in.ItemKinds) > 0 || in.Scope != nil || in.InvocationID != "" {
-		f := &controltowerv1.ListEndpointInventoryEventsRequest_Filter{}
-		if len(in.EndpointIDs) > 0 {
-			f.SetEndpointIds(in.EndpointIDs)
+
+	res, err := readHeld(in.Window, func(w TimeWindow) (*controltowerv1.ListInventoryEventsResponse, error) {
+		req := &controltowerv1.ListInventoryEventsRequest{}
+		req.SetFilters(filters)
+		if tr := toTimeRangePtr(w); tr != nil {
+			req.SetTimeRange(tr)
 		}
-		if in.InvocationID != "" {
-			f.SetInvocationId(in.InvocationID)
+		if in.PageSize > 0 || in.PageToken != "" {
+			req.SetPagination(newPagination(in.PageSize, in.PageToken))
 		}
-		if len(in.ItemKinds) > 0 || in.Scope != nil {
-			vf := &controltowerv1.ListEndpointInventoryEventsRequest_Filter_VetFilter{}
-			if len(in.ItemKinds) > 0 {
-				vf.SetItemKinds(in.ItemKinds)
-			}
-			if in.Scope != nil {
-				vf.SetScope(*in.Scope)
-			}
-			f.SetVet(vf)
-		}
-		req.SetFilter(f)
-	}
-	res, err := s.client.ListEndpointInventoryEvents(ctx, req)
+		return s.client.ListInventoryEvents(ctx, req)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("endpoint: inventory events: %w", err)
 	}
 	out := &InventoryEventsResult{NextPage: res.GetPagination().GetNextPageToken()}
 	for _, e := range res.GetEvents() {
-		ie := InventoryEvent{
-			Timestamp:    e.GetTimestamp().AsTime(),
-			EndpointID:   e.GetEndpointId(),
-			Tool:         e.GetToolName(),
-			InvocationID: e.GetInvocationId(),
-			Raw:          e,
-		}
-		if v := e.GetVetEvent(); v != nil {
-			applyVetPayload(&ie, v)
-		}
-		out.Events = append(out.Events, ie)
+		out.Events = append(out.Events, inventoryEventOf(e))
 	}
 	return out, nil
+}
+
+func (s *Service) ListInventoryItems(ctx context.Context, in InventoryItemsInput) (*InventoryItemsResult, error) {
+	filters := &controltowerv1.ListInventoryEventsByEndpointItemRequest_Filters{}
+	if len(in.EndpointIDs) > 0 || len(in.ItemKinds) > 0 {
+		ef := &controltowerv1.InventoryEventFilters{}
+		ef.SetEndpointIds(in.EndpointIDs)
+		ef.SetItemKinds(in.ItemKinds)
+		filters.SetEvents(ef)
+	}
+	if in.Scope != nil {
+		filters.SetScope(*in.Scope)
+	}
+
+	res, err := readHeld(in.Window, func(w TimeWindow) (*controltowerv1.ListInventoryEventsByEndpointItemResponse, error) {
+		req := &controltowerv1.ListInventoryEventsByEndpointItemRequest{}
+		req.SetFilters(filters)
+		if tr := toTimeRangePtr(w); tr != nil {
+			req.SetTimeRange(tr)
+		}
+		if in.PageSize > 0 || in.PageToken != "" {
+			req.SetPagination(newPagination(in.PageSize, in.PageToken))
+		}
+		return s.client.ListInventoryEventsByEndpointItem(ctx, req)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("endpoint: inventory items: %w", err)
+	}
+	out := &InventoryItemsResult{NextPage: res.GetPagination().GetNextPageToken()}
+	for _, it := range res.GetItems() {
+		out.Items = append(out.Items, inventoryEventOf(it.GetLastEvent()))
+	}
+	return out, nil
+}
+
+func (s *Service) InventorySnapshot(ctx context.Context, endpointID string) (*InventorySnapshot, error) {
+	req := &controltowerv1.GetEndpointInventorySnapshotRequest{}
+	req.SetEndpointId(endpointID)
+	res, err := s.client.GetEndpointInventorySnapshot(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("endpoint: inventory snapshot %s: %w", endpointID, err)
+	}
+	out := &InventorySnapshot{}
+	if ts := res.GetMeta().GetScannedAt(); ts != nil {
+		out.ScannedAt = ts.AsTime()
+	}
+	for _, it := range res.GetItems() {
+		ie := InventoryEvent{Timestamp: out.ScannedAt, EndpointID: endpointID}
+		applyItemObserved(&ie, it.GetItemObserved())
+		out.Items = append(out.Items, ie)
+	}
+	return out, nil
+}
+
+// readHeld reads the window, and reads it again from the start of the events
+// that SafeDep Cloud holds when the server fails the window with OUT_OF_RANGE.
+// A trailing window such as the default 7d can start before the retention of
+// the tenant, and the command should list the events that remain instead of
+// failing.
+func readHeld[T any](w TimeWindow, read func(TimeWindow) (T, error)) (T, error) {
+	res, err := read(w)
+	if status.Code(err) != codes.OutOfRange {
+		return res, err
+	}
+	held, ok := usefulerror.DetailAs[*controltowerv1.HeldEventRange](err)
+	if !ok || held.GetEventsHeldFrom() == nil {
+		return res, err
+	}
+	from := held.GetEventsHeldFrom().AsTime()
+	if !w.Start.Before(from) {
+		return res, err
+	}
+	drytui.Warning("SafeDep Cloud holds events from %s: reading from there", from.Format(time.RFC3339))
+	w.Start = from
+	return read(w)
 }
 
 func toTimeRangePtr(w TimeWindow) *controltowerv1.EndpointManagementTimeRange {
@@ -614,8 +705,19 @@ func pmgActionToCLI(a messagescontroltowerv1.PmgPackageAction) GuardAction {
 	}
 }
 
-func applyVetPayload(ie *InventoryEvent, v *messagescontroltowerv1.VetInventoryEvent) {
-	item := v.GetItemObserved()
+func inventoryEventOf(e *controltowerv1.EndpointToolEvent) InventoryEvent {
+	ie := InventoryEvent{
+		Timestamp:    e.GetTimestamp().AsTime(),
+		EndpointID:   e.GetEndpointId(),
+		Tool:         e.GetToolName(),
+		InvocationID: e.GetInvocationId(),
+		Raw:          e,
+	}
+	applyItemObserved(&ie, e.GetInventoryEvent().GetItemObserved())
+	return ie
+}
+
+func applyItemObserved(ie *InventoryEvent, item *messagescontroltowerv1.VetInventoryEvent_ItemObserved) {
 	if item == nil {
 		return
 	}

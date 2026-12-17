@@ -454,3 +454,75 @@ func TestPmgUninstallKeepsTheUndoWhenNoVerifiedFileRemains(t *testing.T) {
 	assert.Equal(t, [][]string{{"config", "set", "cloud.enabled", "true"}, {"setup", "install"}}, f.setupActions(t, "pmg"))
 	assert.FileExists(t, file)
 }
+
+// With code folders, the daily job scans them with no package lookups, and
+// setup starts it once so the first scan runs in the background. The setup
+// audit stays on the machine, so setup never waits for the scan. A job that
+// the scheduler did not take is not started, and a refused start leaves the
+// command for the person.
+func TestVetSetupWithCodeFoldersStartsTheJobInTheBackground(t *testing.T) {
+	cases := map[string]struct {
+		installed schedule.State
+		start     bool
+		startNext string
+		wantNext  []string
+		wantInfo  []string
+	}{
+		"the scheduler took the job": {
+			installed: schedule.State{Installed: true, Enabled: true},
+			start:     true,
+			wantInfo:  []string{"Your code folders are being scanned in the background. The packages show at https://app.safedep.io/endpoints in a few minutes"},
+		},
+		"the scheduler refused the start": {
+			installed: schedule.State{Installed: true, Enabled: true},
+			start:     true,
+			startNext: "launchctl kickstart gui/501/io.safedep.user.inventory",
+			wantNext:  []string{"launchctl kickstart gui/501/io.safedep.user.inventory"},
+		},
+		"the scheduler did not take the job": {
+			installed: schedule.State{Installed: true, Next: "launchctl bootstrap gui/501 x.plist"},
+			wantNext:  []string{"launchctl bootstrap gui/501 x.plist"},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, "linux", "vet")
+			code := filepath.Join(f.layout.Home, "my code")
+			job := schedule.Job{
+				ID:          "user-inventory",
+				Description: "SafeDep endpoint inventory",
+				Command: []string{filepath.Join(f.layout.Links, "vet"), "endpoint", "audit", "--profile", "work",
+					"--preset", "inventory", "--projects", code, "--projects", "/srv/oss"},
+			}
+			f.jobs.EXPECT().Install(mock.Anything, job).Return(tc.installed, nil)
+			if tc.start {
+				f.jobs.EXPECT().Start(mock.Anything, "user-inventory").Return(tc.startNext, nil)
+			}
+
+			res, err := f.svc.WithProfile("work").WithCodeFolders([]string{code, "/srv/oss"}).Setup(context.Background(), "vet")
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"vet endpoint audit --profile work"}, f.run.commands())
+			assert.Equal(t, tc.wantNext, res.Next)
+			assert.Equal(t, tc.wantInfo, res.Info)
+		})
+	}
+}
+
+// vet stops the whole audit for a --projects folder that is gone, so status
+// must say so even when the job is in place, and name the folders to keep.
+func TestVetStatusNamesACodeFolderThatIsGone(t *testing.T) {
+	f := newFixture(t, "linux", "vet")
+	kept := filepath.Join(f.layout.Home, "my code")
+	require.NoError(t, os.Mkdir(kept, 0o700))
+	gone := filepath.Join(f.layout.Home, "old")
+	f.jobs.EXPECT().Check(mock.Anything, mock.Anything).Return(schedule.State{Scheduler: "systemd", Installed: true, Enabled: true}, nil)
+
+	st, err := f.svc.WithCodeFolders([]string{kept, gone}).Status(context.Background(), "vet")
+
+	require.NoError(t, err)
+	assert.Equal(t, StateDegraded, st.State)
+	assert.Equal(t, []Issue{{Code: IssueCodeFolderMissing,
+		Detail: "the code folder " + gone + " is gone, so the daily audit fails",
+		Fix:    "safedep setup install --inventory-projects '" + kept + "'"}}, st.Issues)
+}

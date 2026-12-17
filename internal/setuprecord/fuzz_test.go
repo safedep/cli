@@ -32,6 +32,10 @@ func FuzzReadKeepsOnlyARecordOfAKnownFormat(f *testing.F) {
 		`{"format": 2, "format": 1}`,
 		`{"mcp_entries": {"": ""}, "use_cases": null}`,
 		`{"format": 1}{}`,
+		`{"format": 1, "inventory_projects": []}`,
+		`{"format": 1, "inventory_projects": null}`,
+		`{"format": 1, "inventory_projects": ["/home/a/code", ""]}`,
+		`{"format": 1, "inventory_projects": "/home/a/code"}`,
 		"\xef\xbb\xbf{}",
 	} {
 		f.Add([]byte(seed))

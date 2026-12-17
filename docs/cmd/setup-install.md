@@ -7,7 +7,8 @@ to repair the setup.
 ## Synopsis
 
 ```
-safedep setup install [--suite <suite>] [--without <ids>] [--endpoint-id <id>] [--yes] [--start-trial] [--check] [flags]
+safedep setup install [--suite <suite>] [--without <ids>] [--endpoint-id <id>] [--inventory-projects <folder>]...
+                      [--yes] [--start-trial] [--check] [flags]
 ```
 
 | Flag | Meaning |
@@ -15,6 +16,7 @@ safedep setup install [--suite <suite>] [--without <ids>] [--endpoint-id <id>] [
 | `--suite` | Install the tool versions of this suite, as in `26.12.1`. The default is the newest suite. |
 | `--without` | Skip one or more use cases, as in `--without inventory,mcp`. An unknown ID is an error. |
 | `--endpoint-id` | The endpoint ID for this machine, e.g. `build-box-7`. The command saves it in the user cloud file for all SafeDep tools. See [Endpoint ID](#endpoint-id). |
+| `--inventory-projects` | A code folder whose repositories the daily audit scans, e.g. `~/code`. Repeat it for more folders. `--inventory-projects=` alone stops the scan. See [Code folders](#code-folders). |
 | `--yes` | Accept the plan without a prompt. Without a terminal, no trial starts and no tenant is created. |
 | `--start-trial` | Start the free trial without asking, for a tenant with no subscription. Use it with `--yes` when no terminal is attached. |
 | `--check` | Print the plan and change nothing. |
@@ -28,7 +30,7 @@ Inherits the root flags `--output` (`table`, `plain`, `json`), `--profile` and
 | Id | What the command sets up |
 |----|--------------------------|
 | `packages` | Installs the package guard tool and turns on its cloud connection and its shims. |
-| `inventory` | Installs the inventory tool, runs the first audit and adds a daily audit job. Both audits name the credential profile of the run with `--profile`, so the job uses the same tenant when the scheduler starts it. The setup record keeps the profile. |
+| `inventory` | Installs the inventory tool, runs the first audit and adds a daily audit job. Both audits name the credential profile of the run with `--profile`, so the job uses the same tenant when the scheduler starts it. The setup record keeps the profile. The first audit reads the machine: the global package folders and the editor extensions. The daily job also scans the [code folders](#code-folders). |
 | `mcp` | Adds the SafeDep MCP server to the config file of each AI agent on the machine, as [`safedep setup mcp install`](./setup-mcp-install.md) does. With no AI agent on the machine, the plan skips it. That run clears an earlier failure of the use case, and the setup record keeps the use case only while it names an MCP server entry. |
 
 The plan names the tool of each use case. All use cases are on by default.
@@ -94,7 +96,38 @@ result, each use case with its tool, versions, action, the reason for a skip,
 steps, agents and outcome, the startup files that changed, and the next steps.
 
 A second run changes nothing that is in place. It repairs a link, PATH, a setup step or an MCP
-server entry that is missing.
+server entry that is missing. It runs the first audit again, and it replaces the daily audit job when
+the job command changed, such as after a change of the code folders.
+
+## Code folders
+
+The daily audit can also scan the repositories in the folders where you keep code. It then sends
+their package names, versions and file paths to SafeDep Cloud. The command does not guess the
+folders, because each person keeps code in a different place.
+
+- At a terminal, the command asks once, before the plan: `Where do you keep your code?`. Type one or
+  more folders, separated by commas, or press Enter to skip. A leading `~` is your home folder. The
+  answer does not expand `$HOME` or other variables. A folder that does not exist gets the question
+  again. Ctrl-C stops the command, and nothing changes.
+- With `--yes`, `--check`, in agent mode or with no terminal, the command asks nothing. Name the
+  folders with `--inventory-projects`. Without it, the plan shows how to add them.
+- The setup record keeps the answer, also a skip, so a later run does not ask again. The flag
+  replaces the folders. `--inventory-projects=` alone stops the scan. A run whose record holds no
+  answer, such as the first run after an update of the CLI, asks at a terminal.
+- With code folders, the job runs
+  `vet endpoint audit --preset inventory --projects <folder>...`. The preset makes no call to
+  SafeDep for package data, so a large laptop takes minutes. The first audit of setup still reads only
+  the machine, and setup starts the job once at the end, so the first scan of the folders runs in the
+  background and setup does not wait for it.
+- Each folder must exist. A folder that is gone later stops the whole daily audit, and
+  [`safedep setup status`](./setup-status.md) reports `CODE_FOLDER_MISSING`. A repair run drops a
+  recorded folder that is gone.
+- The vet of the suite must be `2.0.0-alpha.20261217062514` or newer. An older suite, such as one
+  that `--suite` picks, refuses code folders with exit code 1 and changes nothing.
+- On macOS, the system asks before a background job reads `~/Desktop`, `~/Documents`, `~/Downloads`
+  or iCloud Drive. The plan warns about such a folder. If the access is blocked, packages in it do not
+  show.
+- On Windows, the task stops a run after 1 hour.
 
 ## Endpoint ID
 
@@ -143,6 +176,8 @@ job, a Kubernetes Pod or the machine ID.
 safedep setup install
 safedep setup install --without inventory
 safedep setup install --endpoint-id build-box-7
+safedep setup install --yes --inventory-projects ~/code --inventory-projects ~/oss
+safedep setup install --yes --inventory-projects=
 safedep setup install --check -o json
 safedep auth login --api-key && safedep setup install --yes
 safedep setup install --yes --start-trial --company Acme --phone "+1 555 0100" --country US \
@@ -173,5 +208,5 @@ signs you in.
 | Code | Meaning |
 |------|---------|
 | `0` | Each use case is set up, or `--check` printed the plan. |
-| `1` | A check, a download, a write or a use case failed, or a step after a new sign-in stopped the command. A new sign-in stays. |
+| `1` | A check, a download, a write or a use case failed, or a step after a new sign-in stopped the command. A new sign-in stays. A flag value that is not valid, such as an unknown use case in `--without` or a code folder that does not exist, also gives `1` and changes nothing. |
 | `3` | The command refused and changed nothing: a managed endpoint, no OS keychain, a setup record of a newer CLI, a tool of another owner, a suite that the manifest does not allow, an endpoint ID that is not valid, a machine with no machine ID and no endpoint ID, a plan with no `--yes` and no terminal, a plan that you did not accept, a sign-in that needs a terminal, or a stored API key that SafeDep Cloud does not accept. |

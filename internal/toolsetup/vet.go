@@ -2,6 +2,8 @@ package toolsetup
 
 import (
 	"context"
+	"os"
+	"strings"
 
 	"github.com/safedep/dry/log"
 
@@ -11,6 +13,14 @@ import (
 
 const inventoryJobID = "user-inventory"
 
+// CodeFolderMinVet is the first vet that scans code folders for the daily
+// audit: it has --preset inventory and sends package sightings.
+const CodeFolderMinVet = "2.0.0-alpha.20261217062514"
+
+// endpointsURL is the page of SafeDep Cloud that lists the endpoints. The CLI
+// does not know the SafeDep Cloud ID of this endpoint, so it links the list.
+const endpointsURL = "https://app.safedep.io/endpoints"
+
 var vetAdapter = adapter{
 	tool:     "vet",
 	useCase:  "inventory",
@@ -18,18 +28,15 @@ var vetAdapter = adapter{
 	steps: []step{
 		{
 			plan: "run an audit now",
-			run: func(ctx context.Context, s *Service) (bool, string, error) {
-				return true, "", s.runSetup(ctx, "vet", s.auditArgs()...)
+			run: func(ctx context.Context, s *Service) (stepResult, error) {
+				return stepResult{done: true}, s.runSetup(ctx, "vet", s.auditArgs()...)
 			},
 		},
 		{
 			plan:        "schedule a daily audit",
 			record:      []string{"safedep:job", inventoryJobID},
 			recordFirst: true,
-			run: func(ctx context.Context, s *Service) (bool, string, error) {
-				st, err := s.jobs.Install(ctx, s.inventoryJob())
-				return err == nil, st.Next, err
-			},
+			run:         installInventoryJob,
 			undo: func(ctx context.Context, s *Service) error {
 				st, err := s.jobs.Remove(ctx, inventoryJobID)
 				if err == nil && st.Next != "" {
@@ -40,6 +47,30 @@ var vetAdapter = adapter{
 		},
 	},
 	status: vetStatus,
+}
+
+// The setup audit reads only the machine, so setup never waits for a scan of
+// the code folders. The job starts once at the end of setup and scans them in
+// the background.
+func installInventoryJob(ctx context.Context, s *Service) (stepResult, error) {
+	st, err := s.jobs.Install(ctx, s.inventoryJob())
+	if err != nil {
+		return stepResult{}, err
+	}
+	res := stepResult{done: true, next: st.Next}
+	if len(s.codeFolders) == 0 || !st.Enabled {
+		return res, nil
+	}
+	next, err := s.jobs.Start(ctx, inventoryJobID)
+	switch {
+	case err != nil:
+		log.Warnf("toolsetup: start the daily audit: %v", err)
+	case next != "":
+		res.next = next
+	default:
+		res.info = "Your code folders are being scanned in the background. The packages show at " + endpointsURL + " in a few minutes"
+	}
+	return res, nil
 }
 
 // vet reads its own cloud.profile key and SAFEDEP_PROFILE before the default
@@ -54,12 +85,20 @@ func (s *Service) auditArgs() []string {
 }
 
 // The job names vet through the user link folder, so a vet update needs no
-// change to the job.
+// change to the job. A scan of code folders skips the package lookups, so a
+// large laptop takes minutes and not a quarter of an hour.
 func (s *Service) inventoryJob() schedule.Job {
+	command := append([]string{s.binary("vet")}, s.auditArgs()...)
+	if len(s.codeFolders) > 0 {
+		command = append(command, "--preset", "inventory")
+		for _, dir := range s.codeFolders {
+			command = append(command, "--projects", dir)
+		}
+	}
 	return schedule.Job{
 		ID:          inventoryJobID,
 		Description: "SafeDep endpoint inventory",
-		Command:     append([]string{s.binary("vet")}, s.auditArgs()...),
+		Command:     command,
 	}
 }
 
@@ -79,5 +118,48 @@ func vetStatus(ctx context.Context, s *Service, _ toolcache.Receipt) Status {
 		}
 		st.add(StateDegraded, Issue{Code: IssuePerUserJobMissing, Detail: "the daily audit job is not enabled in " + job.Scheduler, Fix: fix})
 	}
+	s.checkCodeFolders(&st)
 	return st
+}
+
+// vet stops the whole audit for a --projects folder that is gone, so the
+// machine packages stop too.
+func (s *Service) checkCodeFolders(st *Status) {
+	var missing, kept []string
+	for _, dir := range s.codeFolders {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			kept = append(kept, dir)
+			continue
+		}
+		missing = append(missing, dir)
+	}
+	if len(missing) == 0 {
+		return
+	}
+	fix := repairCommand + " --inventory-projects="
+	if len(kept) > 0 {
+		fix = repairCommand
+		for _, dir := range kept {
+			fix += " --inventory-projects " + s.quoteArg(dir)
+		}
+	}
+	for _, dir := range missing {
+		st.add(StateDegraded, Issue{Code: IssueCodeFolderMissing,
+			Detail: "the code folder " + dir + " is gone, so the daily audit fails", Fix: fix})
+	}
+}
+
+// quoteArg quotes a path for the shell of the person, so a fix with a space
+// in a path pastes as one argument.
+func (s *Service) quoteArg(arg string) string {
+	if s.layout.GOOS == "windows" {
+		if strings.ContainsAny(arg, " \t") {
+			return `"` + arg + `"`
+		}
+		return arg
+	}
+	if !strings.ContainsAny(arg, " \t'\"$`\\") {
+		return arg
+	}
+	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
 }

@@ -109,6 +109,16 @@ func (l *launchd) loaded(ctx context.Context, target string) bool {
 	return l.launchctl(ctx, "print", target) == nil
 }
 
+// kickstart without -k leaves a run that is already going.
+func (l *launchd) start(ctx context.Context, id string) (string, error) {
+	_, _, _, target := l.paths(id)
+	if err := l.launchctl(ctx, "kickstart", target); err != nil {
+		log.Warnf("schedule: %v", err)
+		return launchctl + " kickstart " + target, nil
+	}
+	return "", nil
+}
+
 func (l *launchd) launchctl(ctx context.Context, args ...string) error {
 	_, err := l.run.Run(ctx, orchestrator.Command{Path: launchctl, Args: args})
 	return err

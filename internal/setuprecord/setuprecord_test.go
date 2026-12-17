@@ -34,3 +34,30 @@ func TestReadRefusesAMissingRecordAndANewerFormat(t *testing.T) {
 		})
 	}
 }
+
+// setup install asks for the code folders only while the record holds no
+// answer. A person who chose no folder must not get the question again, so
+// the record keeps an empty answer apart from no answer.
+func TestWriteKeepsTheCodeFolderAnswerApartFromNoAnswer(t *testing.T) {
+	folders := []string{"/home/a/code"}
+	none := []string{}
+	tests := []struct {
+		name   string
+		answer *[]string
+	}{
+		{name: "never asked"},
+		{name: "no folder", answer: &none},
+		{name: "a folder", answer: &folders},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "setup.json")
+			require.NoError(t, Write(path, Record{InventoryProjects: tc.answer}))
+
+			r, err := Read(path)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.answer, r.InventoryProjects)
+		})
+	}
+}

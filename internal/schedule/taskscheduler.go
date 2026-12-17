@@ -141,6 +141,18 @@ func (t *taskScheduler) remove(ctx context.Context, id string) (State, error) {
 	return st, nil
 }
 
+func (t *taskScheduler) start(ctx context.Context, id string) (string, error) {
+	name, err := t.taskName(id)
+	if err != nil {
+		return "", err
+	}
+	if _, err := t.run.Run(ctx, orchestrator.Command{Path: schtasks, Args: []string{"/Run", "/TN", name}}); err != nil {
+		log.Warnf("schedule: %v", err)
+		return schtasks + " /Run /TN " + taskArguments([]string{name}), nil
+	}
+	return "", nil
+}
+
 // The task runs once a day while the user is logged on, at a random time
 // in the hour after 12:00. StartWhenAvailable runs a missed run at the next
 // logon. The task runs with the rights of the user and no more.

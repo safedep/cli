@@ -50,6 +50,7 @@ func installCmd(a *app.App) *cobra.Command {
 					return prompt.Confirm("Apply this plan?", true)
 				},
 				ask:        func(question string) (bool, error) { return prompt.Confirm(question, true) },
+				askText:    prompt.Prompt,
 				recordPath: setuprecord.Path(layout),
 				command:    cmd.CommandPath(),
 				profile:    a.Profile(),
@@ -70,6 +71,7 @@ func installCmd(a *app.App) *cobra.Command {
 	f.BoolVar(&in.StartTrial, "start-trial", false, "start the free trial without asking")
 	f.BoolVar(&in.Check, "check", false, "show the plan without changing anything")
 	f.StringVar(&in.EndpointID, "endpoint-id", "", "endpoint ID for this machine, e.g. build-box-7 (saved for all SafeDep tools)")
+	f.StringArrayVar(&in.InventoryProjects, "inventory-projects", nil, "code folder to scan each day (repeatable)")
 	account.AddBillingFlags(f, &in.Billing)
 	return cmd
 }

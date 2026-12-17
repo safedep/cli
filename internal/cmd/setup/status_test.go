@@ -50,19 +50,32 @@ func (statusRunner) Run(context.Context, orchestrator.Command) (orchestrator.Res
 
 // statusJobs is the OS scheduler. It holds the daily audit job when
 // installed is true. That job audits with the profile of allUseCases.
-type statusJobs struct{ installed bool }
+type statusJobs struct {
+	installed bool
+	// command is the job command after vet. nil is the job with no code
+	// folders.
+	command []string
+}
 
 func (j statusJobs) Install(context.Context, schedule.Job) (schedule.State, error) {
 	return schedule.State{}, errors.New("setup status must not install a job")
 }
 
 func (j statusJobs) Check(_ context.Context, job schedule.Job) (schedule.State, error) {
-	installed := j.installed && slices.Equal(job.Command[1:], []string{"endpoint", "audit", "--profile", "work"})
+	want := j.command
+	if want == nil {
+		want = []string{"endpoint", "audit", "--profile", "work"}
+	}
+	installed := j.installed && slices.Equal(job.Command[1:], want)
 	return schedule.State{Scheduler: "systemd", Installed: installed, Enabled: installed}, nil
 }
 
 func (j statusJobs) Remove(context.Context, string) (schedule.State, error) {
 	return schedule.State{}, errors.New("setup status must not remove a job")
+}
+
+func (j statusJobs) Start(context.Context, string) (string, error) {
+	return "", errors.New("setup status must not start a job")
 }
 
 type statusHarness struct {
@@ -282,6 +295,27 @@ func TestSetupStatusOfAReadySetupIsCompliantAndOffline(t *testing.T) {
 	assert.Empty(t, rep.Issues)
 }
 
+// The daily job scans the code folders of the setup record, so status checks
+// the job with them and shows them.
+func TestSetupStatusChecksTheJobWithTheCodeFoldersOfTheRecord(t *testing.T) {
+	jobs := statusJobs{installed: true}
+	h := newStatusHarness(t, &jobs, cloud.KeyStorageKeychain)
+	code := filepath.Join(h.home, "code")
+	require.NoError(t, os.Mkdir(code, 0o700))
+	jobs.command = []string{"endpoint", "audit", "--profile", "work", "--preset", "inventory", "--projects", code}
+	rec := allUseCases()
+	rec.InventoryProjects = &[]string{code}
+	h.setUp(t, "0.38.0", rec)
+
+	rep, err := h.svc.run(context.Background())
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{code}, rep.CodeFolders)
+	assert.Equal(t, statusUseCase{ID: "inventory", Tool: "vet", State: "ready"}, rep.UseCases[1])
+	assert.Contains(t, rep.RenderTable(), filepath.Join("~", "code"))
+	assert.Contains(t, rep.RenderPlain(), "code_folder\t"+code)
+}
+
 // A degraded machine still protects, so a script must tell it from a failed
 // one: exit code 10, with the issue and its fix.
 func TestSetupStatusReportsADegradedSetupWithExitCode10(t *testing.T) {
@@ -296,7 +330,7 @@ func TestSetupStatusReportsADegradedSetupWithExitCode10(t *testing.T) {
 		{
 			name: "the daily job is gone", pmg: "0.38.0",
 			wantUseCase: statusUseCase{ID: "inventory", Tool: "vet", State: "degraded", Issues: []toolsetup.Issue{{
-				Code: "PER_USER_JOB_MISSING", Detail: "the daily audit job is missing from systemd", Fix: "safedep setup install",
+				Code: "PER_USER_JOB_MISSING", Detail: "the daily audit job is missing from systemd", Fix: "safedep setup install --profile work",
 			}}},
 			wantIssues: []string{},
 		},

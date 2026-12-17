@@ -59,6 +59,8 @@ the setup of the current user.
   `INVALID_ENDPOINT_ID`, or `ENDPOINT_ID_REQUIRED` when the machine has no machine ID and no endpoint
   ID is set. pmg and vet cannot sync then, so the compliance value is `degraded`. The fix is
   `safedep setup install --endpoint-id <name>`.
+- **Code folders.** The folders whose repositories the daily audit scans, from the setup record, or
+  `not scanned`. See [Code folders](./setup-install.md#code-folders).
 - **Use cases.** Each use case with its tool and its state: `ready`, `degraded`, `broken`, or `off` for
   a use case that setup did not try. Each issue has a code, a detail and a fix. A use case whose last
   `setup install` failed is `broken` with the issue `SETUP_FAILED`, until a run sets it up. The
@@ -70,7 +72,8 @@ the setup of the current user.
   | `TOOL_TAMPERED` | `broken` | The link or the copy is not the file that the receipt of the tool names. |
   | `CLOUD_OFF` | `degraded` | The receipt of the package guard tool does not show that setup turned on its cloud connection. |
   | `SETUP_STEP_MISSING` | `broken` | The receipt of the package guard tool does not record the step that installs its shims. |
-  | `PER_USER_JOB_MISSING` | `degraded` | The OS scheduler does not hold or does not run the daily audit job. With no systemd user manager, the fix names the `systemctl --user` commands that start the job. |
+  | `PER_USER_JOB_MISSING` | `degraded` | The OS scheduler does not hold or does not run the daily audit job. The fix is `safedep setup install`, with the `--profile` of the setup record. With no systemd user manager, the fix names the `systemctl --user` commands that start the job. |
+  | `CODE_FOLDER_MISSING` | `degraded` | A code folder of the daily audit is gone, is not a folder, or is not on the drive of the home folder, so the whole audit fails. The fix names the folders to keep, or `--inventory-projects=` when none is left, with the `--profile` of the setup record. |
   | `MCP_KEY_STALE` | `degraded` | The MCP entry of an AI agent holds an API key of the tenant that is not the key of the keychain. The entry stops working when its key expires. The fix is `safedep protect mcp install`, with the `--profile` of the setup record. That command prefers `SAFEDEP_API_KEY` and `SAFEDEP_TENANT_ID` to the keychain, so unset them before you run it. An entry of another tenant belongs to another profile, so status does not report it. |
 - **Tools.** Each tool of the CLI catalog with its version, owner, integrity, path and the latest
   version of the cached tool manifest. A tool that the CLI did not install shows its real owner, such
@@ -122,6 +125,7 @@ These issues are warnings and do not change the compliance value:
                     "fix": "safedep setup install" } ] },
     { "id": "mcp", "state": "ready" }
   ],
+  "code_folders": ["/home/me/code"],
   "cli_update": { "current": "1.0.0", "latest": "1.0.0", "available": false },
   "tools": [
     { "name": "pmg", "version": "0.38.0", "owner": "safedep", "integrity": "verified",

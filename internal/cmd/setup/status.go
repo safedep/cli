@@ -132,6 +132,17 @@ func (r *statusReport) cliLabel() string {
 	return label
 }
 
+func (r *statusReport) codeFolderLabel() string {
+	if len(r.CodeFolders) == 0 {
+		return "not scanned"
+	}
+	shown := make([]string, 0, len(r.CodeFolders))
+	for _, dir := range r.CodeFolders {
+		shown = append(shown, displayPath(r.home, dir))
+	}
+	return strings.Join(shown, ", ")
+}
+
 func (r *statusReport) RenderTable() string {
 	e := clitui.EscapeLine
 	p := panel.New("SafeDep setup: "+strings.ReplaceAll(r.Compliance, "_", " ")).
@@ -141,6 +152,7 @@ func (r *statusReport) RenderTable() string {
 		Field("Cloud", e(cloudStateLabel(r.Cloud.State))).
 		Field("Key storage", e(r.Cloud.KeyStorage)).
 		FieldIf(r.Endpoint != nil, "Endpoint", e(r.endpointLabel())).
+		Field("Code folders", e(r.codeFolderLabel())).
 		FieldIf(r.CLIUpdate != nil, "CLI", e(r.cliLabel()))
 	parts := []string{p.Render()}
 
@@ -220,6 +232,9 @@ func (r *statusReport) RenderPlain() string {
 	}
 	for _, uc := range r.UseCases {
 		b.WriteString(clitui.PlainRow("use_case", uc.ID, uc.Tool, uc.State) + "\n")
+	}
+	for _, dir := range r.CodeFolders {
+		b.WriteString(clitui.PlainRow("code_folder", dir) + "\n")
 	}
 	for _, t := range r.Tools {
 		latest, available := "", ""

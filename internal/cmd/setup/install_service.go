@@ -66,7 +66,10 @@ type installInput struct {
 	Check      bool
 	// EndpointID names the endpoint and goes to the user cloud file.
 	EndpointID string
-	Billing    account.BillingDetails
+	// InventoryProjects are the code folders of --inventory-projects. nil
+	// means that the flag was not given, and [""] clears the folders.
+	InventoryProjects []string
+	Billing           account.BillingDetails
 }
 
 type installService struct {
@@ -80,7 +83,9 @@ type installService struct {
 	// confirm shows the plan and asks the person to accept it.
 	confirm func(*installReport) (bool, error)
 	// ask asks one question after the person accepted the plan.
-	ask        func(question string) (bool, error)
+	ask func(question string) (bool, error)
+	// askText asks for a line of text, such as the code folders.
+	askText    func(label string) (string, error)
 	recordPath string
 	command    string
 	profile    string
@@ -131,7 +136,8 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 	if err != nil {
 		return nil, err
 	}
-	if _, err := readRecord(s.recordPath, "setup install"); err != nil && !errors.Is(err, setuprecord.ErrNoRecord) {
+	rec, err := readRecord(s.recordPath, "setup install")
+	if err != nil && !errors.Is(err, setuprecord.ErrNoRecord) {
 		return nil, err
 	}
 	ep, err := s.planEndpoint(in.EndpointID)
@@ -139,7 +145,8 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 		return nil, err
 	}
 
-	rep := &installReport{Check: in.Check, KeyStorage: string(storage), Endpoint: ep, UseCases: rows, PathChanged: []string{}, Next: []string{}}
+	rep := &installReport{Check: in.Check, KeyStorage: string(storage), Endpoint: ep, UseCases: rows, PathChanged: []string{}, Next: []string{},
+		home: s.inst.Layout.Home}
 	tools := toolsOf(rep.UseCases)
 	var (
 		client *toolrelease.Client
@@ -154,6 +161,15 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 			return nil, err
 		}
 	}
+	answer, err := s.planCodeFolders(in, rep, rec)
+	if err != nil {
+		return nil, err
+	}
+	var folders []string
+	if answer != nil {
+		folders = *answer
+	}
+	s.planCodeFolderRow(rep, answer)
 	s.planMCP(rep)
 
 	if in.Check {
@@ -214,7 +230,7 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 		return rep, err
 	}
 	defer unlock()
-	inst.Setup = inst.Setup.WithProfile(s.profile)
+	inst.Setup = inst.Setup.WithProfile(s.profile).WithCodeFolders(folders)
 	var failed []string
 	mcp := map[string]string{}
 	flow := steps.New(len(rep.UseCases) - countSkipped(rep.UseCases))
@@ -239,7 +255,7 @@ func (s *installService) run(ctx context.Context, in installInput) (*installRepo
 		}
 	}
 
-	if err := s.writeRecord(rep, storage, mcp); err != nil {
+	if err := s.writeRecord(rep, storage, mcp, answer); err != nil {
 		return rep, err
 	}
 	s.nextSteps(rep)
@@ -329,6 +345,23 @@ func (s *installService) planEndpoint(endpointID string) (*endpointPlan, error) 
 	return &endpointPlan{endpointIdentity: id, StoredID: stored, Store: chosen && id.ID != stored}, nil
 }
 
+// planCodeFolderRow puts the code folders of the run on the inventory row, so
+// the plan shows them, and warns about the folders that macOS guards.
+func (s *installService) planCodeFolderRow(rep *installReport, answer *[]string) {
+	i := slices.IndexFunc(rep.UseCases, func(r useCaseRow) bool { return r.ID == useCaseInventory })
+	// With a vet that can't scan code folders, the plan does not point at a
+	// flag that this suite refuses.
+	if i < 0 || rep.UseCases[i].Action == actionSkip || !vetScansCodeFolders(rep) {
+		return
+	}
+	row := &rep.UseCases[i]
+	row.CodeFolders = []string{}
+	if answer != nil {
+		row.CodeFolders = *answer
+	}
+	warnProtectedFolders(s.inst.Layout.Home, s.inst.Layout.GOOS, row.CodeFolders)
+}
+
 func (s *installService) planMCP(rep *installReport) {
 	row := &rep.UseCases[slices.IndexFunc(rep.UseCases, func(r useCaseRow) bool { return r.ID == useCaseMCP })]
 	if row.Action == actionSkip {
@@ -357,6 +390,7 @@ func applyTool(ctx context.Context, inst *toolinstall.Installer, client *toolrel
 	rep.PathChanged = appendNew(rep.PathChanged, placed.PathChanged...)
 	res, err := inst.Setup.Setup(ctx, row.Tool)
 	rep.Next = appendNew(rep.Next, res.Next...)
+	rep.Next = appendNew(rep.Next, res.Info...)
 	if err != nil {
 		row.Error = err.Error()
 		return
@@ -396,7 +430,7 @@ func (s *installService) applyMCP(tenant, endpointID string, deps account.Deps) 
 	return written, errors.Join(errs...)
 }
 
-func (s *installService) writeRecord(rep *installReport, storage cloud.KeyStorage, mcp map[string]string) error {
+func (s *installService) writeRecord(rep *installReport, storage cloud.KeyStorage, mcp map[string]string, folders *[]string) error {
 	rec, err := readRecord(s.recordPath, "setup install")
 	if err != nil && !errors.Is(err, setuprecord.ErrNoRecord) {
 		return err
@@ -426,6 +460,10 @@ func (s *installService) writeRecord(rep *installReport, storage cloud.KeyStorag
 		// A use case that this run skipped keeps the profile of the run that set it up.
 		if (row.Outcome == outcomeDone || row.Outcome == outcomeFailed) && toolsetup.UsesProfile(row.ID) {
 			rec.Profile = s.profile
+		}
+		// The job holds the folders only after the inventory setup ran to the end.
+		if row.ID == useCaseInventory && row.Outcome == outcomeDone && folders != nil {
+			rec.InventoryProjects = folders
 		}
 	}
 	order := useCaseIDs()

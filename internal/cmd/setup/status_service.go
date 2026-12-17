@@ -121,14 +121,18 @@ type statusCloud struct {
 }
 
 type statusReport struct {
-	Schema       string            `json:"schema"`
-	Mode         string            `json:"mode"`
-	Compliance   string            `json:"compliance"`
-	Config       statusConfig      `json:"config"`
-	Suite        statusSuite       `json:"suite"`
-	Cloud        statusCloud       `json:"cloud"`
-	Endpoint     *endpointIdentity `json:"endpoint,omitempty"`
-	UseCases     []statusUseCase   `json:"use_cases"`
+	Schema     string            `json:"schema"`
+	Mode       string            `json:"mode"`
+	Compliance string            `json:"compliance"`
+	Config     statusConfig      `json:"config"`
+	Suite      statusSuite       `json:"suite"`
+	Cloud      statusCloud       `json:"cloud"`
+	Endpoint   *endpointIdentity `json:"endpoint,omitempty"`
+	UseCases   []statusUseCase   `json:"use_cases"`
+	// CodeFolders are the folders whose repositories the daily audit scans.
+	CodeFolders []string `json:"code_folders"`
+	// home shows the code folders as ~/...
+	home         string
 	CLIUpdate    *toolupdate.State `json:"cli_update,omitempty"`
 	Tools        []statusTool      `json:"tools"`
 	ShadowCopies []string          `json:"shadow_copies"`
@@ -157,9 +161,11 @@ func (s *statusService) run(ctx context.Context) (*statusReport, error) {
 		Config:       statusConfig{Source: st.Source, Tenant: st.Tenant},
 		Cloud:        statusCloud{State: cloudOff, KeyStorage: string(storage)},
 		UseCases:     []statusUseCase{},
+		CodeFolders:  []string{},
 		Tools:        []statusTool{},
 		ShadowCopies: []string{},
 		Issues:       []statusIssue{},
+		home:         s.insp.Layout.Home,
 	}
 	if !setupRan {
 		rep.Issues = append(rep.Issues, statusIssue{
@@ -264,7 +270,10 @@ func (s *statusService) cloud(rep *statusReport, rec setuprecord.Record) {
 }
 
 func (s *statusService) useCases(ctx context.Context, rep *statusReport, rec setuprecord.Record, key *cliauth.APIKeyInput) error {
-	setup := s.setup.WithProfile(rec.Profile)
+	if rec.InventoryProjects != nil {
+		rep.CodeFolders = *rec.InventoryProjects
+	}
+	setup := s.setup.WithProfile(rec.Profile).WithCodeFolders(rep.CodeFolders)
 	for _, uc := range append(toolsetup.UseCases(), toolsetup.UseCase{ID: useCaseMCP}) {
 		row := statusUseCase{ID: uc.ID, Tool: uc.Tool, State: stateOff}
 		switch {

@@ -88,6 +88,16 @@ func (s *Scheduler) Check(ctx context.Context, job Job) (State, error) {
 	return s.b.check(ctx, job)
 }
 
+// Start asks the scheduler to run the job with id now and returns without
+// waiting for the run. When the scheduler refuses, next is the command that a
+// person runs by hand.
+func (s *Scheduler) Start(ctx context.Context, id string) (next string, err error) {
+	if err := checkID(id); err != nil {
+		return "", err
+	}
+	return s.b.start(ctx, id)
+}
+
 // Remove stops the job with id and removes each part of it. A job that is
 // not there is not an error.
 func (s *Scheduler) Remove(ctx context.Context, id string) (State, error) {
@@ -101,6 +111,7 @@ type backend interface {
 	install(ctx context.Context, job Job) (State, error)
 	check(ctx context.Context, job Job) (State, error)
 	remove(ctx context.Context, id string) (State, error)
+	start(ctx context.Context, id string) (next string, err error)
 	absolute(path string) bool
 }
 

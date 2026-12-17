@@ -193,6 +193,7 @@ func newHarness(t *testing.T, jobs toolsetup.JobScheduler) *harness {
 		mcpURL:     "https://mcp.example.test/v1",
 		confirm:    func(*installReport) (bool, error) { return false, errors.New("no person can answer") },
 		ask:        func(string) (bool, error) { return false, errors.New("no person can answer") },
+		askText:    func(string) (string, error) { return "", errors.New("no person can answer") },
 		recordPath: setuprecord.Path(layout),
 		command:    "safedep setup install",
 		profile:    "work",
@@ -244,7 +245,7 @@ func TestSetupInstallSetsUpEachUseCaseAndASecondRunChangesNothing(t *testing.T) 
 		{ID: "packages", Tool: "pmg", Version: "0.38.0", Action: "install", Outcome: "done", Agents: []string{},
 			Steps: []string{"connect pmg to SafeDep Cloud", "install pmg shims for your package managers"}},
 		{ID: "inventory", Tool: "vet", Version: "2.1.0", Action: "install", Outcome: "done", Agents: []string{},
-			Steps: []string{"run an audit now", "schedule a daily audit"}},
+			Steps: []string{"run an audit now", "schedule a daily audit"}, CodeFolders: []string{}},
 		{ID: "mcp", Action: "configure", Outcome: "done", Agents: []string{"claude-code"},
 			Steps: []string{"add the SafeDep MCP server to each AI agent"}},
 	}, rep.UseCases)
@@ -869,6 +870,7 @@ func TestSetupInstallAtATerminalShowsThePlanOnce(t *testing.T) {
 				questions = append(questions, question)
 				return false, nil
 			}
+			h.svc.askText = func(string) (string, error) { return "", nil }
 
 			_, err := h.svc.run(context.Background(), installInput{})
 

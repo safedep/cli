@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"unicode"
@@ -376,14 +377,24 @@ func TestPlanWarnsAboutAFolderThatMacOSGuards(t *testing.T) {
 func TestCodeFoldersRefusesWhatTheSchedulerCantHold(t *testing.T) {
 	home := t.TempDir()
 	quoted := filepath.Join(home, `say "hi"`)
-	require.NoError(t, os.Mkdir(quoted, 0o700))
 
 	_, err := codeFolders(home, "windows", []string{quoted})
 	require.Error(t, err)
 	_, err = codeFolders(home, "linux", []string{"   "})
 	require.Error(t, err)
 
+	if runtime.GOOS == "windows" {
+		return
+	}
+	require.NoError(t, os.Mkdir(quoted, 0o700))
 	got, err := codeFolders(home, "linux", []string{quoted})
 	require.NoError(t, err)
 	assert.Equal(t, []string{quoted}, got)
+
+	// The current folder gives "." its name, so the check reads the absolute path.
+	newline := filepath.Join(home, "a\nb")
+	require.NoError(t, os.Mkdir(newline, 0o700))
+	t.Chdir(newline)
+	_, err = codeFolders(home, "linux", []string{"."})
+	require.Error(t, err)
 }

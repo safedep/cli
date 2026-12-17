@@ -31,7 +31,8 @@ func badFolder(human string, cause error) error {
 // codeFolders checks the code folders that a person named and returns each as
 // a clean absolute path, in order and without duplicates. The shell expands
 // no ~ in --inventory-projects=~/code or in the answer to the question, so
-// codeFolders does. Each folder must exist. The scheduler refuses a control
+// codeFolders does. Each folder must exist, on the volume of home, because
+// vet refuses a folder on another volume. The scheduler refuses a control
 // character, and Task Scheduler a quote, so codeFolders refuses them first.
 func codeFolders(home, goos string, in []string) ([]string, error) {
 	out := make([]string, 0, len(in))
@@ -39,10 +40,6 @@ func codeFolders(home, goos string, in []string) ([]string, error) {
 		dir := strings.TrimSpace(raw)
 		if dir == "" {
 			return nil, badFolder("A code folder is empty", errors.New("setup install: empty code folder"))
-		}
-		if strings.IndexFunc(dir, unicode.IsControl) >= 0 || (goos == "windows" && strings.Contains(dir, `"`)) {
-			return nil, badFolder(fmt.Sprintf("Folder %q has a character that a scheduled job can't use", dir),
-				fmt.Errorf("setup install: code folder %q: unsupported character", dir))
 		}
 		switch {
 		case dir == "~":
@@ -53,6 +50,14 @@ func codeFolders(home, goos string, in []string) ([]string, error) {
 		abs, err := filepath.Abs(dir)
 		if err != nil {
 			return nil, badFolder("Can't read the path "+dir, fmt.Errorf("setup install: code folder %q: %w", dir, err))
+		}
+		if strings.IndexFunc(abs, unicode.IsControl) >= 0 || (goos == "windows" && strings.Contains(abs, `"`)) {
+			return nil, badFolder(fmt.Sprintf("Folder %q has a character that a scheduled job can't use", abs),
+				fmt.Errorf("setup install: code folder %q: unsupported character", abs))
+		}
+		if vol := filepath.VolumeName(home); !strings.EqualFold(filepath.VolumeName(abs), vol) {
+			return nil, badFolder(fmt.Sprintf("Folder %s isn't on drive %s, and vet scans only the drive of your home folder", abs, vol),
+				fmt.Errorf("setup install: code folder %q: not on volume %q", abs, vol))
 		}
 		info, err := os.Stat(abs)
 		switch {
@@ -133,8 +138,7 @@ func flagFolders(home, goos string, values []string) (*[]string, error) {
 func recordedFolders(recorded []string) []string {
 	kept := []string{}
 	for _, dir := range recorded {
-		info, err := os.Stat(dir)
-		if errors.Is(err, os.ErrNotExist) || (err == nil && !info.IsDir()) {
+		if toolsetup.FolderGone(dir) {
 			tui.Warning("Code folder %s is missing, so setup drops it from the daily audit", dir)
 			continue
 		}

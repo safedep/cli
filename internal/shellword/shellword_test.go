@@ -27,6 +27,7 @@ func TestQuoteKeepsTheArgumentAsOneWord(t *testing.T) {
 		{"/home/a/x;y", "'/home/a/x;y'", "'/home/a/x;y'"},
 		{"/home/a/$HOME", "'/home/a/$HOME'", "'/home/a/$HOME'"},
 		{"a,b", "'a,b'", "'a,b'"},
+		{"a\u2019;echo x;#", "'a\u2019;echo x;#'", "'a\u2019\u2019;echo x;#'"},
 	}
 	for _, tc := range tests {
 		assert.Equal(t, tc.posix, Quote(tc.profile, false), tc.profile)
@@ -38,7 +39,7 @@ func TestQuoteKeepsTheArgumentAsOneWord(t *testing.T) {
 // goes into a command that the person copies. Each shell must read it back
 // as one argument that equals the profile.
 func FuzzQuoteKeepsOneArgument(f *testing.F) {
-	for _, seed := range []string{"/home/a/R&D", "/srv/x;y", `C:\Users\a b`, "default", "work team", "o'neil", "@work", "-x", "a$b", "a`b`", "a;b", `a"b`, "a\\b", "'", "''", "a b\tc", "%P%", "ü-prod"} {
+	for _, seed := range []string{"/home/a/R&D", "/srv/x;y", `C:\Users\a b`, "default", "work team", "o'neil", "@work", "-x", "a$b", "a`b`", "a;b", `a"b`, "a\\b", "'", "''", "a b\tc", "%P%", "ü-prod", "a\u2018b", "a\u2019;b", "\u201A\u201B", "'\u2019"} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, profile string) {
@@ -92,18 +93,34 @@ func posixWords(t *testing.T, s string) []string {
 	return words
 }
 
+// psQuotes are the characters that PowerShell reads as a single quote.
+const psQuotes = "'\u2018\u2019\u201A\u201B"
+
 // powerShellWords splits s as PowerShell does for a single-quoted string, in
-// which two single quotes stand for one quote, and a bare word. A bare word that starts with
-// a character with a special meaning fails the test.
+// which two quote characters stand for one, and a bare word. A bare word that
+// starts with a character with a special meaning fails the test.
 func powerShellWords(t *testing.T, s string) []string {
 	t.Helper()
-	if !strings.HasPrefix(s, "'") {
-		require.NotContains(t, []rune("@-$`\"'(){}[];,|&<>#%"), []rune(s)[0], "bare word %q", s)
-		require.False(t, strings.ContainsAny(s, " \t$`\"'(){};,|&<>"), "bare word %q", s)
+	rs := []rune(s)
+	if !strings.ContainsRune(psQuotes, rs[0]) {
+		require.NotContains(t, []rune("@-$`\"(){}[];,|&<>#%"), rs[0], "bare word %q", s)
+		require.False(t, strings.ContainsAny(s, " \t$`\"(){};,|&<>"+psQuotes), "bare word %q", s)
 		return []string{s}
 	}
-	require.True(t, len(s) >= 2 && strings.HasSuffix(s, "'"), "unterminated quote in %q", s)
-	body := s[1 : len(s)-1]
-	require.NotContains(t, strings.ReplaceAll(body, "''", ""), "'", "lone quote in %q", s)
-	return []string{strings.ReplaceAll(body, "''", "'")}
+	var word strings.Builder
+	for i := 1; i < len(rs); i++ {
+		if !strings.ContainsRune(psQuotes, rs[i]) {
+			word.WriteRune(rs[i])
+			continue
+		}
+		if i+1 < len(rs) && strings.ContainsRune(psQuotes, rs[i+1]) {
+			word.WriteRune(rs[i+1])
+			i++
+			continue
+		}
+		require.Equal(t, len(rs)-1, i, "quote ends the string early in %q", s)
+		return []string{word.String()}
+	}
+	require.Fail(t, "unterminated quote", "%q", s)
+	return nil
 }

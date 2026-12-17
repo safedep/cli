@@ -18,11 +18,16 @@ func Quote(arg string, windows bool) string {
 	case plain:
 		return arg
 	case windows:
-		return "'" + strings.ReplaceAll(arg, "'", "''") + "'"
+		return "'" + powerShellQuotes.Replace(arg) + "'"
 	default:
 		return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
 	}
 }
+
+// PowerShell ends a single-quoted string at each of these quote characters,
+// and reads two of them as one.
+var powerShellQuotes = strings.NewReplacer(
+	"'", "''", "\u2018", "\u2018\u2018", "\u2019", "\u2019\u2019", "\u201A", "\u201A\u201A", "\u201B", "\u201B\u201B")
 
 // A POSIX shell reads a backslash as an escape, and PowerShell does not.
 func plainRune(r rune, windows bool) bool {

@@ -520,15 +520,23 @@ func TestVetSetupWithCodeFoldersStartsTheJobInTheBackground(t *testing.T) {
 // quoted for the shell of the person.
 func TestVetStatusNamesACodeFolderThatIsGone(t *testing.T) {
 	cases := map[string]struct {
-		goos    string
-		keep    bool
-		wantFix func(kept string) string
+		goos      string
+		profile   string
+		keep      bool
+		underFile bool
+		wantFix   func(kept string) string
 	}{
 		"a folder stays on Linux": {goos: "linux", keep: true,
 			wantFix: func(kept string) string { return "safedep setup install --inventory-projects '" + kept + "'" }},
 		"a folder stays on Windows": {goos: "windows", keep: true,
 			wantFix: func(kept string) string { return "safedep setup install --inventory-projects '" + kept + "'" }},
 		"no folder stays": {goos: "linux",
+			wantFix: func(string) string { return "safedep setup install --inventory-projects=" }},
+		"the fix keeps the profile": {goos: "linux", profile: "work team", keep: true,
+			wantFix: func(kept string) string {
+				return "safedep setup install --profile 'work team' --inventory-projects '" + kept + "'"
+			}},
+		"a file took the place of a parent folder": {goos: "linux", underFile: true,
 			wantFix: func(string) string { return "safedep setup install --inventory-projects=" }},
 	}
 	for name, tc := range cases {
@@ -537,13 +545,17 @@ func TestVetStatusNamesACodeFolderThatIsGone(t *testing.T) {
 			kept := filepath.Join(f.layout.Home, "R&D code")
 			require.NoError(t, os.Mkdir(kept, 0o700))
 			gone := filepath.Join(f.layout.Home, "old")
+			if tc.underFile {
+				require.NoError(t, os.WriteFile(gone, nil, 0o600))
+				gone = filepath.Join(gone, "code")
+			}
 			folders := []string{gone}
 			if tc.keep {
 				folders = []string{kept, gone}
 			}
 			f.jobs.EXPECT().Check(mock.Anything, mock.Anything).Return(schedule.State{Scheduler: "systemd", Installed: true, Enabled: true}, nil)
 
-			st, err := f.svc.WithCodeFolders(folders).Status(context.Background(), "vet")
+			st, err := f.svc.WithProfile(tc.profile).WithCodeFolders(folders).Status(context.Background(), "vet")
 
 			require.NoError(t, err)
 			assert.Equal(t, StateDegraded, st.State)

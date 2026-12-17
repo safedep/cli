@@ -119,10 +119,11 @@ folders, because each person keeps code in a different place.
   SafeDep for package data, so a large laptop takes minutes. The first audit of setup still reads only
   the machine, and setup starts the job once at the end, so the first scan of the folders runs in the
   background and setup does not wait for it.
-- Each folder must exist. A folder that is gone later stops the whole daily audit, and
+- Each folder must exist. On Windows, each folder must be on the drive of the home folder, because
+  vet scans only that drive. A folder that is gone later stops the whole daily audit, and
   [`safedep setup status`](./setup-status.md) reports `CODE_FOLDER_MISSING`. A repair run drops a
-  recorded folder that is missing or isn't a folder. It keeps a folder that it only can't read now,
-  such as one on a drive that is not mounted.
+  recorded folder that is missing, isn't a folder, or has a file in its path. It keeps a folder that
+  it only can't read now, such as one on a drive that is not mounted.
 - The vet of the suite must be `2.0.0-alpha.20261217062514` or newer. With an older suite, the command
   does not ask the question and the plan does not offer the flag. `--inventory-projects`, or code
   folders in the setup record, then stop the command with exit code 1, and nothing changes. The fix

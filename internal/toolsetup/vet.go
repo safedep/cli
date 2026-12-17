@@ -2,7 +2,10 @@ package toolsetup
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
+	"syscall"
 
 	"github.com/safedep/dry/log"
 
@@ -105,14 +108,15 @@ func (s *Service) inventoryJob() schedule.Job {
 // setup status makes no network call, and vet doctor calls GitHub and SafeDep.
 func vetStatus(ctx context.Context, s *Service, _ toolcache.Receipt) Status {
 	st := Status{State: StateReady}
+	repair := s.repairCommand(s.layout.GOOS == "windows")
 	job, err := s.jobs.Check(ctx, s.inventoryJob())
 	switch {
 	case err != nil:
-		st.add(StateDegraded, Issue{Code: IssuePerUserJobMissing, Detail: err.Error(), Fix: repairCommand})
+		st.add(StateDegraded, Issue{Code: IssuePerUserJobMissing, Detail: err.Error(), Fix: repair})
 	case !job.Installed:
-		st.add(StateDegraded, Issue{Code: IssuePerUserJobMissing, Detail: "the daily audit job is missing from " + job.Scheduler, Fix: repairCommand})
+		st.add(StateDegraded, Issue{Code: IssuePerUserJobMissing, Detail: "the daily audit job is missing from " + job.Scheduler, Fix: repair})
 	case !job.Enabled:
-		fix := repairCommand
+		fix := repair
 		if job.Next != "" {
 			fix = job.Next
 		}
@@ -127,24 +131,46 @@ func vetStatus(ctx context.Context, s *Service, _ toolcache.Receipt) Status {
 func (s *Service) checkCodeFolders(st *Status) {
 	var missing, kept []string
 	for _, dir := range s.codeFolders {
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			kept = append(kept, dir)
+		if FolderGone(dir) {
+			missing = append(missing, dir)
 			continue
 		}
-		missing = append(missing, dir)
+		kept = append(kept, dir)
 	}
 	if len(missing) == 0 {
 		return
 	}
-	fix := repairCommand + " --inventory-projects="
+	windows := s.layout.GOOS == "windows"
+	repair := s.repairCommand(windows)
+	fix := repair + " --inventory-projects="
 	if len(kept) > 0 {
-		fix = repairCommand
+		fix = repair
 		for _, dir := range kept {
-			fix += " --inventory-projects " + shellword.Quote(dir, s.layout.GOOS == "windows")
+			fix += " --inventory-projects " + shellword.Quote(dir, windows)
 		}
 	}
 	for _, dir := range missing {
 		st.add(StateDegraded, Issue{Code: IssueCodeFolderMissing,
 			Detail: "the code folder " + dir + " is missing or isn't a folder, so the daily audit fails", Fix: fix})
 	}
+}
+
+// repairCommand keeps the profile of setup, so the repair run writes the job
+// for the same profile.
+func (s *Service) repairCommand(windows bool) string {
+	if s.profile == "" {
+		return repairCommand
+	}
+	return repairCommand + " --profile " + shellword.Quote(s.profile, windows)
+}
+
+// FolderGone reports a code folder that is missing, is not a folder, or has a
+// file in its path. A folder that only can't be read now, such as on a drive
+// that is not mounted, is not gone.
+func FolderGone(dir string) bool {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+	}
+	return !info.IsDir()
 }

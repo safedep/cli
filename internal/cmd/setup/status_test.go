@@ -330,7 +330,7 @@ func TestSetupStatusReportsADegradedSetupWithExitCode10(t *testing.T) {
 		{
 			name: "the daily job is gone", pmg: "0.38.0",
 			wantUseCase: statusUseCase{ID: "inventory", Tool: "vet", State: "degraded", Issues: []toolsetup.Issue{{
-				Code: "PER_USER_JOB_MISSING", Detail: "the daily audit job is missing from systemd", Fix: "safedep setup install",
+				Code: "PER_USER_JOB_MISSING", Detail: "the daily audit job is missing from systemd", Fix: "safedep setup install --profile work",
 			}}},
 			wantIssues: []string{},
 		},

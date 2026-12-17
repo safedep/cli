@@ -73,7 +73,7 @@ the setup of the current user.
   | `CLOUD_OFF` | `degraded` | The receipt of the package guard tool does not show that setup turned on its cloud connection. |
   | `SETUP_STEP_MISSING` | `broken` | The receipt of the package guard tool does not record the step that installs its shims. |
   | `PER_USER_JOB_MISSING` | `degraded` | The OS scheduler does not hold or does not run the daily audit job. The fix is `safedep setup install`, with the `--profile` of the setup record. With no systemd user manager, the fix names the `systemctl --user` commands that start the job. |
-  | `CODE_FOLDER_MISSING` | `degraded` | A code folder of the daily audit is gone, so the whole audit fails. The fix names the folders to keep, or `--inventory-projects=` when none is left, with the `--profile` of the setup record. |
+  | `CODE_FOLDER_MISSING` | `degraded` | A code folder of the daily audit is gone, is not a folder, or is not on the drive of the home folder, so the whole audit fails. The fix names the folders to keep, or `--inventory-projects=` when none is left, with the `--profile` of the setup record. |
   | `MCP_KEY_STALE` | `degraded` | The MCP entry of an AI agent holds an API key of the tenant that is not the key of the keychain. The entry stops working when its key expires. The fix is `safedep protect mcp install`, with the `--profile` of the setup record. That command prefers `SAFEDEP_API_KEY` and `SAFEDEP_TENANT_ID` to the keychain, so unset them before you run it. An entry of another tenant belongs to another profile, so status does not report it. |
 - **Tools.** Each tool of the CLI catalog with its version, owner, integrity, path and the latest
   version of the cached tool manifest. A tool that the CLI did not install shows its real owner, such

@@ -560,7 +560,7 @@ func TestVetStatusNamesACodeFolderThatIsGone(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, StateDegraded, st.State)
 			assert.Equal(t, []Issue{{Code: IssueCodeFolderMissing,
-				Detail: "the code folder " + gone + " is missing or isn't a folder, so the daily audit fails",
+				Detail: "the code folder " + gone + " is missing, isn't a folder, or isn't on the drive of the home folder, so the daily audit fails",
 				Fix:    tc.wantFix(kept)}}, st.Issues)
 		})
 	}

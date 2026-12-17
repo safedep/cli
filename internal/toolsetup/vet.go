@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/safedep/dry/log"
@@ -131,7 +133,7 @@ func vetStatus(ctx context.Context, s *Service, _ toolcache.Receipt) Status {
 func (s *Service) checkCodeFolders(st *Status) {
 	var missing, kept []string
 	for _, dir := range s.codeFolders {
-		if FolderGone(dir) {
+		if FolderGone(s.layout.Home, dir) {
 			missing = append(missing, dir)
 			continue
 		}
@@ -151,7 +153,7 @@ func (s *Service) checkCodeFolders(st *Status) {
 	}
 	for _, dir := range missing {
 		st.add(StateDegraded, Issue{Code: IssueCodeFolderMissing,
-			Detail: "the code folder " + dir + " is missing or isn't a folder, so the daily audit fails", Fix: fix})
+			Detail: "the code folder " + dir + " is missing, isn't a folder, or isn't on the drive of the home folder, so the daily audit fails", Fix: fix})
 	}
 }
 
@@ -164,10 +166,14 @@ func (s *Service) repairCommand(windows bool) string {
 	return repairCommand + " --profile " + shellword.Quote(s.profile, windows)
 }
 
-// FolderGone reports a code folder that is missing, is not a folder, or has a
-// file in its path. A folder that only can't be read now, such as on a drive
-// that is not mounted, is not gone.
-func FolderGone(dir string) bool {
+// FolderGone reports a code folder that vet refuses at each audit: it is
+// missing, is not a folder, has a file in its path, or is on another volume
+// than home. A folder that only can't be read now, such as on a drive that is
+// not mounted, is not gone.
+func FolderGone(home, dir string) bool {
+	if !strings.EqualFold(filepath.VolumeName(dir), filepath.VolumeName(home)) {
+		return true
+	}
 	info, err := os.Stat(dir)
 	if err != nil {
 		return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)

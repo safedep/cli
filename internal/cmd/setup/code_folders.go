@@ -100,7 +100,7 @@ func (s *installService) planCodeFolders(in installInput, rep *installReport, re
 		}
 		return folders, refuseOldVet(rep, in.Suite, *folders, canScan)
 	case rec.InventoryProjects != nil:
-		kept := recordedFolders(*rec.InventoryProjects)
+		kept := recordedFolders(home, *rec.InventoryProjects)
 		if len(kept) > 0 && !canScan {
 			return nil, refuseOldVetForRecord(rep, in.Suite)
 		}
@@ -132,14 +132,14 @@ func flagFolders(home, goos string, values []string) (*[]string, error) {
 	return &dirs, nil
 }
 
-// A repair run drops a recorded folder that is missing or is not a folder,
-// because vet stops the whole audit for it. A folder that only can't be read
-// now, such as on a drive that is not mounted, stays.
-func recordedFolders(recorded []string) []string {
+// A repair run drops a recorded folder that vet refuses, because vet stops the
+// whole audit for it. A folder that only can't be read now, such as on a drive
+// that is not mounted, stays.
+func recordedFolders(home string, recorded []string) []string {
 	kept := []string{}
 	for _, dir := range recorded {
-		if toolsetup.FolderGone(dir) {
-			tui.Warning("Code folder %s is missing, so setup drops it from the daily audit", dir)
+		if toolsetup.FolderGone(home, dir) {
+			tui.Warning("vet can't scan code folder %s, so setup drops it from the daily audit", dir)
 			continue
 		}
 		kept = append(kept, dir)

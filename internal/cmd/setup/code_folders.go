@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/safedep/dry/toolcontract"
 	"github.com/safedep/dry/tui"
 	"github.com/safedep/dry/tui/prompt"
 	"github.com/safedep/dry/usefulerror"
@@ -17,8 +18,6 @@ import (
 	"github.com/safedep/cli/internal/toolrelease"
 	"github.com/safedep/cli/internal/toolsetup"
 )
-
-const useCaseInventory = "inventory"
 
 func badFolder(human string, cause error) error {
 	return usefulerror.NewUsefulError().
@@ -81,7 +80,7 @@ func codeFolders(home, goos string, in []string) ([]string, error) {
 // at a terminal asks. It runs after the plan of the tools, so it knows the vet
 // of the suite and asks nothing that this vet can't do.
 func (s *installService) planCodeFolders(in installInput, rep *installReport, rec setuprecord.Record) (*[]string, error) {
-	skipped := slices.ContainsFunc(rep.UseCases, func(r useCaseRow) bool { return r.ID == useCaseInventory && r.Action == actionSkip })
+	skipped := slices.ContainsFunc(rep.UseCases, func(r useCaseRow) bool { return r.ID == toolcontract.UseCaseInventory && r.Action == actionSkip })
 	home, goos := s.inst.Layout.Home, s.inst.Layout.GOOS
 	canScan := vetScansCodeFolders(rep)
 	switch {
@@ -180,7 +179,7 @@ func (s *installService) askCodeFolders(home, goos string) (*[]string, error) {
 // vetScansCodeFolders reports whether the vet of the plan scans code folders.
 // A vet that is not a semantic version, such as a dev build, is not refused.
 func vetScansCodeFolders(rep *installReport) bool {
-	i := slices.IndexFunc(rep.UseCases, func(r useCaseRow) bool { return r.ID == useCaseInventory })
+	i := slices.IndexFunc(rep.UseCases, func(r useCaseRow) bool { return r.ID == toolcontract.UseCaseInventory })
 	return i < 0 || !toolrelease.Older(rep.UseCases[i].Version, toolsetup.CodeFolderMinVet)
 }
 

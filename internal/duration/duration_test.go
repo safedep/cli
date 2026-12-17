@@ -4,41 +4,10 @@ import (
 	"testing"
 	"time"
 
+	dryduration "github.com/safedep/dry/duration"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func TestParse(t *testing.T) {
-	tests := []struct {
-		in      string
-		want    time.Duration
-		wantErr bool
-	}{
-		{in: "30d", want: 30 * 24 * time.Hour},
-		{in: "1d12h", want: 36 * time.Hour},
-		{in: "7d", want: 168 * time.Hour},
-		{in: "48h", want: 48 * time.Hour},
-		{in: "90m", want: 90 * time.Minute},
-		{in: " 2d ", want: 48 * time.Hour},
-		{in: "0s", want: 0},
-		{in: "d", wantErr: true},
-		{in: "30days", wantErr: true},
-		{in: "1d-1h", wantErr: true},
-		{in: "200000d", wantErr: true},
-		{in: "", wantErr: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.in, func(t *testing.T) {
-			got, err := Parse(tt.in)
-			if tt.wantErr {
-				require.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, tt.want, got)
-		})
-	}
-}
 
 func TestFormat(t *testing.T) {
 	tests := []struct {
@@ -56,7 +25,7 @@ func TestFormat(t *testing.T) {
 	for _, tt := range tests {
 		got := Format(tt.in)
 		assert.Equal(t, tt.want, got)
-		back, err := Parse(got)
+		back, err := dryduration.Parse(got)
 		require.NoError(t, err)
 		assert.Equal(t, tt.in, back, "Format must round trip through Parse")
 	}

@@ -12,6 +12,7 @@ import (
 	scangatev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/scangate/v1"
 	specv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/spec/v1"
 	policyv1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/services/controltower/policy/v1"
+	dryduration "github.com/safedep/dry/duration"
 	yaml "go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -463,7 +464,7 @@ func fieldYAML(fd protoreflect.FieldDescriptor, v protoreflect.Value, days bool)
 	if days && !fd.IsList() && !fd.IsMap() && isMessageKind(fd) && fd.Message().FullName() == durationFullName {
 		if d, ok := v.Message().Interface().(*durationpb.Duration); ok {
 			text := humanDuration(d.AsDuration())
-			if parsed, err := duration.Parse(text); err != nil || parsed != d.AsDuration() {
+			if parsed, err := dryduration.Parse(text); err != nil || parsed != d.AsDuration() {
 				text = duration.Format(d.AsDuration())
 			}
 			return []string{key + ": " + text}, nil

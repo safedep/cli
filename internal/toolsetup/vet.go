@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/safedep/dry/log"
+	"github.com/safedep/dry/toolcontract"
 
 	"github.com/safedep/cli/internal/schedule"
 	"github.com/safedep/cli/internal/shellword"
@@ -28,7 +29,7 @@ const endpointsURL = "https://app.safedep.io/endpoints"
 
 var vetAdapter = adapter{
 	tool:     "vet",
-	useCase:  "inventory",
+	useCase:  toolcontract.UseCaseInventory,
 	profiled: true,
 	steps: []step{
 		{

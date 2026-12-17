@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/safedep/dry/cloud"
+	"github.com/safedep/dry/toolcontract"
 	"github.com/safedep/dry/tui/icon"
 	"github.com/safedep/dry/tui/output"
 	"github.com/safedep/dry/tui/section"
@@ -156,7 +157,7 @@ func (r *installReport) renderPlan() string {
 }
 
 func (r *installReport) codeFolderLine(u useCaseRow) string {
-	if u.ID != useCaseInventory || u.Action == actionSkip || u.CodeFolders == nil {
+	if u.ID != toolcontract.UseCaseInventory || u.Action == actionSkip || u.CodeFolders == nil {
 		return ""
 	}
 	if len(u.CodeFolders) == 0 {

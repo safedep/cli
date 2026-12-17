@@ -1,57 +1,20 @@
-// Package duration reads and writes the durations of the CLI. A flag that
-// takes a duration accepts a day unit, as in "30d", because policy durations
-// such as a trust expiry are in days. The time package has no day unit.
+// Package duration writes the durations of the CLI and reads them from a
+// flag. A flag that takes a duration accepts a day unit, as in "30d", because
+// policy durations such as a trust expiry are in days. The parser is
+// github.com/safedep/dry/duration, so that every SafeDep tool reads a
+// duration with the same rules.
 package duration
 
 import (
-	"fmt"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
+
+	dryduration "github.com/safedep/dry/duration"
 )
 
-const (
-	day = 24 * time.Hour
-
-	// maxDays keeps the result inside time.Duration, which holds about
-	// 106,751 days.
-	maxDays = 100000
-)
-
-var dayPattern = regexp.MustCompile(`^([0-9]+)d(.*)$`)
-
-// Parse reads a duration as time.ParseDuration does, and also accepts a
-// leading day unit: "30d", "1d12h". A day is 24 hours.
-func Parse(s string) (time.Duration, error) {
-	text := strings.TrimSpace(s)
-	match := dayPattern.FindStringSubmatch(text)
-	if match == nil {
-		d, err := time.ParseDuration(text)
-		if err != nil {
-			return 0, fmt.Errorf("invalid duration %q: use a number and a unit, e.g. 30d, 12h or 90m", s)
-		}
-		return d, nil
-	}
-
-	days, err := strconv.Atoi(match[1])
-	if err != nil || days > maxDays {
-		return 0, fmt.Errorf("invalid duration %q: use at most %d days", s, maxDays)
-	}
-	total := time.Duration(days) * day
-	if match[2] == "" {
-		return total, nil
-	}
-	rest, err := time.ParseDuration(match[2])
-	if err != nil || rest < 0 {
-		return 0, fmt.Errorf("invalid duration %q: use a number and a unit, e.g. 30d, 12h or 90m", s)
-	}
-	return total + rest, nil
-}
-
-// Format writes a duration that Parse reads back to the same value. It drops
-// zero minutes and seconds, so 48 hours is "48h", not "48h0m0s". Tables use
-// dry/tui/humanize instead.
+// Format writes a duration that dryduration.Parse reads back to the same
+// value. It drops zero minutes and seconds, so 48 hours is "48h", not
+// "48h0m0s". Tables use dry/tui/humanize instead.
 func Format(d time.Duration) string {
 	if d == 0 {
 		return "0s"
@@ -88,7 +51,7 @@ func (v *Value) String() string {
 }
 
 func (v *Value) Set(s string) error {
-	d, err := Parse(s)
+	d, err := dryduration.Parse(s)
 	if err != nil {
 		return err
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/safedep/dry/cloud"
 	"github.com/safedep/dry/cloud/endpointsync"
 	"github.com/safedep/dry/release/schema"
+	"github.com/safedep/dry/toolcontract"
 	"github.com/safedep/dry/tui"
 	"github.com/safedep/dry/tui/steps"
 	"github.com/safedep/dry/usefulerror"
@@ -29,8 +30,6 @@ import (
 )
 
 const (
-	useCaseMCP = "mcp"
-
 	actionSkip      = "skip"
 	actionConfigure = "configure"
 
@@ -96,7 +95,7 @@ func useCaseIDs() []string {
 	for _, uc := range toolsetup.UseCases() {
 		ids = append(ids, uc.ID)
 	}
-	return append(ids, useCaseMCP)
+	return append(ids, toolcontract.UseCaseMCP)
 }
 
 func planUseCases(without []string) ([]useCaseRow, error) {
@@ -111,7 +110,7 @@ func planUseCases(without []string) ([]useCaseRow, error) {
 		}
 	}
 	rows := make([]useCaseRow, 0, len(ids))
-	for _, uc := range append(toolsetup.UseCases(), toolsetup.UseCase{ID: useCaseMCP}) {
+	for _, uc := range append(toolsetup.UseCases(), toolsetup.UseCase{ID: toolcontract.UseCaseMCP}) {
 		row := useCaseRow{ID: uc.ID, Tool: uc.Tool, Steps: []string{}, Agents: []string{}}
 		if slices.Contains(without, uc.ID) {
 			row.Action, row.Outcome, row.Reason = actionSkip, outcomeSkipped, reasonWithout
@@ -348,7 +347,7 @@ func (s *installService) planEndpoint(endpointID string) (*endpointPlan, error) 
 // planCodeFolderRow puts the code folders of the run on the inventory row, so
 // the plan shows them, and warns about the folders that macOS guards.
 func (s *installService) planCodeFolderRow(rep *installReport, answer *[]string) {
-	i := slices.IndexFunc(rep.UseCases, func(r useCaseRow) bool { return r.ID == useCaseInventory })
+	i := slices.IndexFunc(rep.UseCases, func(r useCaseRow) bool { return r.ID == toolcontract.UseCaseInventory })
 	// With a vet that can't scan code folders, the plan does not point at a
 	// flag that this suite refuses.
 	if i < 0 || rep.UseCases[i].Action == actionSkip || !vetScansCodeFolders(rep) {
@@ -363,7 +362,7 @@ func (s *installService) planCodeFolderRow(rep *installReport, answer *[]string)
 }
 
 func (s *installService) planMCP(rep *installReport) {
-	row := &rep.UseCases[slices.IndexFunc(rep.UseCases, func(r useCaseRow) bool { return r.ID == useCaseMCP })]
+	row := &rep.UseCases[slices.IndexFunc(rep.UseCases, func(r useCaseRow) bool { return r.ID == toolcontract.UseCaseMCP })]
 	if row.Action == actionSkip {
 		return
 	}
@@ -462,7 +461,7 @@ func (s *installService) writeRecord(rep *installReport, storage cloud.KeyStorag
 			rec.Profile = s.profile
 		}
 		// The job holds the folders only after the inventory setup ran to the end.
-		if row.ID == useCaseInventory && row.Outcome == outcomeDone && folders != nil {
+		if row.ID == toolcontract.UseCaseInventory && row.Outcome == outcomeDone && folders != nil {
 			rec.InventoryProjects = folders
 		}
 	}
@@ -494,7 +493,7 @@ func (s *installService) nextSteps(rep *installReport) {
 		}
 	}
 	for _, row := range rep.UseCases {
-		if row.ID == useCaseMCP && row.Outcome == outcomeDone && len(row.Agents) > 0 {
+		if row.ID == toolcontract.UseCaseMCP && row.Outcome == outcomeDone && len(row.Agents) > 0 {
 			next = append(next, "Restart "+strings.Join(row.Agents, ", ")+" to load the SafeDep MCP server")
 		}
 	}

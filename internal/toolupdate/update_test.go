@@ -43,7 +43,7 @@ func machine(t *testing.T, running string) toolcache.Layout {
 	set(t, &executable, func() (string, error) { return filepath.Join(home, "downloads", "safedep"), nil })
 	set(t, &detectInstall, func() install.Install { return install.Install{Method: install.MethodHomebrew, Command: brewCommand} })
 	set(t, &stderrIsTerminal, func() bool { return true })
-	set(t, &managedEndpoint, func() bool { return false })
+	set(t, &quiet, func() bool { return false })
 	set(t, &refreshWait, time.Minute)
 	mode := output.CurrentMode()
 	output.SetMode(output.Rich)
@@ -147,8 +147,8 @@ func TestNoticeStaysQuiet(t *testing.T) {
 		{name: "with no terminal on stderr", setup: func(t *testing.T, _ toolcache.Layout) {
 			set(t, &stderrIsTerminal, func() bool { return false })
 		}, writesNothing: true},
-		{name: "on a managed endpoint", setup: func(t *testing.T, _ toolcache.Layout) {
-			set(t, &managedEndpoint, func() bool { return true })
+		{name: "when IT or the package manager of the system owns the update", setup: func(t *testing.T, _ toolcache.Layout) {
+			set(t, &quiet, func() bool { return true })
 		}, writesNothing: true},
 		{name: "for a build without a release version", setup: func(*testing.T, toolcache.Layout) { version.Version = unstamped }, writesNothing: true},
 		{name: "when the check fails", noManifest: true},

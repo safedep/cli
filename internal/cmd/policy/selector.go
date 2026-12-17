@@ -7,9 +7,9 @@ import (
 	"time"
 
 	corev1 "buf.build/gen/go/safedep/api/protocolbuffers/go/safedep/policy/core/v1"
+	"github.com/safedep/dry/duration"
 
 	"github.com/safedep/cli/internal/cloudpolicy"
-	"github.com/safedep/cli/internal/duration"
 )
 
 // These patterns mirror the checks of PackageSelector in the contract. The

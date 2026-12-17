@@ -313,6 +313,7 @@ func TestSetupStatusChecksTheJobWithTheCodeFoldersOfTheRecord(t *testing.T) {
 	assert.Equal(t, []string{code}, rep.CodeFolders)
 	assert.Equal(t, statusUseCase{ID: "inventory", Tool: "vet", State: "ready"}, rep.UseCases[1])
 	assert.Contains(t, rep.RenderTable(), filepath.Join("~", "code"))
+	assert.Contains(t, rep.RenderPlain(), "code_folder\t"+code)
 }
 
 // A degraded machine still protects, so a script must tell it from a failed

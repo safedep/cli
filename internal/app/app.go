@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/safedep/dry/adapters"
 	"github.com/safedep/dry/cloud"
@@ -21,6 +20,7 @@ import (
 	cliauth "github.com/safedep/cli/internal/auth"
 	"github.com/safedep/cli/internal/cloudmode"
 	"github.com/safedep/cli/internal/config"
+	"github.com/safedep/cli/internal/shellword"
 	"github.com/safedep/cli/internal/storage"
 	"github.com/safedep/cli/internal/tui"
 )
@@ -476,19 +476,5 @@ func CommandForProfile(command, profile string) string {
 	if profile == "" {
 		return command
 	}
-	return command + " --profile " + quoteProfile(profile, runtime.GOOS == "windows")
-}
-
-func quoteProfile(profile string, windows bool) string {
-	plain := !strings.ContainsFunc(profile, func(r rune) bool {
-		return r != '-' && r != '_' && r != '.' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	})
-	switch {
-	case plain && !strings.HasPrefix(profile, "-"):
-		return profile
-	case windows:
-		return "'" + strings.ReplaceAll(profile, "'", "''") + "'"
-	default:
-		return "'" + strings.ReplaceAll(profile, "'", `'\''`) + "'"
-	}
+	return command + " --profile " + shellword.Quote(profile, runtime.GOOS == "windows")
 }

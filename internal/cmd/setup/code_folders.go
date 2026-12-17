@@ -37,8 +37,11 @@ func codeFolders(home, goos string, in []string) ([]string, error) {
 	out := make([]string, 0, len(in))
 	for _, raw := range in {
 		dir := strings.TrimSpace(raw)
+		if dir == "" {
+			return nil, badFolder("A code folder is empty", errors.New("setup install: empty code folder"))
+		}
 		if strings.IndexFunc(dir, unicode.IsControl) >= 0 || (goos == "windows" && strings.Contains(dir, `"`)) {
-			return nil, badFolder(fmt.Sprintf("Folder %q has a character that the scheduler can't hold", dir),
+			return nil, badFolder(fmt.Sprintf("Folder %q has a character that a scheduled job can't use", dir),
 				fmt.Errorf("setup install: code folder %q: unsupported character", dir))
 		}
 		switch {
@@ -92,8 +95,11 @@ func (s *installService) planCodeFolders(in installInput, rep *installReport, re
 		}
 		return folders, refuseOldVet(rep, in.Suite, *folders, canScan)
 	case rec.InventoryProjects != nil:
-		kept := recordedFolders(home, goos, *rec.InventoryProjects)
-		return &kept, refuseOldVet(rep, in.Suite, kept, canScan)
+		kept := recordedFolders(*rec.InventoryProjects)
+		if len(kept) > 0 && !canScan {
+			return nil, refuseOldVetForRecord(rep, in.Suite)
+		}
+		return &kept, nil
 	case s.interactive && !in.Yes && !in.Check && canScan:
 		return s.askCodeFolders(home, goos)
 	}
@@ -121,17 +127,18 @@ func flagFolders(home, goos string, values []string) (*[]string, error) {
 	return &dirs, nil
 }
 
-// A repair run keeps the recorded folders that still exist. vet stops the
-// whole audit for a folder that is gone.
-func recordedFolders(home, goos string, recorded []string) []string {
+// A repair run drops a recorded folder that is missing or is not a folder,
+// because vet stops the whole audit for it. A folder that only can't be read
+// now, such as on a drive that is not mounted, stays.
+func recordedFolders(recorded []string) []string {
 	kept := []string{}
 	for _, dir := range recorded {
-		dirs, err := codeFolders(home, goos, []string{dir})
-		if err != nil {
-			tui.Warning("Code folder %s is gone, so it's no longer scanned", dir)
+		info, err := os.Stat(dir)
+		if errors.Is(err, os.ErrNotExist) || (err == nil && !info.IsDir()) {
+			tui.Warning("Code folder %s is missing, so setup drops it from the daily audit", dir)
 			continue
 		}
-		kept = append(kept, dirs...)
+		kept = append(kept, dir)
 	}
 	return kept
 }
@@ -171,6 +178,21 @@ func (s *installService) askCodeFolders(home, goos string) (*[]string, error) {
 func vetScansCodeFolders(rep *installReport) bool {
 	i := slices.IndexFunc(rep.UseCases, func(r useCaseRow) bool { return r.ID == useCaseInventory })
 	return i < 0 || !toolrelease.Older(rep.UseCases[i].Version, toolsetup.CodeFolderMinVet)
+}
+
+// refuseOldVetForRecord refuses a repair run whose suite can't scan the code
+// folders of the record. The job would otherwise lose the folders that the
+// person chose.
+func refuseOldVetForRecord(rep *installReport, suite string) error {
+	help := "Run safedep setup install --inventory-projects= to stop scanning code folders, then try again"
+	if suite != "" {
+		help = "Drop --suite, then try again"
+	}
+	return usefulerror.NewUsefulError().
+		WithCode(usefulerror.ErrBadRequest).
+		WithHumanError("Suite " + rep.Suite + " has a vet that can't scan your code folders").
+		WithHelp(help).
+		Wrap(fmt.Errorf("setup install: the vet of suite %s is older than %s", rep.Suite, toolsetup.CodeFolderMinVet))
 }
 
 // refuseOldVet refuses code folders for a suite whose vet can't scan them.

@@ -248,8 +248,8 @@ func (r *installReport) RenderPlain() string {
 		b.WriteString("\n" + clitui.PlainRow(u.ID, u.Tool, u.From, u.Version, u.Action, strings.Join(u.Agents, ","), u.Outcome, u.Error, u.Reason))
 	}
 	for _, u := range r.UseCases {
-		if u.CodeFolders != nil {
-			b.WriteString("\n" + clitui.PlainRow("code_folders", strings.Join(u.CodeFolders, ",")))
+		for _, dir := range u.CodeFolders {
+			b.WriteString("\n" + clitui.PlainRow("code_folder", dir))
 		}
 	}
 	for _, step := range r.Next {

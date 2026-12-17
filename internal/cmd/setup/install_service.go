@@ -349,7 +349,9 @@ func (s *installService) planEndpoint(endpointID string) (*endpointPlan, error) 
 // the plan shows them, and warns about the folders that macOS guards.
 func (s *installService) planCodeFolderRow(rep *installReport, answer *[]string) {
 	i := slices.IndexFunc(rep.UseCases, func(r useCaseRow) bool { return r.ID == useCaseInventory })
-	if i < 0 || rep.UseCases[i].Action == actionSkip {
+	// With a vet that can't scan code folders, the plan does not point at a
+	// flag that this suite refuses.
+	if i < 0 || rep.UseCases[i].Action == actionSkip || !vetScansCodeFolders(rep) {
 		return
 	}
 	row := &rep.UseCases[i]

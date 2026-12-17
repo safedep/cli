@@ -121,9 +121,12 @@ folders, because each person keeps code in a different place.
   background and setup does not wait for it.
 - Each folder must exist. A folder that is gone later stops the whole daily audit, and
   [`safedep setup status`](./setup-status.md) reports `CODE_FOLDER_MISSING`. A repair run drops a
-  recorded folder that is gone.
-- The vet of the suite must be `2.0.0-alpha.20261217062514` or newer. An older suite, such as one
-  that `--suite` picks, refuses code folders with exit code 1 and changes nothing.
+  recorded folder that is missing or isn't a folder. It keeps a folder that it only can't read now,
+  such as one on a drive that is not mounted.
+- The vet of the suite must be `2.0.0-alpha.20261217062514` or newer. With an older suite, the command
+  does not ask the question and the plan does not offer the flag. `--inventory-projects`, or code
+  folders in the setup record, then stop the command with exit code 1, and nothing changes. The fix
+  is to drop `--suite`, or to stop the scan with `--inventory-projects=`.
 - On macOS, the system asks before a background job reads `~/Desktop`, `~/Documents`, `~/Downloads`
   or iCloud Drive. The plan warns about such a folder. If the access is blocked, packages in it do not
   show.

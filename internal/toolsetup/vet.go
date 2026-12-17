@@ -3,11 +3,11 @@ package toolsetup
 import (
 	"context"
 	"os"
-	"strings"
 
 	"github.com/safedep/dry/log"
 
 	"github.com/safedep/cli/internal/schedule"
+	"github.com/safedep/cli/internal/shellword"
 	"github.com/safedep/cli/internal/toolcache"
 )
 
@@ -140,26 +140,11 @@ func (s *Service) checkCodeFolders(st *Status) {
 	if len(kept) > 0 {
 		fix = repairCommand
 		for _, dir := range kept {
-			fix += " --inventory-projects " + s.quoteArg(dir)
+			fix += " --inventory-projects " + shellword.Quote(dir, s.layout.GOOS == "windows")
 		}
 	}
 	for _, dir := range missing {
 		st.add(StateDegraded, Issue{Code: IssueCodeFolderMissing,
-			Detail: "the code folder " + dir + " is gone, so the daily audit fails", Fix: fix})
+			Detail: "the code folder " + dir + " is missing or isn't a folder, so the daily audit fails", Fix: fix})
 	}
-}
-
-// quoteArg quotes a path for the shell of the person, so a fix with a space
-// in a path pastes as one argument.
-func (s *Service) quoteArg(arg string) string {
-	if s.layout.GOOS == "windows" {
-		if strings.ContainsAny(arg, " \t") {
-			return `"` + arg + `"`
-		}
-		return arg
-	}
-	if !strings.ContainsAny(arg, " \t'\"$`\\") {
-		return arg
-	}
-	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
 }

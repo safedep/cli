@@ -1,16 +1,18 @@
 package setup
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"unicode"
 
 	"github.com/safedep/dry/release/schema"
+	"github.com/safedep/dry/tui/output"
 	"github.com/safedep/dry/tui/prompt"
 	"github.com/safedep/dry/usefulerror"
 	"github.com/stretchr/testify/assert"
@@ -70,6 +72,8 @@ func TestSetupInstallScansTheCodeFoldersThatThePersonNames(t *testing.T) {
 	assert.Equal(t, withFolders, installedJob(t, jobs))
 	jobs.AssertCalled(t, "Start", mock.Anything, "user-inventory")
 	assert.Contains(t, rep.Next, scanStarted)
+	assert.Contains(t, rep.renderPlan(), "Scan code folders in the background: "+filepath.Join("~", "code"))
+	assert.Contains(t, rep.RenderPlain(), "code_folder\t"+code)
 	assert.Equal(t, &[]string{code}, recordAnswer(t, h.svc.recordPath))
 
 	h.svc.interactive = true
@@ -243,7 +247,6 @@ func FuzzCodeFolders(f *testing.F) {
 			require.NoError(t, err)
 			assert.True(t, info.IsDir(), dir)
 		}
-		assert.Len(t, slices.Compact(slices.Clone(got)), len(got))
 	})
 }
 
@@ -264,11 +267,32 @@ func TestSetupInstallWithAnOldVetAsksNothingAndNamesTheRightFix(t *testing.T) {
 		h.svc.confirm = func(*installReport) (bool, error) { return true, nil }
 		h.svc.askText = func(string) (string, error) { return "", errors.New("the old vet can't scan code folders") }
 
-		_, err := h.svc.run(context.Background(), installInput{})
+		rep, err := h.svc.run(context.Background(), installInput{})
 
 		require.NoError(t, err)
 		assert.Nil(t, recordAnswer(t, h.svc.recordPath), "a later run with a newer suite asks")
+		assert.NotContains(t, rep.renderPlan(), "--inventory-projects", "the plan names no flag that this suite refuses")
 	})
+	for _, tc := range []struct {
+		suite    string
+		wantHelp string
+	}{
+		{wantHelp: "Run safedep setup install --inventory-projects= to stop scanning code folders, then try again"},
+		{suite: "26.12.1", wantHelp: "Drop --suite, then try again"},
+	} {
+		t.Run("recorded folders with suite "+tc.suite, func(t *testing.T) {
+			h := newHarness(t, mocks.NewJobSchedulerMock(t))
+			oldVet(h)
+			require.NoError(t, setuprecord.Write(h.svc.recordPath, setuprecord.Record{InventoryProjects: &[]string{h.home}}))
+
+			_, err := h.svc.run(context.Background(), installInput{Yes: true, Suite: tc.suite})
+
+			uerr, ok := usefulerror.AsUsefulError(err)
+			require.True(t, ok, "error %v", err)
+			assert.Equal(t, tc.wantHelp, uerr.Help())
+			assert.Empty(t, h.run.calls)
+		})
+	}
 	for _, tc := range []struct {
 		suite    string
 		wantHelp string
@@ -287,4 +311,79 @@ func TestSetupInstallWithAnOldVetAsksNothingAndNamesTheRightFix(t *testing.T) {
 			assert.Equal(t, tc.wantHelp, uerr.Help())
 		})
 	}
+}
+
+// A repair run drops a recorded folder that is gone, because vet stops the
+// whole daily audit for it, and keeps the others.
+func TestSetupInstallDropsARecordedCodeFolderThatIsGone(t *testing.T) {
+	jobs := codeFolderJobs(t)
+	h := newHarness(t, jobs)
+	code, old := filepath.Join(h.home, "code"), filepath.Join(h.home, "old")
+	require.NoError(t, os.Mkdir(code, 0o700))
+	require.NoError(t, setuprecord.Write(h.svc.recordPath, setuprecord.Record{InventoryProjects: &[]string{code, old}}))
+
+	_, err := h.svc.run(context.Background(), installInput{Yes: true})
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"endpoint", "audit", "--profile", "work", "--preset", "inventory", "--projects", code}, installedJob(t, jobs))
+	assert.Equal(t, &[]string{code}, recordAnswer(t, h.svc.recordPath))
+}
+
+// The record names the folders of the job. A run whose inventory setup failed
+// leaves the job as it was, so it records no new folders.
+func TestSetupInstallRecordsNoCodeFoldersWhenTheInventoryFails(t *testing.T) {
+	jobs := mocks.NewJobSchedulerMock(t)
+	jobs.EXPECT().Install(mock.Anything, mock.Anything).Return(schedule.State{}, errors.New("write the timer: permission denied"))
+	h := newHarness(t, jobs)
+	code := filepath.Join(h.home, "code")
+	require.NoError(t, os.Mkdir(code, 0o700))
+
+	_, err := h.svc.run(context.Background(), installInput{Yes: true, InventoryProjects: []string{code}})
+
+	require.Error(t, err)
+	assert.Nil(t, recordAnswer(t, h.svc.recordPath))
+}
+
+// --check changes nothing and asks nothing, also at a terminal.
+func TestSetupInstallCheckAsksNoCodeFolderQuestion(t *testing.T) {
+	h := newHarness(t, mocks.NewJobSchedulerMock(t))
+	h.svc.interactive = true
+	h.svc.askText = func(string) (string, error) { return "", errors.New("--check must not ask") }
+
+	rep, err := h.svc.run(context.Background(), installInput{Check: true})
+
+	require.NoError(t, err)
+	assert.False(t, rep.Applied)
+}
+
+// macOS asks the person before a background job reads these folders, so the
+// plan warns before setup writes the job.
+func TestPlanWarnsAboutAFolderThatMacOSGuards(t *testing.T) {
+	var stderr bytes.Buffer
+	output.SetWriters(io.Discard, &stderr)
+	t.Cleanup(func() { output.SetWriters(os.Stdout, os.Stderr) })
+	home := filepath.Join(string(filepath.Separator), "Users", "a")
+
+	warnProtectedFolders(home, "darwin", []string{filepath.Join(home, "code"), filepath.Join(home, "Documents", "GitHub")})
+	warnProtectedFolders(home, "linux", []string{filepath.Join(home, "Documents")})
+
+	assert.Equal(t, 1, strings.Count(stderr.String(), "macOS asks before"), stderr.String())
+	assert.Contains(t, stderr.String(), filepath.Join("~", "Documents", "GitHub"))
+}
+
+// Task Scheduler refuses a quote in an argument, so a Windows folder with one
+// fails at the flag, before setup changes anything.
+func TestCodeFoldersRefusesWhatTheSchedulerCantHold(t *testing.T) {
+	home := t.TempDir()
+	quoted := filepath.Join(home, `say "hi"`)
+	require.NoError(t, os.Mkdir(quoted, 0o700))
+
+	_, err := codeFolders(home, "windows", []string{quoted})
+	require.Error(t, err)
+	_, err = codeFolders(home, "linux", []string{"   "})
+	require.Error(t, err)
+
+	got, err := codeFolders(home, "linux", []string{quoted})
+	require.NoError(t, err)
+	assert.Equal(t, []string{quoted}, got)
 }

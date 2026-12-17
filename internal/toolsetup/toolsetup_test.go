@@ -465,6 +465,7 @@ func TestVetSetupWithCodeFoldersStartsTheJobInTheBackground(t *testing.T) {
 		installed schedule.State
 		start     bool
 		startNext string
+		startErr  error
 		wantNext  []string
 		wantInfo  []string
 	}{
@@ -478,6 +479,11 @@ func TestVetSetupWithCodeFoldersStartsTheJobInTheBackground(t *testing.T) {
 			start:     true,
 			startNext: "launchctl kickstart gui/501/io.safedep.user.inventory",
 			wantNext:  []string{"launchctl kickstart gui/501/io.safedep.user.inventory"},
+		},
+		"the start failed": {
+			installed: schedule.State{Installed: true, Enabled: true},
+			start:     true,
+			startErr:  errors.New("read the SID of the user: access denied"),
 		},
 		"the scheduler did not take the job": {
 			installed: schedule.State{Installed: true, Next: "launchctl bootstrap gui/501 x.plist"},
@@ -496,7 +502,7 @@ func TestVetSetupWithCodeFoldersStartsTheJobInTheBackground(t *testing.T) {
 			}
 			f.jobs.EXPECT().Install(mock.Anything, job).Return(tc.installed, nil)
 			if tc.start {
-				f.jobs.EXPECT().Start(mock.Anything, "user-inventory").Return(tc.startNext, nil)
+				f.jobs.EXPECT().Start(mock.Anything, "user-inventory").Return(tc.startNext, tc.startErr)
 			}
 
 			res, err := f.svc.WithProfile("work").WithCodeFolders([]string{code, "/srv/oss"}).Setup(context.Background(), "vet")
@@ -510,19 +516,40 @@ func TestVetSetupWithCodeFoldersStartsTheJobInTheBackground(t *testing.T) {
 }
 
 // vet stops the whole audit for a --projects folder that is gone, so status
-// must say so even when the job is in place, and name the folders to keep.
+// must say so even when the job is in place, and name the folders to keep,
+// quoted for the shell of the person.
 func TestVetStatusNamesACodeFolderThatIsGone(t *testing.T) {
-	f := newFixture(t, "linux", "vet")
-	kept := filepath.Join(f.layout.Home, "my code")
-	require.NoError(t, os.Mkdir(kept, 0o700))
-	gone := filepath.Join(f.layout.Home, "old")
-	f.jobs.EXPECT().Check(mock.Anything, mock.Anything).Return(schedule.State{Scheduler: "systemd", Installed: true, Enabled: true}, nil)
+	cases := map[string]struct {
+		goos    string
+		keep    bool
+		wantFix func(kept string) string
+	}{
+		"a folder stays on Linux": {goos: "linux", keep: true,
+			wantFix: func(kept string) string { return "safedep setup install --inventory-projects '" + kept + "'" }},
+		"a folder stays on Windows": {goos: "windows", keep: true,
+			wantFix: func(kept string) string { return "safedep setup install --inventory-projects '" + kept + "'" }},
+		"no folder stays": {goos: "linux",
+			wantFix: func(string) string { return "safedep setup install --inventory-projects=" }},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, tc.goos, "vet")
+			kept := filepath.Join(f.layout.Home, "R&D code")
+			require.NoError(t, os.Mkdir(kept, 0o700))
+			gone := filepath.Join(f.layout.Home, "old")
+			folders := []string{gone}
+			if tc.keep {
+				folders = []string{kept, gone}
+			}
+			f.jobs.EXPECT().Check(mock.Anything, mock.Anything).Return(schedule.State{Scheduler: "systemd", Installed: true, Enabled: true}, nil)
 
-	st, err := f.svc.WithCodeFolders([]string{kept, gone}).Status(context.Background(), "vet")
+			st, err := f.svc.WithCodeFolders(folders).Status(context.Background(), "vet")
 
-	require.NoError(t, err)
-	assert.Equal(t, StateDegraded, st.State)
-	assert.Equal(t, []Issue{{Code: IssueCodeFolderMissing,
-		Detail: "the code folder " + gone + " is gone, so the daily audit fails",
-		Fix:    "safedep setup install --inventory-projects '" + kept + "'"}}, st.Issues)
+			require.NoError(t, err)
+			assert.Equal(t, StateDegraded, st.State)
+			assert.Equal(t, []Issue{{Code: IssueCodeFolderMissing,
+				Detail: "the code folder " + gone + " is missing or isn't a folder, so the daily audit fails",
+				Fix:    tc.wantFix(kept)}}, st.Issues)
+		})
+	}
 }

@@ -36,8 +36,8 @@ var pmgAdapter = adapter{
 			// pmg setup install can fail after it wrote some shims, and
 			// pmg setup remove is safe when no shim is there.
 			recordFirst: true,
-			run: func(ctx context.Context, s *Service) (bool, string, error) {
-				return true, "", s.runSetup(ctx, "pmg", pmgShimsAction...)
+			run: func(ctx context.Context, s *Service) (stepResult, error) {
+				return stepResult{done: true}, s.runSetup(ctx, "pmg", pmgShimsAction...)
 			},
 			undo: func(ctx context.Context, s *Service) error {
 				return s.runUndo(ctx, "pmg", "setup", "remove")
@@ -48,19 +48,19 @@ var pmgAdapter = adapter{
 }
 
 // An uninstall must never turn off a cloud connection that the user turned on.
-func pmgEnableCloud(ctx context.Context, s *Service) (bool, string, error) {
+func pmgEnableCloud(ctx context.Context, s *Service) (stepResult, error) {
 	res, err := s.run.Run(ctx, s.setupCommand("pmg", "config", "get", "cloud.enabled"))
 	if err != nil {
-		return false, "", err
+		return stepResult{}, err
 	}
 	var enabled bool
 	if err := json.Unmarshal(bytes.TrimSpace(res.Stdout), &enabled); err != nil {
-		return false, "", fmt.Errorf("read cloud.enabled: %w", err)
+		return stepResult{}, fmt.Errorf("read cloud.enabled: %w", err)
 	}
 	if enabled {
-		return false, "", nil
+		return stepResult{}, nil
 	}
-	return true, "", s.runSetup(ctx, "pmg", pmgCloudAction...)
+	return stepResult{done: true}, s.runSetup(ctx, "pmg", pmgCloudAction...)
 }
 
 // pmg setup info reads the keychain and can start a cloud sync, so the

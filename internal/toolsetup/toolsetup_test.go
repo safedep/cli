@@ -454,3 +454,114 @@ func TestPmgUninstallKeepsTheUndoWhenNoVerifiedFileRemains(t *testing.T) {
 	assert.Equal(t, [][]string{{"config", "set", "cloud.enabled", "true"}, {"setup", "install"}}, f.setupActions(t, "pmg"))
 	assert.FileExists(t, file)
 }
+
+// With code folders, the daily job scans them with no package lookups, and
+// setup starts it once so the first scan runs in the background. The setup
+// audit stays on the machine, so setup never waits for the scan. A job that
+// the scheduler did not take is not started, and a refused start leaves the
+// command for the person.
+func TestVetSetupWithCodeFoldersStartsTheJobInTheBackground(t *testing.T) {
+	cases := map[string]struct {
+		installed schedule.State
+		start     bool
+		startNext string
+		startErr  error
+		wantNext  []string
+		wantInfo  []string
+	}{
+		"the scheduler took the job": {
+			installed: schedule.State{Installed: true, Enabled: true},
+			start:     true,
+			wantInfo:  []string{"Your code folders are being scanned in the background. The packages show at https://app.safedep.io/endpoints in a few minutes"},
+		},
+		"the scheduler refused the start": {
+			installed: schedule.State{Installed: true, Enabled: true},
+			start:     true,
+			startNext: "launchctl kickstart gui/501/io.safedep.user.inventory",
+			wantNext:  []string{"launchctl kickstart gui/501/io.safedep.user.inventory"},
+		},
+		"the start failed": {
+			installed: schedule.State{Installed: true, Enabled: true},
+			start:     true,
+			startErr:  errors.New("read the SID of the user: access denied"),
+		},
+		"the scheduler did not take the job": {
+			installed: schedule.State{Installed: true, Next: "launchctl bootstrap gui/501 x.plist"},
+			wantNext:  []string{"launchctl bootstrap gui/501 x.plist"},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, "linux", "vet")
+			code := filepath.Join(f.layout.Home, "my code")
+			job := schedule.Job{
+				ID:          "user-inventory",
+				Description: "SafeDep endpoint inventory",
+				Command: []string{filepath.Join(f.layout.Links, "vet"), "endpoint", "audit", "--profile", "work",
+					"--preset", "inventory", "--projects", code, "--projects", "/srv/oss"},
+			}
+			f.jobs.EXPECT().Install(mock.Anything, job).Return(tc.installed, nil)
+			if tc.start {
+				f.jobs.EXPECT().Start(mock.Anything, "user-inventory").Return(tc.startNext, tc.startErr)
+			}
+
+			res, err := f.svc.WithProfile("work").WithCodeFolders([]string{code, "/srv/oss"}).Setup(context.Background(), "vet")
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"vet endpoint audit --profile work"}, f.run.commands())
+			assert.Equal(t, tc.wantNext, res.Next)
+			assert.Equal(t, tc.wantInfo, res.Info)
+		})
+	}
+}
+
+// vet stops the whole audit for a --projects folder that is gone, so status
+// must say so even when the job is in place, and name the folders to keep,
+// quoted for the shell of the person.
+func TestVetStatusNamesACodeFolderThatIsGone(t *testing.T) {
+	cases := map[string]struct {
+		goos      string
+		profile   string
+		keep      bool
+		underFile bool
+		wantFix   func(kept string) string
+	}{
+		"a folder stays on Linux": {goos: "linux", keep: true,
+			wantFix: func(kept string) string { return "safedep setup install --inventory-projects '" + kept + "'" }},
+		"a folder stays on Windows": {goos: "windows", keep: true,
+			wantFix: func(kept string) string { return "safedep setup install --inventory-projects '" + kept + "'" }},
+		"no folder stays": {goos: "linux",
+			wantFix: func(string) string { return "safedep setup install --inventory-projects=" }},
+		"the fix keeps the profile": {goos: "linux", profile: "work team", keep: true,
+			wantFix: func(kept string) string {
+				return "safedep setup install --profile 'work team' --inventory-projects '" + kept + "'"
+			}},
+		"a file took the place of a parent folder": {goos: "linux", underFile: true,
+			wantFix: func(string) string { return "safedep setup install --inventory-projects=" }},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, tc.goos, "vet")
+			kept := filepath.Join(f.layout.Home, "R&D code")
+			require.NoError(t, os.Mkdir(kept, 0o700))
+			gone := filepath.Join(f.layout.Home, "old")
+			if tc.underFile {
+				require.NoError(t, os.WriteFile(gone, nil, 0o600))
+				gone = filepath.Join(gone, "code")
+			}
+			folders := []string{gone}
+			if tc.keep {
+				folders = []string{kept, gone}
+			}
+			f.jobs.EXPECT().Check(mock.Anything, mock.Anything).Return(schedule.State{Scheduler: "systemd", Installed: true, Enabled: true}, nil)
+
+			st, err := f.svc.WithProfile(tc.profile).WithCodeFolders(folders).Status(context.Background(), "vet")
+
+			require.NoError(t, err)
+			assert.Equal(t, StateDegraded, st.State)
+			assert.Equal(t, []Issue{{Code: IssueCodeFolderMissing,
+				Detail: "the code folder " + gone + " is missing, isn't a folder, or isn't on the drive of the home folder, so the daily audit fails",
+				Fix:    tc.wantFix(kept)}}, st.Issues)
+		})
+	}
+}

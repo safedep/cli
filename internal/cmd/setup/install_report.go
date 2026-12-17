@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/safedep/dry/cloud"
+	"github.com/safedep/dry/toolcontract"
 	"github.com/safedep/dry/tui/icon"
 	"github.com/safedep/dry/tui/output"
 	"github.com/safedep/dry/tui/section"
@@ -35,6 +36,9 @@ type useCaseRow struct {
 	Steps  []string `json:"steps"`
 	// Agents are the AI agents of the MCP server entries.
 	Agents []string `json:"agents"`
+	// CodeFolders are the folders whose repositories the daily audit scans.
+	// Only the inventory row has them, and an empty list means none.
+	CodeFolders []string `json:"code_folders,omitempty"`
 	// Outcome is empty in a plan.
 	Outcome string `json:"outcome,omitempty"`
 	Error   string `json:"error,omitempty"`
@@ -97,6 +101,8 @@ type installReport struct {
 	UseCases    []useCaseRow    `json:"use_cases"`
 	PathChanged []string        `json:"path_changed"`
 	Next        []string        `json:"next"`
+	// home shows the code folders as ~/...
+	home string
 }
 
 func (r *installReport) RenderJSON() ([]byte, error) {
@@ -139,12 +145,29 @@ func (r *installReport) renderPlan() string {
 		for _, step := range u.Steps {
 			steps = append(steps, bulleted(e(step)))
 		}
+		if line := r.codeFolderLine(u); line != "" {
+			steps = append(steps, bulleted(e(line)))
+		}
 		parts = append(parts, section.Titled(e(u.ID+": "+u.summary()), strings.Join(steps, "\n")))
 	}
 	if r.Check {
 		parts = append(parts, section.Hint("Run without --check to apply"))
 	}
 	return section.Join(parts...)
+}
+
+func (r *installReport) codeFolderLine(u useCaseRow) string {
+	if u.ID != toolcontract.UseCaseInventory || u.Action == actionSkip || u.CodeFolders == nil {
+		return ""
+	}
+	if len(u.CodeFolders) == 0 {
+		return "code folders aren't scanned. To scan them: safedep setup install --inventory-projects <folder>"
+	}
+	shown := make([]string, 0, len(u.CodeFolders))
+	for _, dir := range u.CodeFolders {
+		shown = append(shown, displayPath(r.home, dir))
+	}
+	return "scan code folders in the background: " + strings.Join(shown, ", ")
 }
 
 func (r *installReport) renderResult() string {
@@ -224,6 +247,11 @@ func (r *installReport) RenderPlain() string {
 	b.WriteString("use_case\ttool\tfrom\tversion\taction\tagents\toutcome\terror\treason")
 	for _, u := range r.UseCases {
 		b.WriteString("\n" + clitui.PlainRow(u.ID, u.Tool, u.From, u.Version, u.Action, strings.Join(u.Agents, ","), u.Outcome, u.Error, u.Reason))
+	}
+	for _, u := range r.UseCases {
+		for _, dir := range u.CodeFolders {
+			b.WriteString("\n" + clitui.PlainRow("code_folder", dir))
+		}
 	}
 	for _, step := range r.Next {
 		b.WriteString("\n" + clitui.PlainRow("next", step))

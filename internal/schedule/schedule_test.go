@@ -513,3 +513,38 @@ func TestEachSchedulerQuotesTheCommandForItsOwnParser(t *testing.T) {
 	assert.Equal(t, `/home/dev/vet "a $$HOME"`, execStart([]string{"/home/dev/vet", "a $HOME"}))
 	assert.Equal(t, `it's "C:\x y\\"`, taskArguments(command[1:]))
 }
+
+// Setup starts the daily audit once, so the first scan of the code folders
+// runs while the person waits for nothing. The start must return at once, and
+// a refused start names the command that a person runs by hand.
+func TestStartRunsTheJobNowWithoutWaiting(t *testing.T) {
+	tests := []struct {
+		name      string
+		scheduler func(t *testing.T) (*Scheduler, *fakeRunner, string)
+		command   string
+	}{
+		{name: "launchd", scheduler: launchdScheduler, command: "/bin/launchctl kickstart gui/501/io.safedep.user.inventory"},
+		{name: "systemd", scheduler: systemdScheduler, command: "systemctl --user --no-block start safedep-user-inventory.service"},
+		{name: "task", scheduler: windowsScheduler, command: "schtasks /Run /TN " + testTask},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, _ := tc.scheduler(t)
+
+			next, err := s.Start(context.Background(), "user-inventory")
+
+			require.NoError(t, err)
+			assert.Empty(t, next)
+			assert.Equal(t, []string{tc.command}, f.lines())
+		})
+		t.Run(tc.name+" refused", func(t *testing.T) {
+			s, f, _ := tc.scheduler(t)
+			f.replies[tc.command] = reply{exitCode: 1, stderr: "refused"}
+
+			next, err := s.Start(context.Background(), "user-inventory")
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.command, next)
+		})
+	}
+}

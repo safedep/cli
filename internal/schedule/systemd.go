@@ -162,6 +162,17 @@ func (s *systemd) query(ctx context.Context, verb, timer string) string {
 	return strings.TrimSpace(string(res.Stdout))
 }
 
+// The service is Type=oneshot, so a start without --no-block waits for the
+// whole run.
+func (s *systemd) start(ctx context.Context, id string) (string, error) {
+	_, service, _, _, _ := s.paths(id)
+	if err := s.systemctl(ctx, "--no-block", "start", service); err != nil {
+		log.Warnf("schedule: %v", err)
+		return systemctl + " --user --no-block start " + service, nil
+	}
+	return "", nil
+}
+
 func (s *systemd) systemctl(ctx context.Context, args ...string) error {
 	_, err := s.run.Run(ctx, orchestrator.Command{Path: systemctl, Args: append([]string{"--user"}, args...)})
 	return err

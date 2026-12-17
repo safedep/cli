@@ -50,6 +50,7 @@ type JobScheduler interface {
 	Install(ctx context.Context, job schedule.Job) (schedule.State, error)
 	Check(ctx context.Context, job schedule.Job) (schedule.State, error)
 	Remove(ctx context.Context, id string) (schedule.State, error)
+	Start(ctx context.Context, id string) (next string, err error)
 }
 
 // Service runs the setup, undo and status commands of the tools in the user
@@ -60,6 +61,8 @@ type Service struct {
 	run     orchestrator.Runner
 	jobs    JobScheduler
 	profile string
+	// codeFolders are the folders whose repositories the daily audit scans.
+	codeFolders []string
 }
 
 // New returns a Service for the tools that store holds in layout.
@@ -83,6 +86,14 @@ func (s *Service) WithProfile(profile string) *Service {
 	return &c
 }
 
+// WithCodeFolders returns a copy of s whose daily audit also scans the
+// repositories in dirs. Each dir is an absolute path.
+func (s *Service) WithCodeFolders(dirs []string) *Service {
+	c := *s
+	c.codeFolders = dirs
+	return &c
+}
+
 // SetupResult lists what Setup did for one tool.
 type SetupResult struct {
 	Tool string `json:"tool"`
@@ -91,6 +102,9 @@ type SetupResult struct {
 	// Next lists commands that a person runs to finish the setup, such as
 	// a scheduler command that the OS refused.
 	Next []string `json:"next,omitempty"`
+	// Info lists lines for the person, such as a scan that runs in the
+	// background.
+	Info []string `json:"info,omitempty"`
 }
 
 type adapter struct {
@@ -109,9 +123,17 @@ type step struct {
 	// recordFirst records the action before the step runs, for a step that
 	// can fail half way and whose undo is safe when nothing is there.
 	recordFirst bool
-	// run reports done when it made the change, so the receipt records it.
-	run  func(ctx context.Context, s *Service) (done bool, next string, err error)
-	undo func(ctx context.Context, s *Service) error
+	run         func(ctx context.Context, s *Service) (stepResult, error)
+	undo        func(ctx context.Context, s *Service) error
+}
+
+// stepResult is what one step did. done is true when the step made the
+// change, so the receipt records it. next is a command that a person runs to
+// finish the step, and info a line for the person.
+type stepResult struct {
+	done bool
+	next string
+	info string
 }
 
 var adapters = []adapter{pmgAdapter, vetAdapter}
@@ -156,18 +178,21 @@ func (s *Service) Setup(ctx context.Context, tool string) (SetupResult, error) {
 				return res, err
 			}
 		}
-		done, next, err := st.run(ctx, s)
+		r, err := st.run(ctx, s)
 		if err != nil {
 			return res, fmt.Errorf("toolsetup: %s: %w", st.plan, err)
 		}
-		if done && st.record != nil && !st.recordFirst {
+		if r.done && st.record != nil && !st.recordFirst {
 			if err := s.store.RecordSetup(tool, st.record); err != nil {
 				return res, err
 			}
 		}
 		res.Done = append(res.Done, st.plan)
-		if next != "" {
-			res.Next = append(res.Next, next)
+		if r.next != "" {
+			res.Next = append(res.Next, r.next)
+		}
+		if r.info != "" {
+			res.Info = append(res.Info, r.info)
 		}
 	}
 	return res, nil
@@ -257,6 +282,7 @@ const (
 	IssueSetupStepMissing  = "SETUP_STEP_MISSING"
 	IssuePerUserJobMissing = "PER_USER_JOB_MISSING"
 	IssueCloudOff          = "CLOUD_OFF"
+	IssueCodeFolderMissing = "CODE_FOLDER_MISSING"
 )
 
 const repairCommand = "safedep setup install"

@@ -45,7 +45,8 @@ var ErrNewerFormat = errors.New("setuprecord: a newer CLI wrote the setup record
 //	  "cloud": "linked",
 //	  "missing_features": [],
 //	  "key_storage": "keychain",
-//	  "profile": "default"
+//	  "profile": "default",
+//	  "inventory_projects": ["/home/a/code"]
 //	}
 type Record struct {
 	// Format is the format of the record. See Format.
@@ -74,6 +75,11 @@ type Record struct {
 	// the inventory. The daily audit job names it, so setup status checks the
 	// job with it.
 	Profile string `json:"profile,omitempty"`
+	// InventoryProjects holds the code folders whose repositories the daily
+	// audit scans. nil means that the person was never asked, and an empty
+	// list that they chose no folder. An uninstall removes the job by its ID,
+	// so a CLI that does not know this field can ignore it.
+	InventoryProjects *[]string `json:"inventory_projects,omitempty"`
 }
 
 const fileName = "setup.json"

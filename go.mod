@@ -4,8 +4,8 @@ go 1.27.0
 
 require (
 	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20260709200747-435963d16310.1
-	buf.build/gen/go/safedep/api/grpc/go v1.6.2-20261205091715-26cd659fc3a4.1
-	buf.build/gen/go/safedep/api/protocolbuffers/go v1.36.12-20261205091715-26cd659fc3a4.2
+	buf.build/gen/go/safedep/api/grpc/go v1.6.2-20261216095948-5be16e8ec53d.1
+	buf.build/gen/go/safedep/api/protocolbuffers/go v1.36.12-20261216095948-5be16e8ec53d.2
 	github.com/charmbracelet/huh v1.0.0
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/cli/browser v1.3.0

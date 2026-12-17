@@ -8,17 +8,21 @@ safedep endpoint inventory list [flags]
 
 ## Description
 
-Displays the current inventory snapshot for one or more endpoints reporting to SafeDep Cloud. The snapshot is derived from raw inventory events by deduplicating on item identity and keeping the most recent event per identity within the requested time window.
+Displays the inventory of one or more endpoints reporting to SafeDep Cloud: one row for each item seen on each endpoint within the requested time window, with the newest sighting of the item.
 
 This command is distinct from `endpoint activity list --type inventory`, which returns the raw event stream without deduplication. Use `endpoint inventory list` when you want a point-in-time picture of what tools, agents, extensions, and configuration files are present on an endpoint. Use `endpoint activity list --type inventory` when you need the full event history.
 
-### Deduplication
+### Ordering
 
-Inventory events are deduplicated client-side by the `item_identity` field. When multiple events share the same identity the one with the latest timestamp is kept. Results are sorted alphabetically by name.
+Results are sorted alphabetically by name, then by endpoint.
 
 ### Pagination and completeness
 
-By default, dedupe is performed over the fetched page only. For a complete snapshot across all pages, pass `--all`. This auto-paginates until completion, then dedupes over the full event set. Without `--all`, use `--page-token` to continue manually.
+A page holds at most 100 rows. Pass `--all` to fetch every page. Without `--all`, use `--page-token` to continue manually.
+
+### Time window
+
+`--since` may be at most 90 days. When the window starts before the events that SafeDep Cloud holds for the tenant, the command prints a warning and lists the items from the held start.
 
 ## Flags
 
@@ -28,8 +32,8 @@ By default, dedupe is performed over the fetched page only. For a complete snaps
 | `--endpoint` | _(none)_ | Filter by endpoint ULID or cached hostname; repeatable |
 | `--kind` | _(none)_ | Filter by inventory kind (see Kind vocabulary below); repeatable |
 | `--scope` | _(none)_ | Filter by scope: `system` or `project` |
-| `--all` | `false` | Auto-fetch all pages before dedupe for a complete snapshot |
-| `--limit` | `0` (server default) | Maximum number of raw events to fetch before deduplication |
+| `--all` | `false` | Fetch every page |
+| `--limit` | `0` (server default) | Maximum number of rows per page, at most 100 |
 | `--page-token` | _(none)_ | Continuation token from a prior response |
 
 ### Kind vocabulary
@@ -57,7 +61,7 @@ Each row contains:
 | Name | Display name of the inventory item |
 | App | Application or package manager that owns the item |
 | Scope | `system` or `project` |
-| Last Seen | Timestamp of the most recent event for this identity |
+| Last Seen | Timestamp of the newest sighting of the item on the endpoint |
 
 Supports `--output table` (default), `--output plain`, and `--output json`.
 

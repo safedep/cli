@@ -23,6 +23,10 @@ By default the command shows guard events from the last 7 days (`--type guard --
 | `guard`  | Guard events only | Exact; `--page-token` works |
 | `inventory` | Inventory events only | Exact; `--page-token` works |
 
+### Time window
+
+`--since` may be at most 90 days. When the window starts before the events that SafeDep Cloud holds for the tenant, the command prints a warning and lists the events from the held start.
+
 ### Action vocabulary
 
 Guard events carry one of the following actions:
@@ -44,7 +48,7 @@ Guard events carry one of the following actions:
 | `--action` | `blocked,cooldown-blocked` (when type includes guard) | Package action filter for guard events: `blocked`, `confirmed`, `trusted`, `cooldown-blocked`; repeatable |
 | `--tool` | _(none)_ | Client-side filter by tool name (e.g. `claude-code`) |
 | `--invocation` | _(none)_ | Scope results to a single invocation ID |
-| `--limit` | `0` (server default) | Maximum number of rows to return |
+| `--limit` | `0` (server default) | Maximum number of rows to return. The server returns at most 100 rows per source. |
 | `--page-token` | _(none)_ | Continuation token from a prior response (single-source types only) |
 
 ## Output
@@ -61,7 +65,7 @@ Each row contains:
 
 Supports `--output table` (default), `--output plain`, and `--output json`.
 
-JSON output wraps rows under a `rows` key with an optional `next_page_token` field.
+JSON output wraps rows under a `rows` key with an optional `next_page_token` field. The `raw` field of a row holds the event as SafeDep Cloud returns it: an `EndpointToolEvent`, with the payload in `package_guard_event` or `inventory_event`.
 
 ## Exit codes
 

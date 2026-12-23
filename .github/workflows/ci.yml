@@ -11,6 +11,9 @@ jobs:
     # Under PMG the traffic of the runner goes through the proxy. A proxy that
     # hangs makes the job hang until this timeout.
     timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # setup-pmg gets a SafeDep Cloud credential with GitHub OIDC
     steps:
       # actions/checkout v6.0.2
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -18,7 +21,6 @@ jobs:
       - name: Set up PMG
         uses: ./.github/actions/setup-pmg
         with:
-          api-key: ${{ secrets.SAFEDEP_CLOUD_API_KEY }}
           tenant-id: ${{ secrets.SAFEDEP_CLOUD_TENANT_DOMAIN }}
           network-profile: .github/pmg/network/ci-build-test-lint.yml
 
@@ -49,6 +51,9 @@ jobs:
   release-preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # setup-pmg gets a SafeDep Cloud credential with GitHub OIDC
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -58,7 +63,6 @@ jobs:
       - name: Set up PMG
         uses: ./.github/actions/setup-pmg
         with:
-          api-key: ${{ secrets.SAFEDEP_CLOUD_API_KEY }}
           tenant-id: ${{ secrets.SAFEDEP_CLOUD_TENANT_DOMAIN }}
           network-profile: .github/pmg/network/ci-release-preflight.yml
 

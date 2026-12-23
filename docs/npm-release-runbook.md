@@ -28,8 +28,7 @@ Before the first tag push, add these to the `binary-release` environment:
 |---|---|
 | `GORELEASER_GITHUB_TOKEN` | Creates GitHub Release, pushes Homebrew tap |
 | `NPM_TOKEN` | Publishes to npm registry (`@safedep` scope, automation token) |
-| `SAFEDEP_CLOUD_API_KEY` | PMG supply-chain protection |
-| `SAFEDEP_CLOUD_TENANT_DOMAIN` | PMG tenant routing |
+| `SAFEDEP_CLOUD_TENANT_DOMAIN` | PMG tenant. PMG gets its credential with GitHub OIDC |
 
 After the first release succeeds and all 6 packages exist on npm:
 1. Go to npmjs.com → configure trusted publisher for the `@safedep` org,
